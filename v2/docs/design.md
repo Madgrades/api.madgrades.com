@@ -19,7 +19,7 @@ The server checks course-db's releases every hour. When there's a new one, it do
 
 The API is defined in Protocol Buffers, in `v2/proto/`, following Google's [API Improvement Proposals](https://aip.dev). The `.proto` files are the API's reference: their comments become the [docs](#docs), madgrades.com generates its client from them, and CI checks them with `buf lint`, Google's `api-linter` and `buf breaking`, so a change that would break clients fails before it merges.
 
-It's served as JSON over HTTP, with each method mapped to a URL by a `google.api.http` annotation and JSON in the standard proto3 mapping. Every method is a GET, so browsers, `curl` and caches work with it as with any JSON API. Errors follow [AIP-193](https://aip.dev/193): a JSON `error` with the HTTP status, a message and the canonical status name, such as `NOT_FOUND`.
+It's served over HTTP as Protocol Buffers, with each method mapped to a URL by a `google.api.http` annotation. Every method is a GET, so caches and CDNs work with it as with any HTTP API. A response is binary protobuf (`application/x-protobuf`) when the request accepts it, and JSON in the standard proto3 mapping otherwise, so `curl` and a browser's address bar still work. Responses carry `Vary: Accept` so caches keep the two apart. madgrades.com uses protobuf, with a client generated from the `.proto` files by [protobuf-es](https://github.com/bufbuild/protobuf-es). Errors follow [AIP-193](https://aip.dev/193): a `google.rpc.Status` with the canonical code, such as `NOT_FOUND`, and a message, in the same format as the response would have been, with the matching HTTP status.
 
 ### Resources
 
@@ -31,7 +31,7 @@ It's served as JSON over HTTP, with each method mapped to a URL by a `google.api
 
 Each has the standard Get and List methods, and instructors also have BatchGet, so a page can get a course offering's instructors in one request. Resources refer to each other by resource name, such as a course's `subjects`. List methods page with `page_size` and `page_token`, sort with `order_by` (such as `gpa desc` or `graded desc` for the explore pages, which courses, subjects and instructors carry as `gpa`, `graded` and `grade_reports`), and take a `filter` in a small subset of [AIP-160](https://aip.dev/160): equality on a resource's fields and `:` on its repeated ones, such as `subjects:"subjects/266"`, joined by `AND`.
 
-Grades are singletons under the resource they describe: `courses/{course}/grades`, `courses/{course}/offerings/{offering}/grades` and `instructors/{instructor}/grades`. Each has the totals and the distribution by term, section and instructor. Counts are `int32`, which holds the largest totals many times over and stays a number in JSON, where `int64` would be a string.
+Grades are singletons under the resource they describe: `courses/{course}/grades`, `courses/{course}/offerings/{offering}/grades` and `instructors/{instructor}/grades`. Each has the totals and the distribution by term, section and instructor. Counts are `int32`, which holds the largest totals many times over.
 
 ### Search
 
@@ -70,7 +70,7 @@ Rust, in `v2/`:
 
 - [axum](https://github.com/tokio-rs/axum) for HTTP, and [askama](https://github.com/askama-rs/askama) for the pages, checked at compile time.
 - [rusqlite](https://github.com/rusqlite/rusqlite) with its bundled SQLite, which has FTS5, and a small pool of read-only connections per file.
-- [prost](https://github.com/tokio-rs/prost) generates the API's types from the `.proto` files, and [pbjson](https://github.com/influxdata/pbjson) their JSON mapping.
+- [prost](https://github.com/tokio-rs/prost) generates the API's types from the `.proto` files, which the server encodes as protobuf, and [pbjson](https://github.com/influxdata/pbjson) their JSON mapping.
 - [oauth2](https://github.com/ramosbugs/oauth2-rs) for GitHub sign-in.
 
 `cargo fmt`, `cargo clippy` with warnings as errors, and a 90% line coverage floor with `cargo llvm-cov`, as course-db has with Kotlin. Tests run against a small `course-db.sqlite` that course-db's test fixtures build. The server builds into a small Docker image from `v2/`, with a dev container in `.devcontainer/v2/`.
