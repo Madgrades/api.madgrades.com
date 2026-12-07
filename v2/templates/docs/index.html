@@ -1,0 +1,39 @@
+{% extends "docs/base.html" %}
+
+{% block title %}Reference{% endblock %}
+
+{% block content %}
+<h1>Reference</h1>
+<p>The Madgrades API serves UW–Madison's courses and grades as JSON. Every method is a <code>GET</code> under <code>/v2</code>, defined in Protocol Buffers following the <a href="https://aip.dev">API Improvement Proposals</a>, and errors follow <a href="https://aip.dev/193">AIP-193</a>. The <a href="/v2/openapi.yaml">OpenAPI description</a> has the same reference for tools that read OpenAPI.</p>
+
+<h2>Resources</h2>
+<table>
+<thead><tr><th>Resource</th><th>Name</th><th>Description</th></tr></thead>
+<tbody>
+{% for resource in api.resources %}
+<tr>
+<td><a href="/docs/{{ resource.slug }}">{{ resource.name }}</a></td>
+<td>{% for pattern in resource.patterns %}<code>{{ pattern }}</code>{% endfor %}</td>
+<td>{{ resource.description|safe }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+
+<h2>Services</h2>
+{% for service in api.services %}
+<h3 id="{{ service.name }}">{{ service.name }}</h3>
+{{ service.description|safe }}
+<table>
+<thead><tr><th>Method</th><th>HTTP request</th></tr></thead>
+<tbody>
+{% for method in service.methods %}
+<tr>
+<td>{% if let Some(slug) = method.resource %}<a href="/docs/{{ slug }}#{{ method.name }}">{{ method.name }}</a>{% else %}{{ method.name }}{% endif %}</td>
+<td><code><span class="http">{{ method.http.verb }}</span> {{ method.http.path }}</code></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endfor %}
+{% endblock %}

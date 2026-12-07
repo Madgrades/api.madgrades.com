@@ -1,0 +1,2 @@
+# OpenAPI is a name, not code, in doc comments.
+doc-valid-idents = ["OpenAPI", ".."]

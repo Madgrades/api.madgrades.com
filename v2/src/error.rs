@@ -13,6 +13,8 @@ use serde::Serialize;
 pub enum Code {
     /// The resource doesn't exist.
     NotFound,
+    /// The method isn't implemented.
+    Unimplemented,
 }
 
 impl Code {
@@ -21,6 +23,7 @@ impl Code {
     pub fn status(self) -> StatusCode {
         match self {
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::Unimplemented => StatusCode::NOT_IMPLEMENTED,
         }
     }
 
@@ -29,6 +32,7 @@ impl Code {
     pub fn name(self) -> &'static str {
         match self {
             Self::NotFound => "NOT_FOUND",
+            Self::Unimplemented => "UNIMPLEMENTED",
         }
     }
 }
@@ -52,6 +56,11 @@ impl ApiError {
     /// Creates a `NOT_FOUND` error.
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(Code::NotFound, message)
+    }
+
+    /// Creates an `UNIMPLEMENTED` error.
+    pub fn unimplemented(message: impl Into<String>) -> Self {
+        Self::new(Code::Unimplemented, message)
     }
 }
 

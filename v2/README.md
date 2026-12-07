@@ -6,7 +6,7 @@ The next version of the [Madgrades](https://madgrades.com) API, a Rust server th
 
 The API is defined in Protocol Buffers following Google's [API Improvement Proposals](https://aip.dev), and served as JSON over HTTP, so it works with browsers, `curl` and caches like any other JSON API. The server reads the course data from [madgrades-course-db](https://github.com/Madgrades/madgrades-course-db)'s releases. The [design](docs/design.md) describes where it's headed.
 
-The server is early: for now it only reports which version of the data it serves.
+The server is early: it reports which version of the data it serves and documents the API at `/docs`, and its other methods return `UNIMPLEMENTED` for now.
 
 ## Install
 

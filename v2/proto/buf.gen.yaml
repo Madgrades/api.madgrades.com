@@ -1,0 +1,25 @@
+version: v2
+# protoc-gen-openapi is a Go plugin, so it needs every file to have a Go
+# package, which managed mode gives the API's own files.
+managed:
+  enabled: true
+  disable:
+    - module: buf.build/googleapis/googleapis
+  override:
+    - file_option: go_package_prefix
+      value: github.com/Madgrades/api.madgrades.com/v2/proto
+plugins:
+  # gnostic's protoc-gen-openapi, at the version CI and the dev container
+  # install.
+  - local: protoc-gen-openapi
+    out: ..
+    strategy: all
+    opt:
+      - title=Madgrades API
+      - version=v2
+      - description=UW–Madison's courses and grades from Madgrades.
+      - naming=json
+      - enum_type=string
+      - default_response=false
+inputs:
+  - directory: .

@@ -10,3 +10,18 @@ pub mod madgrades {
         include!(concat!(env!("OUT_DIR"), "/madgrades.v2.serde.rs"));
     }
 }
+
+/// The `google` proto packages the API's types use.
+pub mod google {
+    /// The `google.type` proto package, with common types such as
+    /// `TimeOfDay`.
+    #[allow(missing_docs, clippy::all, clippy::pedantic)]
+    pub mod r#type {
+        include!(concat!(env!("OUT_DIR"), "/google.r#type.rs"));
+        include!(concat!(env!("OUT_DIR"), "/google.r#type.serde.rs"));
+    }
+}
+
+/// The descriptor set `buf build` makes from the `.proto` files and their
+/// imports, with their comments. The docs are generated from it.
+pub const DESCRIPTOR_SET: &[u8] = include_bytes!("../proto/descriptor.binpb");

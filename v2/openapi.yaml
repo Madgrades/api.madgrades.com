@@ -1,0 +1,1692 @@
+# Generated with protoc-gen-openapi
+# https://github.com/google/gnostic/tree/master/cmd/protoc-gen-openapi
+
+openapi: 3.0.3
+info:
+    title: Madgrades API
+    description: UW–Madison's courses and grades from Madgrades.
+    version: v2
+servers:
+    - url: https://api.madgrades.com
+paths:
+    /v2/courses:
+        get:
+            tags:
+                - CourseService
+            description: |-
+                Lists the courses, by ID unless `order_by` says otherwise.
+
+                 ```http
+                 GET /v2/courses?filter=subjects:%22subjects/266%22&orderBy=gpa%20desc&pageSize=1
+                 ```
+
+                 ```json
+                 {
+                   "courses": [
+                     {
+                       "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a",
+                       "number": "577",
+                       "subjects": ["subjects/266"],
+                       "title": "Introduction to Algorithms",
+                       "titles": ["Introduction to Algorithms"],
+                       "legacyIds": ["1f36cc02-0eee-3fcf-be09-1ad17aecf83c"],
+                       "graded": 11070,
+                       "gradeReports": 105,
+                       "gpa": 3.094308943089431
+                     }
+                   ],
+                   "nextPageToken": "CAE",
+                   "totalSize": 177
+                 }
+                 ```
+            operationId: CourseService_ListCourses
+            parameters:
+                - name: pageSize
+                  in: query
+                  description: |-
+                    The most courses to return. The server returns at most 100, and 50 if
+                     this is unset or 0.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    A `next_page_token` from an earlier `ListCourses` call, to get the page
+                     after it. All other parameters must match the earlier call's.
+                  schema:
+                    type: string
+                - name: filter
+                  in: query
+                  description: |-
+                    Which courses to return, in the [AIP-160](https://aip.dev/160) syntax
+                     with restrictions joined by `AND`: equality on `number`, and `:` (has) on
+                     `subjects`. For example, `subjects:"subjects/266" AND number = "577"`.
+                  schema:
+                    type: string
+                - name: orderBy
+                  in: query
+                  description: |-
+                    How to sort the courses, as a comma-separated list of `name`, `gpa` and
+                     `graded`, each followed by `desc` to sort it descending. For example,
+                     `gpa desc`. The default is `name`, by ID.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListCoursesResponse'
+    /v2/courses/{course}:
+        get:
+            tags:
+                - CourseService
+            description: |-
+                Gets a course by its ID. The ID may be a legacy ID, and the course
+                 returned has its current one.
+
+                 ```http
+                 GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a
+                 ```
+
+                 ```json
+                 {
+                   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a",
+                   "number": "577",
+                   "subjects": ["subjects/266"],
+                   "title": "Introduction to Algorithms",
+                   "titles": ["Introduction to Algorithms"],
+                   "legacyIds": ["1f36cc02-0eee-3fcf-be09-1ad17aecf83c"],
+                   "graded": 11070,
+                   "gradeReports": 105,
+                   "gpa": 3.094308943089431
+                 }
+                 ```
+            operationId: CourseService_GetCourse
+            parameters:
+                - name: course
+                  in: path
+                  description: The course id.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Course'
+    /v2/courses/{course}/grades:
+        get:
+            tags:
+                - CourseService
+            description: |-
+                Gets the grades given in a course, in total, in each of its offerings
+                 and by each of its instructors.
+
+                 ```http
+                 GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades
+                 ```
+
+                 ```json
+                 {
+                   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades",
+                   "distribution": {"aCount": 3409, "abCount": 1683, "bCount": 2825, "bcCount": 1423, "cCount": 1129, "dCount": 437, "fCount": 164, "sCount": 77, "uCount": 10, "iCount": 44, "nwCount": 7, "nrCount": 14, "otherCount": 2, "graded": 11070, "gpa": 3.094308943089431},
+                   "courseOfferings": [
+                     {
+                       "courseOffering": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
+                       "term": "terms/1252",
+                       "distribution": {"aCount": 127, "abCount": 76, "bCount": 108, "bcCount": 63, "cCount": 103, "dCount": 53, "fCount": 7, "iCount": 4, "nrCount": 1, "graded": 537, "gpa": 2.8203},
+                       "sections": [
+                         {
+                           "section": "001",
+                           "instructors": ["instructors/0006043085"],
+                           "distribution": {"aCount": 41, "abCount": 38, "bCount": 51, "bcCount": 25, "cCount": 45, "dCount": 31, "fCount": 1, "iCount": 1, "nrCount": 1, "graded": 232, "gpa": 2.7306}
+                         }
+                       ]
+                     }
+                   ],
+                   "instructors": [
+                     {
+                       "instructor": "instructors/0006043085",
+                       "distribution": {"aCount": 967, "abCount": 614, "bCount": 938, "bcCount": 544, "cCount": 453, "dCount": 299, "fCount": 70, "sCount": 2, "uCount": 5, "iCount": 35, "nrCount": 5, "graded": 3885, "gpa": 2.9333}
+                     }
+                   ]
+                 }
+                 ```
+            operationId: CourseService_GetCourseGrades
+            parameters:
+                - name: course
+                  in: path
+                  description: The course id.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CourseGrades'
+    /v2/courses/{course}/offerings:
+        get:
+            tags:
+                - CourseService
+            description: |-
+                Lists a course's offerings, newest term first unless `order_by` says
+                 otherwise. The parent `courses/-` lists every course's offerings, such as
+                 with the filter `term = "terms/1252"` for every course offered in a term.
+
+                 ```http
+                 GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings?pageSize=1
+                 ```
+
+                 ```json
+                 {
+                   "courseOfferings": [
+                     {
+                       "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
+                       "term": "terms/1252",
+                       "number": "577",
+                       "subjects": ["subjects/266"],
+                       "title": "Introduction to Algorithms",
+                       "sections": [
+                         {
+                           "component": "DIS",
+                           "number": "311",
+                           "session": "A1",
+                           "enrollment": 32,
+                           "meetings": [
+                             {
+                               "startTime": {"hours": 8, "minutes": 50},
+                               "endTime": {"hours": 9, "minutes": 40},
+                               "days": ["WEDNESDAY"],
+                               "facility": "0402 0119"
+                             }
+                           ],
+                           "instructors": ["instructors/0006043085", "instructors/0006263901"]
+                         }
+                       ]
+                     }
+                   ],
+                   "nextPageToken": "CAE",
+                   "totalSize": 66
+                 }
+                 ```
+            operationId: CourseService_ListCourseOfferings
+            parameters:
+                - name: course
+                  in: path
+                  description: The course id.
+                  required: true
+                  schema:
+                    type: string
+                - name: pageSize
+                  in: query
+                  description: |-
+                    The most course offerings to return. The server returns at most 100, and
+                     50 if this is unset or 0.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    A `next_page_token` from an earlier `ListCourseOfferings` call, to get the
+                     page after it. All other parameters must match the earlier call's.
+                  schema:
+                    type: string
+                - name: filter
+                  in: query
+                  description: |-
+                    Which course offerings to return, in the [AIP-160](https://aip.dev/160)
+                     syntax with restrictions joined by `AND`: equality on `term` and `number`,
+                     and `:` (has) on `subjects`. For example,
+                     `term = "terms/1252" AND subjects:"subjects/266"`.
+                  schema:
+                    type: string
+                - name: orderBy
+                  in: query
+                  description: |-
+                    How to sort the course offerings, as a comma-separated list of `term` and
+                     `name`, each followed by `desc` to sort it descending. The default is
+                     `term desc, name`, newest first.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListCourseOfferingsResponse'
+    /v2/courses/{course}/offerings/{offering}:
+        get:
+            tags:
+                - CourseService
+            description: |-
+                Gets a course offering by its ID. Either ID may be a legacy ID, and the
+                 course offering returned has its current ones.
+
+                 ```http
+                 GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94
+                 ```
+
+                 ```json
+                 {
+                   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
+                   "term": "terms/1252",
+                   "number": "577",
+                   "subjects": ["subjects/266"],
+                   "title": "Introduction to Algorithms",
+                   "sections": [
+                     {
+                       "component": "LEC",
+                       "number": "001",
+                       "session": "A1",
+                       "enrollment": 240,
+                       "meetings": [
+                         {
+                           "startTime": {"hours": 9, "minutes": 30},
+                           "endTime": {"hours": 10, "minutes": 45},
+                           "days": ["TUESDAY", "THURSDAY"],
+                           "facility": "0060 1220"
+                         }
+                       ],
+                       "instructors": ["instructors/0006043085"]
+                     }
+                   ]
+                 }
+                 ```
+            operationId: CourseService_GetCourseOffering
+            parameters:
+                - name: course
+                  in: path
+                  description: The course id.
+                  required: true
+                  schema:
+                    type: string
+                - name: offering
+                  in: path
+                  description: The offering id.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CourseOffering'
+    /v2/courses/{course}/offerings/{offering}/grades:
+        get:
+            tags:
+                - CourseService
+            description: |-
+                Gets the grades given in a course offering, in total, in each of its
+                 sections and by each of its instructors.
+
+                 ```http
+                 GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades
+                 ```
+
+                 ```json
+                 {
+                   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades",
+                   "distribution": {"aCount": 127, "abCount": 76, "bCount": 108, "bcCount": 63, "cCount": 103, "dCount": 53, "fCount": 7, "iCount": 4, "nrCount": 1, "graded": 537, "gpa": 2.8203},
+                   "sections": [
+                     {
+                       "section": "001",
+                       "instructors": ["instructors/0006043085"],
+                       "distribution": {"aCount": 41, "abCount": 38, "bCount": 51, "bcCount": 25, "cCount": 45, "dCount": 31, "fCount": 1, "iCount": 1, "nrCount": 1, "graded": 232, "gpa": 2.7306}
+                     }
+                   ],
+                   "instructors": [
+                     {
+                       "instructor": "instructors/0006043085",
+                       "distribution": {"aCount": 101, "abCount": 68, "bCount": 95, "bcCount": 56, "cCount": 95, "dCount": 45, "fCount": 4, "iCount": 4, "nrCount": 1, "graded": 464, "gpa": 2.806}
+                     }
+                   ]
+                 }
+                 ```
+            operationId: CourseService_GetCourseOfferingGrades
+            parameters:
+                - name: course
+                  in: path
+                  description: The course id.
+                  required: true
+                  schema:
+                    type: string
+                - name: offering
+                  in: path
+                  description: The offering id.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/CourseOfferingGrades'
+    /v2/courses:search:
+        get:
+            tags:
+                - CourseService
+            description: |-
+                Searches the courses by their numbers, subjects and titles, best match
+                 first. A course matches when any word of the query starts a word of its
+                 number, its subjects' names or abbreviations, or its titles. Its number
+                 counts most, then its subjects, then its titles, and among similar
+                 matches, courses that gave more grades rank higher.
+
+                 ```http
+                 GET /v2/courses:search?query=cs%20577
+                 ```
+
+                 ```json
+                 {
+                   "courses": [
+                     {
+                       "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a",
+                       "number": "577",
+                       "subjects": ["subjects/266"],
+                       "title": "Introduction to Algorithms",
+                       "titles": ["Introduction to Algorithms"],
+                       "legacyIds": ["1f36cc02-0eee-3fcf-be09-1ad17aecf83c"],
+                       "graded": 11070,
+                       "gradeReports": 105,
+                       "gpa": 3.094308943089431
+                     }
+                   ],
+                   "nextPageToken": "CAE"
+                 }
+                 ```
+            operationId: CourseService_SearchCourses
+            parameters:
+                - name: query
+                  in: query
+                  description: The words to search for, such as `cs 577` or `algorithms`.
+                  schema:
+                    type: string
+                - name: pageSize
+                  in: query
+                  description: |-
+                    The most courses to return. The server returns at most 100, and 20 if
+                     this is unset or 0.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    A `next_page_token` from an earlier `SearchCourses` call, to get the page
+                     after it. All other parameters must match the earlier call's.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SearchCoursesResponse'
+    /v2/instructors:
+        get:
+            tags:
+                - InstructorService
+            description: |-
+                Lists the instructors, by ID unless `order_by` says otherwise.
+
+                 ```http
+                 GET /v2/instructors?orderBy=graded%20desc&pageSize=1
+                 ```
+
+                 ```json
+                 {
+                   "instructors": [
+                     {
+                       "name": "instructors/0000309711",
+                       "displayName": "PETER ANDERSON",
+                       "graded": 27840,
+                       "gradeReports": 107,
+                       "gpa": 2.848347701149425
+                     }
+                   ],
+                   "nextPageToken": "CAE",
+                   "totalSize": 32048
+                 }
+                 ```
+            operationId: InstructorService_ListInstructors
+            parameters:
+                - name: pageSize
+                  in: query
+                  description: |-
+                    The most instructors to return. The server returns at most 100, and 50 if
+                     this is unset or 0.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    A `next_page_token` from an earlier `ListInstructors` call, to get the
+                     page after it. All other parameters must match the earlier call's.
+                  schema:
+                    type: string
+                - name: filter
+                  in: query
+                  description: |-
+                    Which instructors to return, in the [AIP-160](https://aip.dev/160) syntax
+                     with equality joined by `AND`, on `display_name`. For example,
+                     `display_name = "MARC RENAULT"`.
+                  schema:
+                    type: string
+                - name: orderBy
+                  in: query
+                  description: |-
+                    How to sort the instructors, as a comma-separated list of `name`, `gpa`
+                     and `graded`, each followed by `desc` to sort it descending. For example,
+                     `graded desc`. The default is `name`, by ID.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListInstructorsResponse'
+    /v2/instructors/{instructor}:
+        get:
+            tags:
+                - InstructorService
+            description: |-
+                Gets an instructor by their ID.
+
+                 ```http
+                 GET /v2/instructors/0006043085
+                 ```
+
+                 ```json
+                 {
+                   "name": "instructors/0006043085",
+                   "displayName": "MARC RENAULT",
+                   "graded": 6001,
+                   "gradeReports": 36,
+                   "gpa": 2.9910848191968005
+                 }
+                 ```
+            operationId: InstructorService_GetInstructor
+            parameters:
+                - name: instructor
+                  in: path
+                  description: The instructor id.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Instructor'
+    /v2/instructors/{instructor}/grades:
+        get:
+            tags:
+                - InstructorService
+            description: |-
+                Gets the grades an instructor gave, in total and in each course offering
+                 they taught.
+
+                 ```http
+                 GET /v2/instructors/0006043085/grades
+                 ```
+
+                 ```json
+                 {
+                   "name": "instructors/0006043085/grades",
+                   "distribution": {"aCount": 1629, "abCount": 991, "bCount": 1438, "bcCount": 788, "cCount": 649, "dCount": 383, "fCount": 123, "sCount": 9, "uCount": 6, "crCount": 179, "nCount": 18, "iCount": 43, "nrCount": 6, "otherCount": 2, "graded": 6001, "gpa": 2.9910848191968005},
+                   "courseOfferings": [
+                     {
+                       "courseOffering": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
+                       "term": "terms/1252",
+                       "distribution": {"aCount": 101, "abCount": 68, "bCount": 95, "bcCount": 56, "cCount": 95, "dCount": 45, "fCount": 4, "iCount": 4, "nrCount": 1, "graded": 464, "gpa": 2.806},
+                       "sections": [
+                         {
+                           "section": "001",
+                           "instructors": ["instructors/0006043085"],
+                           "distribution": {"aCount": 41, "abCount": 38, "bCount": 51, "bcCount": 25, "cCount": 45, "dCount": 31, "fCount": 1, "iCount": 1, "nrCount": 1, "graded": 232, "gpa": 2.7306}
+                         }
+                       ]
+                     }
+                   ]
+                 }
+                 ```
+            operationId: InstructorService_GetInstructorGrades
+            parameters:
+                - name: instructor
+                  in: path
+                  description: The instructor id.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/InstructorGrades'
+    /v2/instructors:batchGet:
+        get:
+            tags:
+                - InstructorService
+            description: |-
+                Gets several instructors by their IDs at once, in the order asked for,
+                 such as the instructors of a course offering's sections. It fails if any
+                 of them doesn't exist.
+
+                 ```http
+                 GET /v2/instructors:batchGet?names=instructors/0006043085&names=instructors/0006687561
+                 ```
+
+                 ```json
+                 {
+                   "instructors": [
+                     {"name": "instructors/0006043085", "displayName": "MARC RENAULT", "graded": 6001, "gradeReports": 36, "gpa": 2.9910848191968005},
+                     {"name": "instructors/0006687561", "displayName": "SANDEEP SILWAL", "graded": 158, "gradeReports": 4, "gpa": 3.2246835443037973}
+                   ]
+                 }
+                 ```
+            operationId: InstructorService_BatchGetInstructors
+            parameters:
+                - name: names
+                  in: query
+                  description: |-
+                    The resource names of the instructors to get, such as
+                     `instructors/0006043085`, at most 100.
+                  schema:
+                    type: array
+                    items:
+                        type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/BatchGetInstructorsResponse'
+    /v2/instructors:search:
+        get:
+            tags:
+                - InstructorService
+            description: |-
+                Searches the instructors by name, best match first. An instructor
+                 matches when every word of the query starts a word of their name, and
+                 among similar matches, instructors who gave more grades rank higher.
+
+                 ```http
+                 GET /v2/instructors:search?query=renault
+                 ```
+
+                 ```json
+                 {
+                   "instructors": [
+                     {
+                       "name": "instructors/0006043085",
+                       "displayName": "MARC RENAULT",
+                       "graded": 6001,
+                       "gradeReports": 36,
+                       "gpa": 2.9910848191968005
+                     }
+                   ]
+                 }
+                 ```
+            operationId: InstructorService_SearchInstructors
+            parameters:
+                - name: query
+                  in: query
+                  description: The words to search for, such as `renault`.
+                  schema:
+                    type: string
+                - name: pageSize
+                  in: query
+                  description: |-
+                    The most instructors to return. The server returns at most 100, and 20 if
+                     this is unset or 0.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    A `next_page_token` from an earlier `SearchInstructors` call, to get the
+                     page after it. All other parameters must match the earlier call's.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SearchInstructorsResponse'
+    /v2/subjects:
+        get:
+            tags:
+                - SubjectService
+            description: |-
+                Lists the subjects, by code unless `order_by` says otherwise.
+
+                 ```http
+                 GET /v2/subjects?orderBy=graded%20desc&pageSize=1
+                 ```
+
+                 ```json
+                 {
+                   "subjects": [
+                     {
+                       "name": "subjects/600",
+                       "displayName": "MATHEMATICS",
+                       "abbreviation": "MATH",
+                       "graded": 405078,
+                       "gradeReports": 8324,
+                       "gpa": 2.8978838643421763
+                     }
+                   ],
+                   "nextPageToken": "CAE",
+                   "totalSize": 212
+                 }
+                 ```
+            operationId: SubjectService_ListSubjects
+            parameters:
+                - name: pageSize
+                  in: query
+                  description: |-
+                    The most subjects to return. The server returns at most 100, and 50 if
+                     this is unset or 0.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    A `next_page_token` from an earlier `ListSubjects` call, to get the page
+                     after it. All other parameters must match the earlier call's.
+                  schema:
+                    type: string
+                - name: filter
+                  in: query
+                  description: |-
+                    Which subjects to return, in the [AIP-160](https://aip.dev/160) syntax
+                     with equality joined by `AND`, on `abbreviation`. For example,
+                     `abbreviation = "COMP SCI"`.
+                  schema:
+                    type: string
+                - name: orderBy
+                  in: query
+                  description: |-
+                    How to sort the subjects, as a comma-separated list of `name`, `gpa` and
+                     `graded`, each followed by `desc` to sort it descending. For example,
+                     `gpa desc`. The default is `name`, by code.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListSubjectsResponse'
+    /v2/subjects/{subject}:
+        get:
+            tags:
+                - SubjectService
+            description: |-
+                Gets a subject by its code.
+
+                 ```http
+                 GET /v2/subjects/266
+                 ```
+
+                 ```json
+                 {
+                   "name": "subjects/266",
+                   "displayName": "COMPUTER SCIENCES",
+                   "abbreviation": "COMP SCI",
+                   "graded": 238780,
+                   "gradeReports": 5049,
+                   "gpa": 3.266272300862719
+                 }
+                 ```
+            operationId: SubjectService_GetSubject
+            parameters:
+                - name: subject
+                  in: path
+                  description: The subject id.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Subject'
+    /v2/subjects:search:
+        get:
+            tags:
+                - SubjectService
+            description: |-
+                Searches the subjects by their names and abbreviations, best match
+                 first. A subject matches when every word of the query starts a word of
+                 its name or abbreviation.
+
+                 ```http
+                 GET /v2/subjects:search?query=comp%20sci
+                 ```
+
+                 ```json
+                 {
+                   "subjects": [
+                     {
+                       "name": "subjects/266",
+                       "displayName": "COMPUTER SCIENCES",
+                       "abbreviation": "COMP SCI",
+                       "graded": 238780,
+                       "gradeReports": 5049,
+                       "gpa": 3.266272300862719
+                     }
+                   ]
+                 }
+                 ```
+            operationId: SubjectService_SearchSubjects
+            parameters:
+                - name: query
+                  in: query
+                  description: The words to search for, such as `comp sci`.
+                  schema:
+                    type: string
+                - name: pageSize
+                  in: query
+                  description: |-
+                    The most subjects to return. The server returns at most 100, and 20 if
+                     this is unset or 0.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    A `next_page_token` from an earlier `SearchSubjects` call, to get the page
+                     after it. All other parameters must match the earlier call's.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SearchSubjectsResponse'
+    /v2/terms:
+        get:
+            tags:
+                - TermService
+            description: |-
+                Lists the terms, newest first unless `order_by` says otherwise.
+
+                 ```http
+                 GET /v2/terms?pageSize=2
+                 ```
+
+                 ```json
+                 {
+                   "terms": [
+                     {"name": "terms/1272", "displayName": "Fall 2026", "season": "SEASON_FALL", "year": 2026},
+                     {"name": "terms/1264", "displayName": "Spring 2026", "season": "SEASON_SPRING", "year": 2026}
+                   ],
+                   "nextPageToken": "CAI",
+                   "totalSize": 75
+                 }
+                 ```
+            operationId: TermService_ListTerms
+            parameters:
+                - name: pageSize
+                  in: query
+                  description: |-
+                    The most terms to return. The server returns at most 100, and 50 if this
+                     is unset or 0.
+                  schema:
+                    type: integer
+                    format: int32
+                - name: pageToken
+                  in: query
+                  description: |-
+                    A `next_page_token` from an earlier `ListTerms` call, to get the page after
+                     it. All other parameters must match the earlier call's.
+                  schema:
+                    type: string
+                - name: filter
+                  in: query
+                  description: |-
+                    Which terms to return, in the [AIP-160](https://aip.dev/160) syntax with
+                     equality joined by `AND`, on `season` and `year`. For example,
+                     `season = SEASON_FALL AND year = 2024`.
+                  schema:
+                    type: string
+                - name: orderBy
+                  in: query
+                  description: |-
+                    How to sort the terms, as a comma-separated list of fields, each followed
+                     by `desc` to sort it descending. Terms sort by `name`, their code, which
+                     sorts them in the order they happened. The default is `name desc`, newest
+                     first.
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListTermsResponse'
+    /v2/terms/{term}:
+        get:
+            tags:
+                - TermService
+            description: |-
+                Gets a term by its code.
+
+                 ```http
+                 GET /v2/terms/1252
+                 ```
+
+                 ```json
+                 {
+                   "name": "terms/1252",
+                   "displayName": "Fall 2024",
+                   "season": "SEASON_FALL",
+                   "year": 2024
+                 }
+                 ```
+            operationId: TermService_GetTerm
+            parameters:
+                - name: term
+                  in: path
+                  description: The term id.
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Term'
+    /v2/version:
+        get:
+            tags:
+                - VersionService
+            description: Gets the version of the course data the API is serving.
+            operationId: VersionService_GetVersion
+            responses:
+                "200":
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Version'
+components:
+    schemas:
+        BatchGetInstructorsResponse:
+            type: object
+            properties:
+                instructors:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Instructor'
+                    description: The instructors, in the order of the request's `names`.
+            description: The response message for `BatchGetInstructors`.
+        Course:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: |-
+                        The course's resource name, such as
+                         `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`.
+                number:
+                    readOnly: true
+                    type: string
+                    description: The course's number, such as `577`, the same under each of its subjects.
+                subjects:
+                    readOnly: true
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The resource names of the subjects the course is listed under, such as
+                         `subjects/266`, by code.
+                title:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The course's title in its latest offering with one, such as
+                         `Introduction to Algorithms`.
+                titles:
+                    readOnly: true
+                    type: array
+                    items:
+                        type: string
+                    description: Every title the course has had, newest first, each once.
+                legacyIds:
+                    readOnly: true
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        IDs the course had before, which the API still accepts in its place.
+                         A link to `courses/{legacy_id}` can redirect to this course.
+                graded:
+                    readOnly: true
+                    type: integer
+                    description: |-
+                        How many A to F grades were given in the course, the grades that count
+                         toward a GPA.
+                    format: int32
+                gradeReports:
+                    readOnly: true
+                    type: integer
+                    description: |-
+                        How many grade reports with grades the course has, one per section number
+                         of each offering. `graded / grade_reports` is the average class size.
+                    format: int32
+                gpa:
+                    readOnly: true
+                    type: number
+                    description: |-
+                        The average of the A to F grades given in the course, on UW–Madison's
+                         4-point scale, or unset if none were given.
+                    format: double
+            description: |-
+                A course across the terms it was offered in: the course offerings that
+                 share a subject and number. Cross-listed courses are one course, listed
+                 under each of their subjects. Its ID is a UUID computed from the data.
+        CourseGrades:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: |-
+                        The resource name of the course's grades, such as
+                         `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades`.
+                distribution:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/GradeDistribution'
+                    description: The grades in every offering of the course.
+                courseOfferings:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CourseOfferingGradeTotal'
+                    description: The grades in each offering of the course, newest term first.
+                instructors:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/InstructorGradeTotal'
+                    description: The grades each instructor gave in the course, most graded first.
+            description: The grades given in a course in every term it was offered.
+        CourseOffering:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: |-
+                        The course offering's resource name, such as
+                         `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94`.
+                term:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The resource name of the term the course was offered in, such as
+                         `terms/1252`.
+                number:
+                    readOnly: true
+                    type: string
+                    description: The course's number in the term, such as `577`.
+                subjects:
+                    readOnly: true
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The resource names of the subjects the course was listed under in the
+                         term, such as `subjects/266`, by code.
+                title:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The course's title in the term, such as `Introduction to Algorithms`, or
+                         empty if the registrar didn't report one.
+                sections:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CourseOffering_Section'
+                    description: The course offering's sections, by component and number.
+                legacyIds:
+                    readOnly: true
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        IDs the course offering had before, which the API still accepts in its
+                         place. A link to `courses/{course}/offerings/{legacy_id}` can redirect to
+                         this course offering.
+            description: |-
+                A course in one term, under all of its cross-listed subjects. Its ID is a
+                 UUID computed from its term, number and subjects.
+        CourseOfferingGradeTotal:
+            type: object
+            properties:
+                courseOffering:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The course offering's resource name, such as
+                         `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94`.
+                term:
+                    readOnly: true
+                    type: string
+                    description: The resource name of the course offering's term, such as `terms/1252`.
+                distribution:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/GradeDistribution'
+                    description: The grades in all of the course offering's sections.
+                sections:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SectionGrades'
+                    description: The grades in each section, by section number.
+            description: The grades given in one course offering, with its sections.
+        CourseOfferingGrades:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: |-
+                        The resource name of the course offering's grades, such as
+                         `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades`.
+                distribution:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/GradeDistribution'
+                    description: The grades in all of the course offering's sections.
+                sections:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/SectionGrades'
+                    description: The grades in each section, by section number.
+                instructors:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/InstructorGradeTotal'
+                    description: |-
+                        The grades each instructor gave in the course offering, most graded
+                         first.
+            description: |-
+                The grades given in a course offering.
+
+                 (-- api-linter: core::0123::resource-pattern-singular=disabled
+                     aip.dev/not-precedent: AIP-122 lets a nested collection drop its
+                     parent's name, as `offerings` does, and its singleton `grades` drops
+                     it the same way. --)
+        CourseOffering_Meeting:
+            type: object
+            properties:
+                startTime:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/TimeOfDay'
+                    description: |-
+                        The time the meeting starts, in Madison's time zone, or unset if it
+                         has no set time.
+                endTime:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/TimeOfDay'
+                    description: |-
+                        The time the meeting ends, in Madison's time zone, or unset if it has no
+                         set time.
+                days:
+                    readOnly: true
+                    type: array
+                    items:
+                        enum:
+                            - DAY_OF_WEEK_UNSPECIFIED
+                            - MONDAY
+                            - TUESDAY
+                            - WEDNESDAY
+                            - THURSDAY
+                            - FRIDAY
+                            - SATURDAY
+                            - SUNDAY
+                        type: string
+                        format: enum
+                    description: The days of the week the meeting is on, Monday first.
+                facility:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The registrar's code for where the meeting is, its building's number
+                         and room, such as `0060 1220`, or empty if it has no set place.
+            description: A time and place a section meets every week.
+        CourseOffering_Section:
+            type: object
+            properties:
+                component:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The section's component, such as `LEC` for a lecture, `LAB` for a lab
+                         or `DIS` for a discussion.
+                number:
+                    readOnly: true
+                    type: string
+                    description: The section's number, such as `001`.
+                session:
+                    readOnly: true
+                    type: string
+                    description: The session the section runs in, such as `A1` for the whole term.
+                enrollment:
+                    readOnly: true
+                    type: integer
+                    description: |-
+                        How many students enrolled in the section, or unset if the registrar
+                         didn't report it.
+                    format: int32
+                meetings:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CourseOffering_Meeting'
+                    description: When and where the section meets.
+                instructors:
+                    readOnly: true
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The resource names of the section's instructors, such as
+                         `instructors/0006043085`.
+            description: |-
+                A section of a course offering: a lecture, lab, discussion or other
+                 component, at its own times.
+        GradeDistribution:
+            type: object
+            properties:
+                aCount:
+                    readOnly: true
+                    type: integer
+                    description: How many A grades were given.
+                    format: int32
+                abCount:
+                    readOnly: true
+                    type: integer
+                    description: How many AB grades were given.
+                    format: int32
+                bCount:
+                    readOnly: true
+                    type: integer
+                    description: How many B grades were given.
+                    format: int32
+                bcCount:
+                    readOnly: true
+                    type: integer
+                    description: How many BC grades were given.
+                    format: int32
+                cCount:
+                    readOnly: true
+                    type: integer
+                    description: How many C grades were given.
+                    format: int32
+                dCount:
+                    readOnly: true
+                    type: integer
+                    description: How many D grades were given.
+                    format: int32
+                fCount:
+                    readOnly: true
+                    type: integer
+                    description: How many F grades were given.
+                    format: int32
+                sCount:
+                    readOnly: true
+                    type: integer
+                    description: How many S (satisfactory) grades were given.
+                    format: int32
+                uCount:
+                    readOnly: true
+                    type: integer
+                    description: How many U (unsatisfactory) grades were given.
+                    format: int32
+                crCount:
+                    readOnly: true
+                    type: integer
+                    description: How many CR (credit) grades were given.
+                    format: int32
+                nCount:
+                    readOnly: true
+                    type: integer
+                    description: How many N (no credit) grades were given.
+                    format: int32
+                pCount:
+                    readOnly: true
+                    type: integer
+                    description: How many P (progress) grades were given.
+                    format: int32
+                iCount:
+                    readOnly: true
+                    type: integer
+                    description: How many I (incomplete) grades were given.
+                    format: int32
+                nwCount:
+                    readOnly: true
+                    type: integer
+                    description: How many NW (no work) grades were given.
+                    format: int32
+                nrCount:
+                    readOnly: true
+                    type: integer
+                    description: How many NR (not reported) grades were given.
+                    format: int32
+                otherCount:
+                    readOnly: true
+                    type: integer
+                    description: |-
+                        How many other grades were given, ones the registrar's reports don't
+                         break out.
+                    format: int32
+                graded:
+                    readOnly: true
+                    type: integer
+                    description: How many A to F grades were given, the grades that count toward a GPA.
+                    format: int32
+                gpa:
+                    readOnly: true
+                    type: number
+                    description: |-
+                        The average of the A to F grades on UW–Madison's 4-point scale, or unset
+                         if none were given.
+                    format: double
+            description: |-
+                How many of each grade were given, from one or more of the registrar's
+                 grade reports. Sections with 5 or fewer grades are redacted by the
+                 registrar, so their grades are unknown and not counted.
+        Instructor:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: The instructor's resource name, such as `instructors/0006043085`.
+                displayName:
+                    readOnly: true
+                    type: string
+                    description: The instructor's current name, such as `MARC RENAULT`.
+                graded:
+                    readOnly: true
+                    type: integer
+                    description: |-
+                        How many A to F grades were given in the sections the instructor taught,
+                         the grades that count toward a GPA.
+                    format: int32
+                gradeReports:
+                    readOnly: true
+                    type: integer
+                    description: |-
+                        How many grade reports with grades the instructor is credited with, one
+                         per section number they taught in each course offering.
+                         `graded / grade_reports` is their average class size.
+                    format: int32
+                gpa:
+                    readOnly: true
+                    type: number
+                    description: |-
+                        The average of the A to F grades given in the sections the instructor
+                         taught, on UW–Madison's 4-point scale, or unset if none were given.
+                    format: double
+            description: |-
+                Someone who teaches at UW–Madison. Their ID is their employee ID, such as
+                 `0006043085`.
+        InstructorGradeTotal:
+            type: object
+            properties:
+                instructor:
+                    readOnly: true
+                    type: string
+                    description: The instructor's resource name, such as `instructors/0006043085`.
+                distribution:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/GradeDistribution'
+                    description: |-
+                        The grades in the sections the instructor taught. A grade report counts
+                         toward every instructor who taught a section with its number.
+            description: The grades an instructor gave in a course or course offering.
+        InstructorGrades:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: |-
+                        The resource name of the instructor's grades, such as
+                         `instructors/0006043085/grades`.
+                distribution:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/GradeDistribution'
+                    description: The grades in every section the instructor taught.
+                courseOfferings:
+                    readOnly: true
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CourseOfferingGradeTotal'
+                    description: |-
+                        The grades in each course offering the instructor taught, newest term
+                         first, with only the sections they taught.
+            description: The grades an instructor gave in every course offering they taught.
+        ListCourseOfferingsResponse:
+            type: object
+            properties:
+                courseOfferings:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/CourseOffering'
+                    description: The page of course offerings.
+                nextPageToken:
+                    type: string
+                    description: A token to get the next page with, or empty on the last page.
+                totalSize:
+                    type: integer
+                    description: How many course offerings match the filter, across all pages.
+                    format: int32
+            description: The response message for `ListCourseOfferings`.
+        ListCoursesResponse:
+            type: object
+            properties:
+                courses:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Course'
+                    description: The page of courses.
+                nextPageToken:
+                    type: string
+                    description: A token to get the next page with, or empty on the last page.
+                totalSize:
+                    type: integer
+                    description: How many courses match the filter, across all pages.
+                    format: int32
+            description: The response message for `ListCourses`.
+        ListInstructorsResponse:
+            type: object
+            properties:
+                instructors:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Instructor'
+                    description: The page of instructors.
+                nextPageToken:
+                    type: string
+                    description: A token to get the next page with, or empty on the last page.
+                totalSize:
+                    type: integer
+                    description: How many instructors match the filter, across all pages.
+                    format: int32
+            description: The response message for `ListInstructors`.
+        ListSubjectsResponse:
+            type: object
+            properties:
+                subjects:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Subject'
+                    description: The page of subjects.
+                nextPageToken:
+                    type: string
+                    description: A token to get the next page with, or empty on the last page.
+                totalSize:
+                    type: integer
+                    description: How many subjects match the filter, across all pages.
+                    format: int32
+            description: The response message for `ListSubjects`.
+        ListTermsResponse:
+            type: object
+            properties:
+                terms:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Term'
+                    description: The page of terms.
+                nextPageToken:
+                    type: string
+                    description: A token to get the next page with, or empty on the last page.
+                totalSize:
+                    type: integer
+                    description: How many terms match the filter, across all pages.
+                    format: int32
+            description: The response message for `ListTerms`.
+        SearchCoursesResponse:
+            type: object
+            properties:
+                courses:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Course'
+                    description: The page of courses that match the query, best match first.
+                nextPageToken:
+                    type: string
+                    description: A token to get the next page with, or empty on the last page.
+            description: The response message for `SearchCourses`.
+        SearchInstructorsResponse:
+            type: object
+            properties:
+                instructors:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Instructor'
+                    description: The page of instructors that match the query, best match first.
+                nextPageToken:
+                    type: string
+                    description: A token to get the next page with, or empty on the last page.
+            description: The response message for `SearchInstructors`.
+        SearchSubjectsResponse:
+            type: object
+            properties:
+                subjects:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/Subject'
+                    description: The page of subjects that match the query, best match first.
+                nextPageToken:
+                    type: string
+                    description: A token to get the next page with, or empty on the last page.
+            description: The response message for `SearchSubjects`.
+        SectionGrades:
+            type: object
+            properties:
+                section:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The section's number, such as `001`. Grade reports cover each section
+                         number once, whatever its component, so a lecture and a lab with the same
+                         number share one report.
+                instructors:
+                    readOnly: true
+                    type: array
+                    items:
+                        type: string
+                    description: |-
+                        The resource names of the instructors who teach a section with this
+                         number, such as `instructors/0006043085`.
+                redacted:
+                    readOnly: true
+                    type: boolean
+                    description: |-
+                        Whether the registrar redacted the section's grades because it had 5 or
+                         fewer. A redacted section has an empty distribution.
+                distribution:
+                    readOnly: true
+                    allOf:
+                        - $ref: '#/components/schemas/GradeDistribution'
+                    description: The section's grades.
+            description: The grades given in one section of a course offering.
+        Subject:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: The subject's resource name, such as `subjects/266`.
+                displayName:
+                    readOnly: true
+                    type: string
+                    description: The subject's current name, such as `COMPUTER SCIENCES`.
+                abbreviation:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The subject's current abbreviation, such as `COMP SCI`, which course
+                         listings show before the course's number.
+                graded:
+                    readOnly: true
+                    type: integer
+                    description: |-
+                        How many A to F grades were given in the subject's courses, the grades
+                         that count toward a GPA.
+                    format: int32
+                gradeReports:
+                    readOnly: true
+                    type: integer
+                    description: |-
+                        How many grade reports with grades the subject has, one per section
+                         number of each course offering. `graded / grade_reports` is the average
+                         class size.
+                    format: int32
+                gpa:
+                    readOnly: true
+                    type: number
+                    description: |-
+                        The average of the A to F grades given in the subject's courses, on
+                         UW–Madison's 4-point scale, or unset if none were given.
+                    format: double
+            description: |-
+                A subject that courses are listed under, such as Computer Sciences. Its ID
+                 is the registrar's subject code, such as `266`.
+        Term:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: The term's resource name, such as `terms/1252`.
+                displayName:
+                    readOnly: true
+                    type: string
+                    description: The term's name for people to read, such as `Fall 2024`.
+                season:
+                    readOnly: true
+                    enum:
+                        - SEASON_UNSPECIFIED
+                        - SEASON_FALL
+                        - SEASON_SPRING
+                        - SEASON_SUMMER
+                    type: string
+                    description: The term's season.
+                    format: enum
+                year:
+                    readOnly: true
+                    type: integer
+                    description: The calendar year in which the term starts, such as `2024`.
+                    format: int32
+            description: |-
+                A term in which UW–Madison offers courses. Its ID is the registrar's term
+                 code: a century digit (`1` for the 2000s), the last two digits of the
+                 academic year's end, and the season (`2` for fall, `4` for spring and `6`
+                 for summer). `1252` is fall 2024, in the 2024–25 academic year.
+        TimeOfDay:
+            type: object
+            properties:
+                hours:
+                    type: integer
+                    description: |-
+                        Hours of a day in 24 hour format. Must be greater than or equal to 0 and
+                         typically must be less than or equal to 23. An API may choose to allow the
+                         value "24:00:00" for scenarios like business closing time.
+                    format: int32
+                minutes:
+                    type: integer
+                    description: |-
+                        Minutes of an hour. Must be greater than or equal to 0 and less than or
+                         equal to 59.
+                    format: int32
+                seconds:
+                    type: integer
+                    description: |-
+                        Seconds of a minute. Must be greater than or equal to 0 and typically must
+                         be less than or equal to 59. An API may allow the value 60 if it allows
+                         leap-seconds.
+                    format: int32
+                nanos:
+                    type: integer
+                    description: |-
+                        Fractions of seconds, in nanoseconds. Must be greater than or equal to 0
+                         and less than or equal to 999,999,999.
+                    format: int32
+            description: |-
+                Represents a time of day. The date and time zone are either not significant
+                 or are specified elsewhere. An API may choose to allow leap seconds. Related
+                 types are [google.type.Date][google.type.Date] and
+                 `google.protobuf.Timestamp`.
+        Version:
+            type: object
+            properties:
+                name:
+                    type: string
+                    description: The resource name of the version, which is always `version`.
+                dataVersion:
+                    readOnly: true
+                    type: string
+                    description: |-
+                        The tag of the course data release the API is serving, such as `v2026.1`,
+                         or `unknown` when the API hasn't loaded a release. Responses with the same
+                         data version have the same data.
+            description: |-
+                The version of the course data the API is serving. There is one version at
+                 a time, and it changes when the API swaps in a new release of the data.
+tags:
+    - name: CourseService
+      description: Lists and searches courses, their offerings in each term, and their grades.
+    - name: InstructorService
+      description: Lists and searches instructors, and the grades they gave.
+    - name: SubjectService
+      description: Lists and searches the subjects that courses are listed under.
+    - name: TermService
+      description: Lists the terms the API has data for.
+    - name: VersionService
+      description: Reports which version of the course data the API is serving.
