@@ -6,9 +6,9 @@ services:
       context: .
       dockerfile: Dockerfile
     volumes:
-      - ..:/workspace
+      - ../..:/workspace
       - bundle-cache:/usr/local/bundle
-    working_dir: /workspace
+    working_dir: /workspace/v1
     command: sleep infinity
     environment:
       - DATABASE_HOST=db
