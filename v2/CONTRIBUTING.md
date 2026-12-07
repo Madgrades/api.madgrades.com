@@ -2,7 +2,7 @@
 
 ## Setup
 
-The dev container in `.devcontainer/v2/` has everything the server needs: Rust, [buf](https://buf.build), Google's [api-linter](https://linter.aip.dev) and [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov). Outside it, install those yourself; `rust-toolchain.toml` pins the Rust version, and rustup installs it on the first `cargo` command.
+The dev container in `.devcontainer/v2/` has everything the server needs: Rust, [buf](https://buf.build), Google's [api-linter](https://linter.aip.dev), [gnostic](https://github.com/google/gnostic)'s `protoc-gen-openapi` and [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov). Outside it, install those yourself; `rust-toolchain.toml` pins the Rust version, and rustup installs it on the first `cargo` command.
 
 ## Running
 
@@ -13,7 +13,7 @@ MADGRADES_DATA_VERSION=v2026.1 cargo run
 curl localhost:8080/v2/version
 ```
 
-The server keeps accounts in `api.sqlite`, which it creates in the current directory and migrates when it starts. These variables configure it, and all of them are optional:
+The server keeps accounts in `api.sqlite`, which it creates in the current directory and migrates when it starts. These variables configure it. Over plain HTTP, as on `localhost`, all of them are optional, but when `MADGRADES_BASE_URL` is `https`, the server refuses to start without the GitHub app and the cookie key:
 
 - `MADGRADES_API_DB`: the path to `api.sqlite`, or `:memory:` for a database that's gone when the server stops.
 - `MADGRADES_BACKUP_DIR`: a directory to back `api.sqlite` up to when the server starts and every day after. Without it, there are no backups.
@@ -40,6 +40,7 @@ curl -H "Authorization: Bearer mg_..." localhost:8080/v2/version
 ```
 
 Keep the app's secret out of the repository, and use a separate OAuth app in production.
+The API's docs are at [localhost:8080/docs](http://localhost:8080/docs), generated from the `.proto` files.
 
 ## Testing
 
@@ -59,12 +60,13 @@ To add a table or change one in `api.sqlite`, add the next numbered file to `mig
 
 ## Changing the API
 
-The `.proto` files in `proto/` define the API, and their comments are its reference, so every message, field and method needs one. Follow the [AIPs](https://aip.dev): resources have a `name`, methods are the standard Get and List or custom methods, and each has a `google.api.http` GET mapping.
+The `.proto` files in `proto/` define the API, and their comments are its reference, so every message, field and method needs one, in Markdown, and every method's comment has an example request and response. Follow the [AIPs](https://aip.dev): resources have a `name`, methods are the standard Get and List or custom methods, and each has a `google.api.http` GET mapping. Each service has a module in `src/services/` that routes its methods.
 
-The server's Rust types are generated from `proto/descriptor.binpb`, a descriptor set built from the `.proto` files, so the build needs neither buf nor protoc. After changing a `.proto` file, rebuild it from `proto/` and commit it with the change:
+The server's Rust types and its docs pages are generated from `proto/descriptor.binpb`, a descriptor set built from the `.proto` files and their imports with their comments, so the build needs neither buf nor protoc. `openapi.yaml` is generated from them too. After changing a `.proto` file, rebuild both from `proto/` and commit them with the change:
 
 ```sh
-buf build --exclude-imports -o descriptor.binpb
+buf build -o descriptor.binpb
+buf generate
 ```
 
 CI checks the `.proto` files from `proto/` with these, so run them too:

@@ -1,0 +1,99 @@
+//! Tests the docs pages and the OpenAPI description.
+
+use axum::{
+    body::{self, Body},
+    http::{Request, StatusCode, header},
+};
+use madgrades_api::{AppState, Config};
+use tower::ServiceExt;
+
+async fn get(uri: &str) -> (StatusCode, String, String) {
+    let config = Config {
+        api_db: ":memory:".into(),
+        ..Config::from_vars(|_| None).unwrap()
+    };
+    let state = AppState::new(&config).unwrap();
+    let request = Request::get(uri).body(Body::empty()).unwrap();
+    let response = madgrades_api::app(state).oneshot(request).await.unwrap();
+    let status = response.status();
+    let content_type = response.headers()[header::CONTENT_TYPE]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let body = body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (
+        status,
+        content_type,
+        String::from_utf8(body.to_vec()).unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn index_lists_services_and_resources() {
+    let (status, content_type, html) = get("/docs").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(content_type, "text/html; charset=utf-8");
+    assert!(html.contains("<h3 id=\"CourseService\">CourseService</h3>"));
+    assert!(html.contains("<p>Lists and searches courses"));
+    assert!(html.contains(r#"<a href="/docs/courseOffering">CourseOffering</a>"#));
+    assert!(html.contains(r#"<a href="/docs/course#SearchCourses">SearchCourses</a>"#));
+    assert!(html.contains(
+        r#"<code><span class="http">GET</span> /v2/courses/{course}/offerings/{offering}/grades</code>"#
+    ));
+}
+
+#[tokio::test]
+async fn resource_page_has_fields_and_methods() {
+    let (status, _, html) = get("/docs/courseOffering").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("<h1>CourseOffering</h1>"));
+    assert!(html.contains("<code>api.madgrades.com/CourseOffering</code>"));
+    assert!(html.contains("<h3 id=\"ListCourseOfferings\">ListCourseOfferings</h3>"));
+    assert!(html.contains(
+        r#"<pre><code><span class="http">GET</span> /v2/courses/{course}/offerings</code></pre>"#
+    ));
+    // A path parameter, linking to the resource it names.
+    assert!(html.contains(
+        r#"<td><code>parent</code></td>
+<td>path</td>
+<td><a href="/docs/course"><code>Course name</code></a><br><span class="behavior">REQUIRED</span></td>"#
+    ));
+    // A field, with its behavior and its comment rendered from Markdown.
+    assert!(html.contains(
+        r#"<td><code>name</code></td>
+<td><code>string</code><br><span class="behavior">IDENTIFIER</span></td>
+<td><p>The course offering's resource name, such as"#
+    ));
+    // The method's example, as written in its comment.
+    assert!(html.contains(r#"<pre><code class="language-http">GET /v2/courses/641b1ff9"#));
+    // Messages from other packages are described on the page too.
+    assert!(html.contains(r#"<h3 id="google.type.TimeOfDay">google.type.TimeOfDay</h3>"#));
+    assert!(html.contains("<code>WEDNESDAY</code>"));
+}
+
+#[tokio::test]
+async fn resource_page_leaves_out_internal_comments() {
+    let (status, _, html) = get("/docs/courseOfferingGrades").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("The grades given in a course offering."));
+    assert!(!html.contains("api-linter"));
+}
+
+#[tokio::test]
+async fn unknown_resource_is_not_found() {
+    let (status, content_type, html) = get("/docs/nothing").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(content_type, "text/html; charset=utf-8");
+    assert!(html.contains("<code>nothing</code>"));
+}
+
+#[tokio::test]
+async fn serves_openapi() {
+    let (status, content_type, yaml) = get("/v2/openapi.yaml").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(content_type, "application/yaml");
+    assert!(yaml.contains("openapi: 3.0.3"));
+    assert!(yaml.contains("operationId: CourseService_SearchCourses"));
+}

@@ -7,8 +7,10 @@
 pub mod accounts;
 pub mod api_db;
 pub mod config;
+mod docs;
 pub mod error;
 pub mod proto;
+mod services;
 mod version;
 
 use std::{error::Error, future::Future, io, sync::Arc};
@@ -62,6 +64,8 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/v2/version", get(version::get_version))
         .merge(accounts::routes())
+        .merge(services::routes())
+        .merge(docs::routes())
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),

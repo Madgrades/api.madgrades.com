@@ -17,6 +17,8 @@ pub enum Code {
     Unauthenticated,
     /// The server failed in a way the client can't fix.
     Internal,
+    /// The method isn't implemented.
+    Unimplemented,
 }
 
 impl Code {
@@ -27,6 +29,7 @@ impl Code {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+            Self::Unimplemented => StatusCode::NOT_IMPLEMENTED,
         }
     }
 
@@ -37,6 +40,7 @@ impl Code {
             Self::NotFound => "NOT_FOUND",
             Self::Unauthenticated => "UNAUTHENTICATED",
             Self::Internal => "INTERNAL",
+            Self::Unimplemented => "UNIMPLEMENTED",
         }
     }
 }
@@ -71,6 +75,11 @@ impl ApiError {
     #[must_use]
     pub fn internal() -> Self {
         Self::new(Code::Internal, "The server failed to handle the request.")
+    }
+
+    /// Creates an `UNIMPLEMENTED` error.
+    pub fn unimplemented(message: impl Into<String>) -> Self {
+        Self::new(Code::Unimplemented, message)
     }
 }
 
