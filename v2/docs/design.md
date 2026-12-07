@@ -1,6 +1,6 @@
 # Design
 
-The Madgrades API's second version: a Rust server that serves [madgrades-course-db](https://github.com/Madgrades/madgrades-course-db)'s database as the `/v2` API, and the site at the root of api.madgrades.com where people get API tokens. It's one small binary with no database server or search server to run.
+The Madgrades API's second version: a Rust server that serves [madgrades-course-db](https://github.com/Madgrades/madgrades-course-db)'s database as the v2 API, over gRPC, and the site at the root of api.madgrades.com where people get API tokens. It's one small binary with no database server or search server to run.
 
 ## Data
 
@@ -13,13 +13,13 @@ No query joins the two. A request checks its token against `api.sqlite`, then re
 
 ### Updates
 
-The server checks course-db's releases every hour. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned in an `ETag` header and in `GET /v2/version`, so responses can be cached until the data changes.
+The server checks course-db's releases every hour. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned by `VersionService.GetVersion`. Responses only change when the data does, so the server caches each method's responses in memory, keyed on the request, and clears the cache when it swaps in a new release.
 
 ## API
 
 The API is defined in Protocol Buffers, in `v2/proto/`, following Google's [API Improvement Proposals](https://aip.dev). The `.proto` files are the API's reference: their comments become the [docs](#docs), madgrades.com generates its client from them, and CI checks them with `buf lint`, Google's `api-linter` and `buf breaking`, so a change that would break clients fails before it merges.
 
-It's served as JSON over HTTP, with each method mapped to a URL by a `google.api.http` annotation and JSON in the standard proto3 mapping. Every method is a GET, so browsers, `curl` and caches work with it as with any JSON API. Errors follow [AIP-193](https://aip.dev/193): a JSON `error` with the HTTP status, a message and the canonical status name, such as `NOT_FOUND`.
+It's served with [gRPC](https://grpc.io), and [gRPC-Web](https://github.com/grpc/grpc-web) for browsers, on the same port as the pages. madgrades.com calls it with a client generated from the `.proto` files by [protobuf-es](https://github.com/bufbuild/protobuf-es) and [connect-es](https://github.com/connectrpc/connect-es)'s gRPC-Web transport. Other clients use any gRPC library, or [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/) and `grpcurl` from a terminal; the server supports gRPC reflection so those need no `.proto` files. Each method still has a `google.api.http` annotation, as the AIPs require, which the docs show as the method's REST equivalent. Errors follow [AIP-193](https://aip.dev/193): a gRPC status with the canonical code, such as `NOT_FOUND`, and a message.
 
 ### Resources
 
@@ -31,7 +31,7 @@ It's served as JSON over HTTP, with each method mapped to a URL by a `google.api
 
 Each has the standard Get and List methods, and instructors also have BatchGet, so a page can get a course offering's instructors in one request. Resources refer to each other by resource name, such as a course's `subjects`. List methods page with `page_size` and `page_token`, sort with `order_by` (such as `gpa desc` or `graded desc` for the explore pages, which courses, subjects and instructors carry as `gpa`, `graded` and `grade_reports`), and take a `filter` in a small subset of [AIP-160](https://aip.dev/160): equality on a resource's fields and `:` on its repeated ones, such as `subjects:"subjects/266"`, joined by `AND`.
 
-Grades are singletons under the resource they describe: `courses/{course}/grades`, `courses/{course}/offerings/{offering}/grades` and `instructors/{instructor}/grades`. Each has the totals and the distribution by term, section and instructor. Counts are `int32`, which holds the largest totals many times over and stays a number in JSON, where `int64` would be a string.
+Grades are singletons under the resource they describe: `courses/{course}/grades`, `courses/{course}/offerings/{offering}/grades` and `instructors/{instructor}/grades`. Each has the totals and the distribution by term, section and instructor. Counts are `int32`, which holds the largest totals many times over.
 
 ### Search
 
@@ -43,7 +43,7 @@ Every Get accepts a legacy ID in place of a current one and returns the current 
 
 ## Accounts and tokens
 
-Every `/v2` request needs an API token, sent as `Authorization: Bearer <token>`. A token identifies who uses the API, and lets one be revoked without affecting anyone else.
+Every call to the API's services needs an API token, sent as `authorization: Bearer <token>` metadata, which gRPC-Web sends as a header. `VersionService` and reflection are open. A token identifies who uses the API, and lets one be revoked without affecting anyone else.
 
 People sign in with GitHub at the root of api.madgrades.com to create a token. The server keeps an account's GitHub user ID, login, name and primary verified email, and a SHA-256 hash of its token, never the token itself, so a token is shown once when it's created. Creating a new one replaces it. A token is `mg_` and 256 random bits, so it's recognizable in a leak and can't be guessed.
 
@@ -58,23 +58,22 @@ The pages at the root, the sign-in page and the API's docs, are rendered on the 
 The API's docs are generated from the `.proto` files, so they can't disagree with the API:
 
 - `buf build` writes the protos and their imports as a descriptor set with their source info, which keeps every comment. It's committed, and CI checks it matches the protos. The server embeds it in its binary and generates its Rust types from it.
-- The docs pages walk the descriptor set with [prost-reflect](https://github.com/andrewhickman/prost-reflect): an index at `/docs` of the services and resources, and a page per resource at `/docs/{resource}`, by its singular name such as `/docs/courseOffering`, with its fields, and for each method its URL and HTTP verb from its `google.api.http` annotation, its request parameters and its response, each with its comment. Field behaviors such as `OUTPUT_ONLY` and `IDENTIFIER` are shown next to the fields they mark.
+- The docs pages walk the descriptor set with [prost-reflect](https://github.com/andrewhickman/prost-reflect): an index at `/docs` of the services and resources, and a page per resource at `/docs/{resource}`, by its singular name such as `/docs/courseOffering`, with its fields, and for each method its full gRPC name, its request fields and its response, each with its comment. Field behaviors such as `OUTPUT_ONLY` and `IDENTIFIER` are shown next to the fields they mark.
 - Comments are Markdown, as AIP-192 asks, rendered with [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark). An example request and response in a method's comment appears on its page as written.
-- `buf generate` also writes an OpenAPI description, `v2/openapi.yaml`, with [gnostic](https://github.com/google/gnostic)'s `protoc-gen-openapi`. It's committed and checked like the descriptor set, and served at `/v2/openapi.yaml` for tools that read OpenAPI.
 
 `api-linter` requires every message, field and method to have a comment, so nothing reaches the docs undocumented.
 
 ## Routing
 
-The server owns api.madgrades.com's port. It serves `/v2`, the pages at the root and `/auth`, and forwards `/v1` unchanged to the Rails app, so both versions run behind one address with no separate proxy. Turning `/v1` off removes the forwarding rule.
+The server owns api.madgrades.com's port. It serves the gRPC services under their package path, `/madgrades.v2.*`, the pages at the root and `/auth`, and forwards `/v1` unchanged to the Rails app, so both versions run behind one address with no separate proxy. Turning `/v1` off removes the forwarding rule.
 
 ## Code
 
 Rust, in `v2/`:
 
-- [axum](https://github.com/tokio-rs/axum) for HTTP, and [askama](https://github.com/askama-rs/askama) for the pages, checked at compile time.
+- [tonic](https://github.com/hyperium/tonic) for gRPC, with `tonic-web` for gRPC-Web and `tonic-reflection`, mounted in an [axum](https://github.com/tokio-rs/axum) router that also serves the pages, and [askama](https://github.com/askama-rs/askama) for the pages, checked at compile time.
 - [rusqlite](https://github.com/rusqlite/rusqlite) with its bundled SQLite, which has FTS5: a small pool of read-only connections for `course-db.sqlite`, and one read-write connection for `api.sqlite`, whose queries are small.
-- [prost](https://github.com/tokio-rs/prost) generates the API's types from the `.proto` files, and [pbjson](https://github.com/influxdata/pbjson) their JSON mapping.
+- [prost](https://github.com/tokio-rs/prost) generates the API's messages from the `.proto` files, and tonic's build step their services.
 - [oauth2](https://github.com/ramosbugs/oauth2-rs) for GitHub sign-in, with [reqwest](https://github.com/seanmonstar/reqwest) on rustls to call GitHub, and axum-extra's signed and encrypted cookies.
 
 `cargo fmt`, `cargo clippy` with warnings as errors, and a 90% line coverage floor with `cargo llvm-cov`, as course-db has with Kotlin. Tests run against a small `course-db.sqlite` that course-db's test fixtures build. The server builds into a small Docker image from `v2/`, with a dev container in `.devcontainer/v2/`.
