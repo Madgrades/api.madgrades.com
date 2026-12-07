@@ -33,8 +33,9 @@ const PAGE_HEADERS: [(HeaderName, &str); 4] = [
 #[derive(Template)]
 #[template(path = "index.html")]
 struct IndexPage {
-    /// The URL of the API, such as `https://api.madgrades.com/v2`.
-    api_url: String,
+    /// The URL of the server without a trailing slash, such as
+    /// `https://api.madgrades.com`.
+    base_url: String,
     /// Whether sign-in is on.
     sign_in: bool,
     /// The signed-in account.
@@ -125,15 +126,16 @@ fn index_page(
     account: Option<(Account, Session)>,
     new_token: Option<&Token>,
 ) -> Response {
-    let api_url = state
+    let base_url = state
         .accounts
         .base_url
-        .join("v2")
-        .map_or_else(|_| "/v2".to_owned(), String::from);
+        .as_str()
+        .trim_end_matches('/')
+        .to_owned();
     page(
         StatusCode::OK,
         &IndexPage {
-            api_url,
+            base_url,
             sign_in: state.accounts.github.is_some(),
             csrf: account
                 .as_ref()

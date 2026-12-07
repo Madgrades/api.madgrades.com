@@ -250,7 +250,7 @@ async fn v2_needs_a_valid_token() {
         json!({
             "error": {
                 "code": 401,
-                "message": "The request needs an API token, in an `Authorization: Bearer` \
+                "message": "The request needs an API token, in an `authorization: Bearer` \
                             header. Get one at https://api.example.com/.",
                 "status": "UNAUTHENTICATED",
             }
@@ -269,6 +269,70 @@ async fn v2_needs_a_valid_token() {
     let page = api_request(&mut browser, Some(token.as_str())).await;
     assert_eq!(page.status, StatusCode::NOT_FOUND);
     assert_eq!(json(&page)["error"]["status"], "NOT_FOUND");
+}
+
+/// Calls a gRPC method the way gRPC-Web does.
+async fn grpc_call(browser: &mut Browser, path: &str, token: Option<&str>) -> Page {
+    let mut request = Request::post(path)
+        .header(header::CONTENT_TYPE, "application/grpc-web+proto")
+        .header("x-grpc-web", "1");
+    if let Some(token) = token {
+        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    browser.send(request, Body::empty()).await
+}
+
+const SEARCH_COURSES: &str = "/madgrades.v2.CourseService/SearchCourses";
+
+#[tokio::test]
+async fn grpc_services_need_a_valid_token() {
+    let mut browser = Browser::new(&config(None));
+
+    let page = grpc_call(&mut browser, SEARCH_COURSES, None).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(
+        page.headers[header::CONTENT_TYPE],
+        "application/grpc-web+proto"
+    );
+    assert_eq!(page.headers["grpc-status"], "16");
+    assert_eq!(
+        page.headers["grpc-message"],
+        "The request needs an API token, in an `authorization: Bearer` header. Get one at \
+         https://api.example.com/."
+    );
+    assert_eq!(page.body, "");
+
+    let page = grpc_call(&mut browser, SEARCH_COURSES, Some("mg_not-a-token")).await;
+    assert_eq!(page.headers["grpc-status"], "16");
+    assert_eq!(
+        page.headers["grpc-message"],
+        "The API token isn't valid. Get one at https://api.example.com/."
+    );
+
+    // Over gRPC rather than gRPC-Web, the content type matches.
+    let request = Request::post(SEARCH_COURSES).header(header::CONTENT_TYPE, "application/grpc");
+    let page = browser.send(request, Body::empty()).await;
+    assert_eq!(page.headers[header::CONTENT_TYPE], "application/grpc");
+    assert_eq!(page.headers["grpc-status"], "16");
+
+    // With a token, the call reaches the router, which has no such service
+    // yet.
+    let token = browser.state.accounts().create_test_token().await.unwrap();
+    let page = grpc_call(&mut browser, SEARCH_COURSES, Some(token.as_str())).await;
+    assert!(!page.headers.contains_key("grpc-status"));
+    assert_eq!(page.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn version_and_reflection_need_no_token() {
+    let mut browser = Browser::new(&config(None));
+    for path in [
+        "/madgrades.v2.VersionService/GetVersion",
+        "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
+    ] {
+        let page = grpc_call(&mut browser, path, None).await;
+        assert!(!page.headers.contains_key("grpc-status"), "{path}");
+    }
 }
 
 #[tokio::test]
@@ -324,8 +388,9 @@ async fn landing_page_explains_the_api() {
     assert!(page.body.contains(r#"href="/docs""#));
     assert!(
         page.body
-            .contains(r#""https://api.example.com/v2/courses:search?query=comp+sci+577""#)
+            .contains("https://api.example.com/madgrades.v2.CourseService/SearchCourses")
     );
+    assert!(page.body.contains("buf curl --protocol grpcweb"));
     assert!(
         page.body
             .contains(r#"href="/auth/github">Sign in with GitHub"#)

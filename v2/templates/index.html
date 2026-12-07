@@ -4,9 +4,12 @@
 <h1>UW–Madison grades, as an API</h1>
 <p>
   The Madgrades API serves the grade distributions, courses, instructors and
-  subjects behind <a href="https://madgrades.com">madgrades.com</a> as JSON over
-  HTTP: each course's offerings by term, with their sections, meetings,
-  instructors and grades.
+  subjects behind <a href="https://madgrades.com">madgrades.com</a>: each
+  course's offerings by term, with their sections, meetings, instructors and
+  grades. It's a <a href="https://grpc.io">gRPC</a> API, which browsers can call
+  with gRPC-Web, and it supports reflection, so tools like
+  <a href="https://buf.build/docs/reference/cli/buf/curl/"><code>buf curl</code></a>
+  and <code>grpcurl</code> can call it without the <code>.proto</code> files.
 </p>
 <p>
   The <a href="/docs">docs</a> list every resource and method, with example
@@ -15,11 +18,13 @@
 
 <h2>Tokens</h2>
 <p>
-  Every request needs an API token, sent in an <code>Authorization</code>
-  header:
+  Every call needs an API token, sent as <code>authorization</code>
+  metadata:
 </p>
-<pre><code>curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
-  "{{ api_url }}/courses:search?query=comp+sci+577"</code></pre>
+<pre><code>buf curl --protocol grpcweb \
+  --header "Authorization: Bearer $MADGRADES_TOKEN" \
+  --data '{"query": "comp sci 577"}' \
+  {{ base_url }}/madgrades.v2.CourseService/SearchCourses</code></pre>
 
 {% if let Some(account) = account %}
 <section aria-labelledby="account-heading">
@@ -63,6 +68,7 @@
 {% endif %}
 
 <p class="muted">
-  Tokens from the first version of the API work only with <code>/v1</code>. For <code>/v2</code>, sign in here to make a new one.
+  Tokens from the first version of the API work only with <code>/v1</code>. For
+  this version, sign in here to make a new one.
 </p>
 {% endblock %}

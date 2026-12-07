@@ -33,10 +33,11 @@ export MADGRADES_COOKIE_KEY="$(openssl rand -base64 64 | tr -d '\n')"
 cargo run
 ```
 
-Open `http://localhost:8080`, not `127.0.0.1`, and sign in. The session cookie is `Secure`, which Chrome and Firefox allow over plain HTTP only on `localhost`. Then make a token on the page and use it:
+Open `http://localhost:8080`, not `127.0.0.1`, and sign in. The session cookie is `Secure`, which Chrome and Firefox allow over plain HTTP only on `localhost`. Then make a token on the page and use it with [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/):
 
 ```sh
-curl -H "Authorization: Bearer mg_..." localhost:8080/v2/version
+buf curl --protocol grpcweb --header "Authorization: Bearer mg_..." \
+  http://localhost:8080/madgrades.v2.VersionService/GetVersion
 ```
 
 Keep the app's secret out of the repository, and use a separate OAuth app in production.
@@ -54,7 +55,7 @@ cargo llvm-cov --fail-under-lines 90
 
 The tests in `tests/` send requests to the router from `madgrades_api::app` without a socket, and also run the built binary to check its configuration and its shutdown. Coverage includes the binary, so new code needs tests to keep lines above 90%.
 
-Routes under `/v2` need an API token unless `PUBLIC_PATHS` in `src/accounts/auth.rs` lists them. Tests make one with `state.accounts().create_test_token()` on an `AppState` whose `api_db` is `:memory:`. The sign-in tests in `tests/accounts.rs` run against a local stand-in for GitHub's OAuth and REST endpoints, which `config::GitHub`'s URLs point to.
+Calls to the gRPC services under `/madgrades.v2.*`, and requests under `/v2`, need an API token unless `PUBLIC_PREFIXES` or `PUBLIC_PATHS` in `src/accounts/auth.rs` lists them. Tests make one with `state.accounts().create_test_token()` on an `AppState` whose `api_db` is `:memory:`. The sign-in tests in `tests/accounts.rs` run against a local stand-in for GitHub's OAuth and REST endpoints, which `config::GitHub`'s URLs point to.
 
 To add a table or change one in `api.sqlite`, add the next numbered file to `migrations/` and list it in `MIGRATIONS` in `src/api_db.rs`. Never change a migration that's been merged, since servers that have applied it won't apply it again.
 

@@ -20,7 +20,7 @@ use oauth2::url::Url;
 
 use self::github::GitHub;
 pub use self::{
-    auth::{PUBLIC_PATHS, needs_token, require_token},
+    auth::{PROTECTED_PREFIXES, PUBLIC_PATHS, PUBLIC_PREFIXES, needs_token, require_token},
     store::{Account, AccountId, GitHubUser},
     token::Token,
 };
