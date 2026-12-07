@@ -1,0 +1,139 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/annotations.proto";
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "TermProto";
+option java_package = "com.madgrades.v2";
+
+// Lists the terms the API has data for.
+service TermService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Gets a term by its code.
+  //
+  // ```http
+  // GET /v2/terms/1252
+  // ```
+  //
+  // ```json
+  // {
+  //   "name": "terms/1252",
+  //   "displayName": "Fall 2024",
+  //   "season": "SEASON_FALL",
+  //   "year": 2024
+  // }
+  // ```
+  rpc GetTerm(GetTermRequest) returns (Term) {
+    option (google.api.http) = {get: "/v2/{name=terms/*}"};
+    option (google.api.method_signature) = "name";
+  }
+
+  // Lists the terms, newest first unless `order_by` says otherwise.
+  //
+  // ```http
+  // GET /v2/terms?pageSize=2
+  // ```
+  //
+  // ```json
+  // {
+  //   "terms": [
+  //     {"name": "terms/1272", "displayName": "Fall 2026", "season": "SEASON_FALL", "year": 2026},
+  //     {"name": "terms/1264", "displayName": "Spring 2026", "season": "SEASON_SPRING", "year": 2026}
+  //   ],
+  //   "nextPageToken": "CAI",
+  //   "totalSize": 75
+  // }
+  // ```
+  rpc ListTerms(ListTermsRequest) returns (ListTermsResponse) {
+    option (google.api.http) = {get: "/v2/terms"};
+  }
+}
+
+// A term in which UW–Madison offers courses. Its ID is the registrar's term
+// code: a century digit (`1` for the 2000s), the last two digits of the
+// academic year's end, and the season (`2` for fall, `4` for spring and `6`
+// for summer). `1252` is fall 2024, in the 2024–25 academic year.
+message Term {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/Term"
+    pattern: "terms/{term}"
+    singular: "term"
+    plural: "terms"
+  };
+
+  // A season in which a term runs.
+  enum Season {
+    // The season isn't known.
+    SEASON_UNSPECIFIED = 0;
+
+    // The fall semester, from September to December.
+    SEASON_FALL = 1;
+
+    // The spring semester, from January to May.
+    SEASON_SPRING = 2;
+
+    // The summer sessions, from May to August.
+    SEASON_SUMMER = 3;
+  }
+
+  // The term's resource name, such as `terms/1252`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The term's name for people to read, such as `Fall 2024`.
+  string display_name = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The term's season.
+  Season season = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The calendar year in which the term starts, such as `2024`.
+  int32 year = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The request message for `GetTerm`.
+message GetTermRequest {
+  // The resource name of the term to get, such as `terms/1252`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Term"}
+  ];
+}
+
+// The request message for `ListTerms`.
+message ListTermsRequest {
+  // The most terms to return. The server returns at most 100, and 50 if this
+  // is unset or 0.
+  int32 page_size = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // A `next_page_token` from an earlier `ListTerms` call, to get the page after
+  // it. All other parameters must match the earlier call's.
+  string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Which terms to return, in the [AIP-160](https://aip.dev/160) syntax with
+  // equality joined by `AND`, on `season` and `year`. For example,
+  // `season = SEASON_FALL AND year = 2024`.
+  string filter = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // How to sort the terms, as a comma-separated list of fields, each followed
+  // by `desc` to sort it descending. Terms sort by `name`, their code, which
+  // sorts them in the order they happened. The default is `name desc`, newest
+  // first.
+  string order_by = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The response message for `ListTerms`.
+message ListTermsResponse {
+  // The page of terms.
+  repeated Term terms = 1;
+
+  // A token to get the next page with, or empty on the last page.
+  string next_page_token = 2;
+
+  // How many terms match the filter, across all pages.
+  int32 total_size = 3;
+}

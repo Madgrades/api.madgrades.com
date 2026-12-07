@@ -1,9 +1,17 @@
+# gnostic publishes protoc-gen-openapi only as Go source, so it's built here.
+FROM golang:1.27.4-trixie AS protoc-gen-openapi
+# Keep this in step with .github/workflows/v2.yml.
+ARG PROTOC_GEN_OPENAPI_VERSION=0.7.0
+RUN CGO_ENABLED=0 go install "github.com/google/gnostic/cmd/protoc-gen-openapi@v${PROTOC_GEN_OPENAPI_VERSION}"
+
 FROM mcr.microsoft.com/devcontainers/rust:1-trixie
 
 # Keep these in step with .github/workflows/v2.yml.
 ARG BUF_VERSION=1.76.0
 ARG API_LINTER_VERSION=2.4.1
 ARG CARGO_LLVM_COV_VERSION=0.9.4
+
+COPY --from=protoc-gen-openapi /go/bin/protoc-gen-openapi /usr/local/bin/protoc-gen-openapi
 
 RUN set -eux; \
     arch="$(uname -m)"; \

@@ -2,5 +2,7 @@
 !/Cargo.lock
 !/Cargo.toml
 !/build.rs
+!/openapi.yaml
 !/proto/descriptor.binpb
 !/src/
+!/templates/
