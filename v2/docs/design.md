@@ -17,7 +17,7 @@ The server checks course-db's releases every hour. When there's a new one, it do
 
 ## API
 
-The API is defined in Protocol Buffers, in `v2/proto/`, following Google's [API Improvement Proposals](https://aip.dev). The `.proto` files are the API's reference: their comments become the docs, madgrades.com generates its client from them, and CI checks them with `buf lint`, Google's `api-linter` and `buf breaking`, so a change that would break clients fails before it merges.
+The API is defined in Protocol Buffers, in `v2/proto/`, following Google's [API Improvement Proposals](https://aip.dev). The `.proto` files are the API's reference: their comments become the [docs](#docs), madgrades.com generates its client from them, and CI checks them with `buf lint`, Google's `api-linter` and `buf breaking`, so a change that would break clients fails before it merges.
 
 It's served as JSON over HTTP, with each method mapped to a URL by a `google.api.http` annotation and JSON in the standard proto3 mapping. Every method is a GET, so browsers, `curl` and caches work with it as with any JSON API.
 
@@ -47,7 +47,18 @@ Every `/v2` request needs an API token, sent as `Authorization: Bearer <token>`.
 
 People sign in with GitHub at the root of api.madgrades.com to create a token. The server keeps an account's GitHub user ID, name and email, and a SHA-256 hash of its token, never the token itself, so a token is shown once when it's created. Creating a new one replaces it.
 
-The pages at the root, the sign-in page and the API's docs, are rendered on the server from templates. The docs are generated from the `.proto` files' comments at build time.
+The pages at the root, the sign-in page and the API's docs, are rendered on the server from templates.
+
+## Docs
+
+The API's docs are generated from the `.proto` files, so they can't disagree with the API:
+
+- At build time, `buf build` writes the protos as a descriptor set with their source info, which keeps every comment. The server embeds it in its binary.
+- The docs pages walk the descriptor set: a page per resource with its fields, and for each method its URL and HTTP verb from its `google.api.http` annotation, its request parameters and its response, each with its comment. Field behaviors such as `OUTPUT_ONLY` and `IDENTIFIER` are shown next to the fields they mark.
+- Comments are Markdown, as AIP-192 asks, rendered with [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark). An example request and response in a method's comment appears on its page as written.
+- `buf generate` also writes an OpenAPI description with [gnostic](https://github.com/google/gnostic)'s `protoc-gen-openapi`, served at `/v2/openapi.yaml`, for tools that read OpenAPI.
+
+`api-linter` requires every message, field and method to have a comment, so nothing reaches the docs undocumented.
 
 ## Routing
 
