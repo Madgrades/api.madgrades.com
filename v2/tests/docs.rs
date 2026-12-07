@@ -8,8 +8,17 @@ use madgrades_api::{AppState, Config};
 use tower::ServiceExt;
 
 async fn get(uri: &str) -> (StatusCode, String, String) {
-    let state = AppState::new(&Config::from_vars(|_| None).unwrap());
-    let request = Request::get(uri).body(Body::empty()).unwrap();
+    let config = Config {
+        api_db: ":memory:".into(),
+        ..Config::from_vars(|_| None).unwrap()
+    };
+    let state = AppState::new(&config).unwrap();
+    // `/v2/openapi.yaml` needs a token, and the docs pages don't mind one.
+    let token = state.accounts().create_test_token().await.unwrap();
+    let request = Request::get(uri)
+        .header(header::AUTHORIZATION, format!("Bearer {}", token.as_str()))
+        .body(Body::empty())
+        .unwrap();
     let response = madgrades_api::app(state).oneshot(request).await.unwrap();
     let status = response.status();
     let content_type = response.headers()[header::CONTENT_TYPE]

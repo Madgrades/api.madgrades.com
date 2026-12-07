@@ -5,4 +5,5 @@
 !/openapi.yaml
 !/proto/descriptor.binpb
 !/src/
+!/migrations/
 !/templates/

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Madgrades API{% endblock %}</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --text: #1f1f1f;
+      --muted: #555;
+      --background: #fff;
+      --surface: #f4f4f5;
+      --border: #d4d4d8;
+      --accent: #b00020;
+      --accent-text: #fff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --text: #ededed;
+        --muted: #a1a1aa;
+        --background: #18181b;
+        --surface: #27272a;
+        --border: #3f3f46;
+        --accent: #f87171;
+        --accent-text: #18181b;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 1rem/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+      color: var(--text);
+      background: var(--background);
+    }
+    header, main, footer { max-width: 42rem; margin: 0 auto; padding: 0 1rem; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1.5rem; }
+    header a { color: var(--text); font-weight: 600; text-decoration: none; }
+    nav { display: flex; gap: 1rem; }
+    nav a { font-weight: 400; color: var(--muted); }
+    h1 { font-size: 2rem; line-height: 1.2; margin: 2.5rem 0 1rem; }
+    h2 { font-size: 1.25rem; margin: 2.5rem 0 0.5rem; }
+    a { color: var(--accent); }
+    a:hover { text-decoration-thickness: 2px; }
+    :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+    code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.9rem; }
+    pre, .token {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.75rem 1rem;
+      overflow-x: auto;
+    }
+    .token { display: block; word-break: break-all; user-select: all; }
+    .muted { color: var(--muted); }
+    .button {
+      display: inline-block;
+      font: inherit;
+      font-weight: 600;
+      color: var(--accent-text);
+      background: var(--accent);
+      border: 0;
+      border-radius: 6px;
+      padding: 0.5rem 1rem;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .link-button {
+      font: inherit;
+      color: var(--accent);
+      background: none;
+      border: 0;
+      padding: 0;
+      text-decoration: underline;
+      cursor: pointer;
+    }
+    .notice {
+      border-left: 4px solid var(--accent);
+      background: var(--surface);
+      padding: 0.75rem 1rem;
+      margin: 1rem 0;
+    }
+    footer { margin-top: 4rem; padding-bottom: 2rem; color: var(--muted); font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/">Madgrades API</a>
+    <nav aria-label="Main">
+      <a href="/docs">Docs</a>
+      <a href="https://madgrades.com">Madgrades</a>
+      <a href="https://github.com/Madgrades/api.madgrades.com">GitHub</a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer>
+    <p>Madgrades isn't affiliated with the University of Wisconsin–Madison.</p>
+  </footer>
+</body>
+</html>

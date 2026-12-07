@@ -11,14 +11,21 @@ publish = false
 arc-swap = "1.9.5"
 askama = "0.16.1"
 axum = "0.8.9"
+axum-extra = { version = "0.12.6", features = ["cookie-signed", "cookie-private"], default-features = false }
+base64 = "0.22.1"
+cookie = { version = "0.18.3", default-features = false }
 flate2 = "1.1.11"
+getrandom = "0.4.4"
+oauth2 = { version = "5.0.0", default-features = false }
 pbjson = "0.9.0"
 prost = "0.14.6"
 prost-reflect = "0.16.5"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-rusqlite = { version = "0.43.0", features = ["bundled", "functions"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls"] }
+rusqlite = { version = "0.43.0", features = ["bundled", "backup", "functions"] }
 serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.10.9"
+subtle = "2.6.1"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
