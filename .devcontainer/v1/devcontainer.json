@@ -1,8 +1,8 @@
 {
-  "name": "MadGrades API",
+  "name": "Madgrades API v1",
   "dockerComposeFile": "docker-compose.yml",
   "service": "app",
-  "workspaceFolder": "/workspace",
+  "workspaceFolder": "/workspace/v1",
   "customizations": {
     "vscode": {
       "extensions": [
