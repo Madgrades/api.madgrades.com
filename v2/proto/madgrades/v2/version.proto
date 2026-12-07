@@ -1,0 +1,51 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/annotations.proto";
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "VersionProto";
+option java_package = "com.madgrades.v2";
+
+// Reports which version of the course data the API is serving.
+service VersionService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Gets the version of the course data the API is serving.
+  rpc GetVersion(GetVersionRequest) returns (Version) {
+    option (google.api.http) = {get: "/v2/{name=version}"};
+    option (google.api.method_signature) = "name";
+  }
+}
+
+// The version of the course data the API is serving. There is one version at
+// a time, and it changes when the API swaps in a new release of the data.
+message Version {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/Version"
+    pattern: "version"
+    singular: "version"
+    plural: "versions"
+  };
+
+  // The resource name of the version, which is always `version`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The tag of the course data release the API is serving, such as `v2026.1`,
+  // or `unknown` when the API hasn't loaded a release. Responses with the same
+  // data version have the same data.
+  string data_version = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The request message for `GetVersion`.
+message GetVersionRequest {
+  // The resource name of the version to get, which is always `version`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Version"}
+  ];
+}
