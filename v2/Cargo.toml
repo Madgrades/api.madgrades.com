@@ -14,8 +14,8 @@ axum-extra = { version = "0.12.6", features = ["cookie-signed", "cookie-private"
 base64 = "0.22.1"
 cookie = { version = "0.18.3", default-features = false }
 getrandom = "0.4.4"
+moka = { version = "0.12.16", features = ["future"] }
 oauth2 = { version = "5.0.0", default-features = false }
-pbjson = "0.9.0"
 prost = "0.14.6"
 prost-reflect = "0.16.5"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
@@ -25,19 +25,24 @@ serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.10.9"
 subtle = "2.6.1"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
+tonic = "0.14.9"
+tonic-prost = "0.14.9"
+tonic-reflection = "0.14.9"
+tonic-web = "0.14.9"
+tower = { version = "0.5.3", default-features = false }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 
 [build-dependencies]
-pbjson-build = "0.9.0"
 prost = "0.14.6"
-prost-build = "0.14.6"
 prost-types = "0.14.6"
+tonic-prost-build = "0.14.9"
 
 [dev-dependencies]
 serde_json = "1.0.157"
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["io-util"] }
+tokio-stream = "0.1.19"
 tower = { version = "0.5.3", features = ["util"] }
 
 [lints.rust]

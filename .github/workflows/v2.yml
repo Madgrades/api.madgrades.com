@@ -20,8 +20,6 @@ env:
   BUF_VERSION: 1.76.0
   API_LINTER_VERSION: 2.4.1
   CARGO_LLVM_COV_VERSION: 0.9.4
-  GO_VERSION: 1.27.4
-  PROTOC_GEN_OPENAPI_VERSION: 0.7.0
 jobs:
   rust:
     name: Rust
@@ -65,15 +63,6 @@ jobs:
         with:
           version: ${{ env.BUF_VERSION }}
           setup_only: true
-      - name: Install Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache: false
-      - name: Install protoc-gen-openapi
-        run: |
-          go install "github.com/google/gnostic/cmd/protoc-gen-openapi@v${PROTOC_GEN_OPENAPI_VERSION}"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Install api-linter
         working-directory: ${{ runner.temp }}
         run: |
@@ -89,13 +78,6 @@ jobs:
           buf build -o descriptor.binpb
           if ! git diff --quiet -- descriptor.binpb; then
             echo "::error file=v2/proto/descriptor.binpb::The descriptor set doesn't match the .proto files. Run 'buf build -o descriptor.binpb' in v2/proto and commit it."
-            exit 1
-          fi
-      - name: Check the OpenAPI description is up to date
-        run: |
-          buf generate
-          if ! git diff --quiet -- ../openapi.yaml; then
-            echo "::error file=v2/openapi.yaml::The OpenAPI description doesn't match the .proto files. Run 'buf generate' in v2/proto and commit it."
             exit 1
           fi
       - name: api-linter
