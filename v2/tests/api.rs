@@ -60,3 +60,23 @@ async fn unknown_path_is_not_found() {
         })
     );
 }
+
+#[tokio::test]
+async fn unimplemented_method_is_501() {
+    let (status, body) = get(
+        state("v2026.1"),
+        "/v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades",
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(
+        body,
+        json!({
+            "error": {
+                "code": 501,
+                "message": "GetCourseGrades isn't implemented yet.",
+                "status": "UNIMPLEMENTED",
+            }
+        })
+    );
+}

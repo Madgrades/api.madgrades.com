@@ -1,0 +1,201 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "GradesProto";
+option java_package = "com.madgrades.v2";
+
+// How many of each grade were given, from one or more of the registrar's
+// grade reports. Sections with 5 or fewer grades are redacted by the
+// registrar, so their grades are unknown and not counted.
+message GradeDistribution {
+  // How many A grades were given.
+  int32 a_count = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many AB grades were given.
+  int32 ab_count = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many B grades were given.
+  int32 b_count = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many BC grades were given.
+  int32 bc_count = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many C grades were given.
+  int32 c_count = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many D grades were given.
+  int32 d_count = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many F grades were given.
+  int32 f_count = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many S (satisfactory) grades were given.
+  int32 s_count = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many U (unsatisfactory) grades were given.
+  int32 u_count = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many CR (credit) grades were given.
+  int32 cr_count = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many N (no credit) grades were given.
+  int32 n_count = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many P (progress) grades were given.
+  int32 p_count = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many I (incomplete) grades were given.
+  int32 i_count = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many NW (no work) grades were given.
+  int32 nw_count = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many NR (not reported) grades were given.
+  int32 nr_count = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many other grades were given, ones the registrar's reports don't
+  // break out.
+  int32 other_count = 16 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many A to F grades were given, the grades that count toward a GPA.
+  int32 graded = 17 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The average of the A to F grades on UW–Madison's 4-point scale, or unset
+  // if none were given.
+  optional double gpa = 18 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The grades given in one section of a course offering.
+message SectionGrades {
+  // The section's number, such as `001`. Grade reports cover each section
+  // number once, whatever its component, so a lecture and a lab with the same
+  // number share one report.
+  string section = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The resource names of the instructors who teach a section with this
+  // number, such as `instructors/0006043085`.
+  repeated string instructors = 2 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Instructor"}
+  ];
+
+  // Whether the registrar redacted the section's grades because it had 5 or
+  // fewer. A redacted section has an empty distribution.
+  bool redacted = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The section's grades.
+  GradeDistribution distribution = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The grades an instructor gave in a course or course offering.
+message InstructorGradeTotal {
+  // The instructor's resource name, such as `instructors/0006043085`.
+  string instructor = 1 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Instructor"}
+  ];
+
+  // The grades in the sections the instructor taught. A grade report counts
+  // toward every instructor who taught a section with its number.
+  GradeDistribution distribution = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The grades given in one course offering, with its sections.
+message CourseOfferingGradeTotal {
+  // The course offering's resource name, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94`.
+  string course_offering = 1 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.resource_reference) = {type: "api.madgrades.com/CourseOffering"}
+  ];
+
+  // The resource name of the course offering's term, such as `terms/1252`.
+  string term = 2 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Term"}
+  ];
+
+  // The grades in all of the course offering's sections.
+  GradeDistribution distribution = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The grades in each section, by section number.
+  repeated SectionGrades sections = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The grades given in a course in every term it was offered.
+message CourseGrades {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/CourseGrades"
+    pattern: "courses/{course}/grades"
+    singular: "courseGrades"
+    plural: "courseGrades"
+  };
+
+  // The resource name of the course's grades, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The grades in every offering of the course.
+  GradeDistribution distribution = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The grades in each offering of the course, newest term first.
+  repeated CourseOfferingGradeTotal course_offerings = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The grades each instructor gave in the course, most graded first.
+  repeated InstructorGradeTotal instructors = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The grades given in a course offering.
+//
+// (-- api-linter: core::0123::resource-pattern-singular=disabled
+//     aip.dev/not-precedent: AIP-122 lets a nested collection drop its
+//     parent's name, as `offerings` does, and its singleton `grades` drops
+//     it the same way. --)
+message CourseOfferingGrades {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/CourseOfferingGrades"
+    pattern: "courses/{course}/offerings/{offering}/grades"
+    singular: "courseOfferingGrades"
+    plural: "courseOfferingGrades"
+  };
+
+  // The resource name of the course offering's grades, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The grades in all of the course offering's sections.
+  GradeDistribution distribution = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The grades in each section, by section number.
+  repeated SectionGrades sections = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The grades each instructor gave in the course offering, most graded
+  // first.
+  repeated InstructorGradeTotal instructors = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The grades an instructor gave in every course offering they taught.
+message InstructorGrades {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/InstructorGrades"
+    pattern: "instructors/{instructor}/grades"
+    singular: "instructorGrades"
+    plural: "instructorGrades"
+  };
+
+  // The resource name of the instructor's grades, such as
+  // `instructors/0006043085/grades`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The grades in every section the instructor taught.
+  GradeDistribution distribution = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The grades in each course offering the instructor taught, newest term
+  // first, with only the sections they taught.
+  repeated CourseOfferingGradeTotal course_offerings = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

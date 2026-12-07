@@ -4,8 +4,10 @@
 //! socket, and [`serve`] runs it on a listener until a shutdown signal.
 
 pub mod config;
+mod docs;
 pub mod error;
 pub mod proto;
+mod services;
 mod version;
 
 use std::{future::Future, io, sync::Arc};
@@ -35,6 +37,8 @@ impl AppState {
 pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/v2/version", get(version::get_version))
+        .merge(services::routes())
+        .merge(docs::routes())
         .fallback(not_found)
         .with_state(state)
 }
