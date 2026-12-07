@@ -7,6 +7,7 @@
 pub mod accounts;
 pub mod api_db;
 pub mod config;
+pub mod data;
 mod docs;
 pub mod error;
 pub mod limits;

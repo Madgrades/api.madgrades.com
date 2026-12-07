@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Writes course-db.sql, the tests' course data, from a course-db release.
+
+The fixture is a small slice of a real course-db.sqlite: its schema unchanged,
+and the rows of a few courses in two terms, with their subjects, instructors,
+sections, meetings, grades, legacy IDs and search rows. The grade totals are
+recomputed from the slice with course-db's own queries, so they agree with its
+grade rows.
+
+    gh release download -R Madgrades/madgrades-course-db -p course-db.sqlite.gz -D /tmp/release
+    gunzip /tmp/release/course-db.sqlite.gz
+    tests/fixtures/make-course-db.py /tmp/release/course-db.sqlite <release tag>
+
+Run it from v2/. It needs Python's sqlite3 with FTS5, which most builds have.
+"""
+
+import sqlite3
+import sys
+from pathlib import Path
+
+OUT = Path(__file__).with_name("course-db.sql")
+
+TERMS = (1244, 1252)
+
+# Listings, by subject abbreviation and number, whose courses the fixture has.
+# COMP SCI 252 is cross-listed with E C E 252, the MATH courses share words for
+# search, and INTL BUS 365 has an offering with a legacy ID.
+LISTINGS = [
+    ("COMP SCI", "252"),
+    ("COMP SCI", "300"),
+    ("COMP SCI", "400"),
+    ("COMP SCI", "540"),
+    ("MATH", "221"),
+    ("MATH", "222"),
+    ("MATH", "340"),
+    ("HISTORY", "101"),
+    ("SPANISH", "102"),
+    ("INTL BUS", "365"),
+]
+
+# course-db's Aggregates, which compute the grade totals.
+GRADED = "a_count + ab_count + b_count + bc_count + c_count + d_count + f_count"
+POINTS = (
+    "a_count * 4.0 + ab_count * 3.5 + b_count * 3.0 + bc_count * 2.5 + c_count * 2.0"
+    " + d_count * 1.0"
+)
+TOTALS = (
+    f"SUM({GRADED}) AS graded, COUNT(*) AS grade_reports, "
+    f"SUM({POINTS}) / NULLIF(SUM({GRADED}), 0) AS gpa"
+)
+AGGREGATES = {
+    "course_grades": f"SELECT o.course_id, {TOTALS} FROM grades g "
+    "JOIN course_offerings o USING (course_offering_id) WHERE g.a_count IS NOT NULL "
+    "GROUP BY o.course_id",
+    "subject_grades": f"SELECT subject_code, {TOTALS} FROM grades "
+    "WHERE a_count IS NOT NULL GROUP BY subject_code",
+    "instructor_grades": f"SELECT t.instructor_id, {TOTALS} FROM grades g "
+    "JOIN (SELECT DISTINCT term_code, subject_code, course_number, section, instructor_id "
+    "FROM teachings) t USING (term_code, subject_code, course_number, section) "
+    "WHERE g.a_count IS NOT NULL GROUP BY t.instructor_id",
+}
+
+# A listing's rows in course-data's tables, by its term, subject, number and offer.
+LISTING_ROWS = (
+    "SELECT x.* FROM src.{table} x JOIN offerings o ON x.term_code = o.term_code "
+    "AND x.subject_code = o.subject_code AND x.course_number = o.course_number "
+    "AND x.offer IS o.offer"
+)
+
+# Each table's rows, in the order they're written, selected from the release
+# into the fixture.
+ROWS = [
+    (
+        "course_offerings",
+        "SELECT co.* FROM src.course_offerings co WHERE co.term_code IN ({terms}) "
+        "AND co.course_id IN (SELECT co2.course_id FROM src.course_offerings co2 "
+        "JOIN src.offerings o USING (course_offering_id) "
+        "JOIN src.subjects s USING (subject_code) "
+        "WHERE co2.term_code IN ({terms}) AND (s.abbreviation, o.course_number) IN ({listings}))",
+    ),
+    (
+        "courses",
+        "SELECT * FROM src.courses WHERE course_id IN (SELECT course_id FROM course_offerings)",
+    ),
+    (
+        "offerings",
+        "SELECT * FROM src.offerings "
+        "WHERE course_offering_id IN (SELECT course_offering_id FROM course_offerings)",
+    ),
+    ("sections", LISTING_ROWS.format(table="sections")),
+    ("meetings", LISTING_ROWS.format(table="meetings")),
+    ("teachings", LISTING_ROWS.format(table="teachings")),
+    (
+        "grades",
+        "SELECT * FROM src.grades "
+        "WHERE course_offering_id IN (SELECT course_offering_id FROM course_offerings)",
+    ),
+    (
+        "subjects",
+        "SELECT * FROM src.subjects WHERE subject_code IN (SELECT subject_code FROM offerings)",
+    ),
+    (
+        "instructors",
+        "SELECT * FROM src.instructors "
+        "WHERE instructor_id IN (SELECT instructor_id FROM teachings)",
+    ),
+    (
+        "legacy_ids",
+        "SELECT * FROM src.legacy_ids WHERE id IN (SELECT course_id FROM courses) "
+        "OR id IN (SELECT course_offering_id FROM course_offerings)",
+    ),
+    (
+        "course_search",
+        "SELECT * FROM src.course_search WHERE course_id IN (SELECT course_id FROM courses)",
+    ),
+    (
+        "subject_search",
+        "SELECT * FROM src.subject_search WHERE subject_code IN (SELECT subject_code FROM subjects)",
+    ),
+    (
+        "instructor_search",
+        "SELECT * FROM src.instructor_search "
+        "WHERE instructor_id IN (SELECT instructor_id FROM instructors)",
+    ),
+]
+
+
+def literal(value):
+    if value is None:
+        return "NULL"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    return "'" + value.replace("'", "''") + "'"
+
+
+def main(release, tag):
+    db = sqlite3.connect(":memory:")
+    db.execute("ATTACH DATABASE ? AS src", (f"file:{release}?mode=ro",))
+    rows = db.execute(
+        "SELECT type, name, sql FROM src.sqlite_master WHERE sql IS NOT NULL "
+        "ORDER BY type = 'index', rowid"
+    ).fetchall()
+    # FTS5 tables' shadow tables come with them.
+    fts = [name for _, name, sql in rows if "USING fts5" in sql]
+    schema = [row for row in rows if not any(row[1].startswith(f"{t}_") for t in fts)]
+    tables = [sql for kind, _, sql in schema if kind == "table"]
+    indexes = [sql for kind, _, sql in schema if kind == "index"]
+    for sql in tables:
+        db.execute(sql)
+
+    terms = ", ".join(str(t) for t in TERMS)
+    listings = ", ".join(f"({literal(s)}, {literal(n)})" for s, n in LISTINGS)
+    for table, select in ROWS:
+        db.execute(f"INSERT INTO {table} {select.format(terms=terms, listings=listings)}")
+    for table, select in AGGREGATES.items():
+        db.execute(f"INSERT INTO {table} {select}")
+
+    names = [name for kind, name, _ in schema if kind == "table"]
+    with OUT.open("w") as out:
+        out.write(
+            f"-- A slice of course-db's release {tag}, written by make-course-db.py.\n"
+        )
+        for sql in tables:
+            out.write(f"{sql};\n")
+        for name in names:
+            columns = [row[1] for row in db.execute(f"PRAGMA table_info({name})")]
+            keys = ", ".join(str(i + 1) for i in range(len(columns)))
+            for row in db.execute(f"SELECT * FROM {name} ORDER BY {keys}"):
+                out.write(f"INSERT INTO {name} VALUES({','.join(map(literal, row))});\n")
+        for sql in indexes:
+            out.write(f"{sql};\n")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(f"usage: {sys.argv[0]} <course-db.sqlite> <release tag>")
+    main(sys.argv[1], sys.argv[2])
