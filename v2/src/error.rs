@@ -19,6 +19,11 @@ pub enum Code {
     Internal,
     /// The method isn't implemented.
     Unimplemented,
+    /// The token isn't allowed to make the call, such as the site key from
+    /// another origin.
+    PermissionDenied,
+    /// The caller is over its rate limit.
+    ResourceExhausted,
 }
 
 impl Code {
@@ -30,6 +35,8 @@ impl Code {
             Self::Unauthenticated => StatusCode::UNAUTHORIZED,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Unimplemented => StatusCode::NOT_IMPLEMENTED,
+            Self::PermissionDenied => StatusCode::FORBIDDEN,
+            Self::ResourceExhausted => StatusCode::TOO_MANY_REQUESTS,
         }
     }
 
@@ -41,6 +48,21 @@ impl Code {
             Self::Unauthenticated => "UNAUTHENTICATED",
             Self::Internal => "INTERNAL",
             Self::Unimplemented => "UNIMPLEMENTED",
+            Self::PermissionDenied => "PERMISSION_DENIED",
+            Self::ResourceExhausted => "RESOURCE_EXHAUSTED",
+        }
+    }
+
+    /// The error code's number, as gRPC sends it in `grpc-status`.
+    #[must_use]
+    pub fn grpc(self) -> u8 {
+        match self {
+            Self::PermissionDenied => 7,
+            Self::ResourceExhausted => 8,
+            Self::Unimplemented => 12,
+            Self::Internal => 13,
+            Self::NotFound => 5,
+            Self::Unauthenticated => 16,
         }
     }
 }
@@ -108,5 +130,26 @@ impl IntoResponse for ApiError {
             },
         };
         (status, Json(body)).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_codes_to_grpc_and_http() {
+        for (code, grpc, status, name) in [
+            (Code::NotFound, 5, 404, "NOT_FOUND"),
+            (Code::PermissionDenied, 7, 403, "PERMISSION_DENIED"),
+            (Code::ResourceExhausted, 8, 429, "RESOURCE_EXHAUSTED"),
+            (Code::Unimplemented, 12, 501, "UNIMPLEMENTED"),
+            (Code::Internal, 13, 500, "INTERNAL"),
+            (Code::Unauthenticated, 16, 401, "UNAUTHENTICATED"),
+        ] {
+            assert_eq!(code.grpc(), grpc, "{code:?}");
+            assert_eq!(code.status().as_u16(), status, "{code:?}");
+            assert_eq!(code.name(), name, "{code:?}");
+        }
     }
 }

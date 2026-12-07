@@ -12,7 +12,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::{ApiError, AppState};
+use super::Kind;
+use crate::{ApiError, AppState, error::Code};
 
 /// The path prefix of the API's gRPC services.
 const GRPC_PREFIX: &str = "/madgrades.v2.";
@@ -83,8 +84,15 @@ pub async fn require_token(
         );
     };
     match state.accounts.authenticate(token).await {
-        Ok(Some(account)) => {
-            request.extensions_mut().insert(account);
+        Ok(Some(caller)) => {
+            if let Kind::Site { origin } = &caller.kind
+                && !origin_matches(request.headers(), origin)
+            {
+                let message = format!("The site key works only from {origin}.");
+                return error_response(grpc, Code::PermissionDenied, &message);
+            }
+            request.extensions_mut().insert(caller.account);
+            request.extensions_mut().insert(caller);
             next.run(request).await
         }
         Ok(None) => reject(
@@ -100,6 +108,36 @@ pub async fn require_token(
             }
         }
     }
+}
+
+/// Whether a request's `Origin` header is exactly `origin`. A request with
+/// no `Origin`, such as one from a script, doesn't match.
+fn origin_matches(headers: &HeaderMap, origin: &str) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    matches!(
+        (origins.next(), origins.next()),
+        (Some(value), None) if value.as_bytes() == origin.as_bytes()
+    )
+}
+
+/// An error response for a request: a gRPC status for a gRPC call, which
+/// has its response's `content_type`, or an AIP-193 error.
+pub(crate) fn error_response(
+    grpc_content_type: Option<HeaderValue>,
+    code: Code,
+    message: &str,
+) -> Response {
+    match grpc_content_type {
+        Some(content_type) => grpc_error(content_type, code.grpc(), message),
+        None => ApiError::new(code, message).into_response(),
+    }
+}
+
+/// The content type for a gRPC response to a request for `path`, or `None`
+/// if it isn't a call to a gRPC service.
+pub(crate) fn grpc_response_type(path: &str, headers: &HeaderMap) -> Option<HeaderValue> {
+    path.starts_with(GRPC_PREFIX)
+        .then(|| grpc_content_type(headers))
 }
 
 /// The token in an `authorization: Bearer` header, if there is one.
@@ -200,6 +238,30 @@ mod tests {
         assert_eq!(token("Bearer "), None);
         assert_eq!(token("mg_abc"), None);
         assert_eq!(bearer_token(&HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn matches_origins_exactly() {
+        let matches = |values: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append(header::ORIGIN, value.parse().unwrap());
+            }
+            origin_matches(&headers, "https://madgrades.com")
+        };
+        assert!(matches(&["https://madgrades.com"]));
+        for values in [
+            &[][..],
+            &["https://madgrades.com/"],
+            &["http://madgrades.com"],
+            &["https://MADGRADES.com"],
+            &["https://madgrades.com.example.com"],
+            &["https://evil.example"],
+            &["null"],
+            &["https://madgrades.com", "https://madgrades.com"],
+        ] {
+            assert!(!matches(values), "{values:?}");
+        }
     }
 
     #[test]

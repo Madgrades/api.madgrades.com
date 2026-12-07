@@ -9,22 +9,24 @@ pub mod api_db;
 pub mod config;
 mod docs;
 pub mod error;
+pub mod limits;
 pub mod proto;
 mod services;
 mod version;
 
-use std::{error::Error, future::Future, io, sync::Arc};
+use std::{error::Error, future::Future, io, net::SocketAddr, sync::Arc};
 
 use axum::{Router, http::Uri, middleware, routing::get};
 use tokio::net::TcpListener;
 
-pub use crate::{accounts::Accounts, config::Config, error::ApiError};
+pub use crate::{accounts::Accounts, config::Config, error::ApiError, limits::Limits};
 
 /// What request handlers share.
 #[derive(Clone, Debug)]
 pub struct AppState {
     data_version: Arc<str>,
     accounts: Accounts,
+    limits: Arc<Limits>,
 }
 
 impl AppState {
@@ -45,6 +47,7 @@ impl AppState {
         Self {
             data_version: config.data_version.as_str().into(),
             accounts,
+            limits: Arc::new(Limits::new(config.trusted_proxy)),
         }
     }
 
@@ -53,13 +56,20 @@ impl AppState {
     pub fn accounts(&self) -> &Accounts {
         &self.accounts
     }
+
+    /// The rate limits.
+    #[must_use]
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
 }
 
 /// Builds the router for the API.
 ///
 /// Every route under `/v2` needs an API token except those
 /// [`accounts::needs_token`] lists as public, since the token check is a
-/// layer over the whole router.
+/// layer over the whole router. Inside it, the rate limits count each call
+/// with a token.
 pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/v2/version", get(version::get_version))
@@ -69,13 +79,18 @@ pub fn app(state: AppState) -> Router {
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),
+            limits::rate_limit,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
             accounts::require_token,
         ))
         .with_state(state)
 }
 
 /// Serves the API on `listener` until `shutdown` completes, then waits for
-/// requests in flight to finish. It backs `api.sqlite` up meanwhile.
+/// requests in flight to finish. It backs `api.sqlite` up meanwhile, and
+/// drops idle rate limit buckets.
 ///
 /// # Errors
 ///
@@ -87,10 +102,15 @@ pub async fn serve(
 ) -> io::Result<()> {
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let backups = tokio::spawn(state.accounts.db().clone().run_backups());
-    let served = axum::serve(listener, app(state))
-        .with_graceful_shutdown(shutdown)
-        .await;
+    let limits = tokio::spawn(Arc::clone(&state.limits).run());
+    let served = axum::serve(
+        listener,
+        app(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await;
     backups.abort();
+    limits.abort();
     served
 }
 

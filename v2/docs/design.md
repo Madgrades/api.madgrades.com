@@ -55,7 +55,7 @@ The token check is a layer over the server's whole router. Everything under `/ma
 
 madgrades.com calls the API from the browser, so whatever key it sends is public, and no check can prove a call came from the site: a script can copy the key and the `Origin` header. Instead, the site's key is worth no more than a visitor's own access:
 
-- The site key is a token like any other, marked as the site's and allowed only from `https://madgrades.com`. The server rejects it when a call's `Origin` is anything else, so other websites can't use it from their visitors' browsers.
+- The site key is a token like any other, marked as the site's and allowed only from `https://madgrades.com`. The server rejects it with `PERMISSION_DENIED` when a call's `Origin` is anything else, or missing, so other websites can't use it from their visitors' browsers.
 - It's rate-limited per IP address, at a level that's plenty for one person browsing the site. Someone who copies it into a script gets one visitor's worth of calls.
 
 ### Rate limits
@@ -65,7 +65,9 @@ Every call counts against a limit, and a call over it is rejected with `RESOURCE
 - The site key is limited per IP address.
 - A personal token is limited per token, from any address, with much more room than the site key. That's what a personal token is for: anyone who wants real volume signs in and gets one, so the API knows who its heavy users are, and one abused token is revoked without affecting anyone else.
 
-Limits are token buckets kept in memory, which is enough for one server. An account's limit is stored with it, so one can be raised without a release.
+Limits are token buckets kept in memory, which is enough for one server. An account's limit is stored with it, so one can be raised without a release. A bucket that has refilled is the same as a new one, so it's dropped, and memory holds only the callers of the last minute or so.
+
+A client's address is its connection's, or, when the server is configured to trust the reverse proxy in front of it, the last address in `X-Forwarded-For`, which the proxy appends; the ones before it are whatever the client sent. An IPv6 client is limited by its `/64`, since one host can usually use any address in it.
 
 The site key's limit is sized for a network, not a person, since a dorm or campus network can put many students behind one address. A page on madgrades.com makes a few calls, and searches wait for typing to pause, so someone browsing all hour makes a few thousand. The site key's bucket holds 200 calls and refills at 5 a second, about 18,000 an hour per address: room for a building of people browsing, while copying the whole dataset through it would take hours. The server logs each address's call rate, so the limit can be set from real traffic.
 
@@ -73,7 +75,7 @@ When madgrades.com is rate-limited, it shows a "Slow down" message that says whe
 
 ### Accounts from v1
 
-v1's accounts are imported into `api.sqlite`, so nobody has to sign up again. v1 also signs in with GitHub, so each account keeps its GitHub user ID and is the same account when its owner signs in to v2. Its v1 token is imported as a hash, like any other token, so existing keys work on v2 unchanged until their owners create new ones. The `import-v1` command reads an export of v1's `users` and `identities` tables and can run again without creating duplicates, so the last import can happen right before v1 is turned off.
+v1's accounts are imported into `api.sqlite`, so nobody has to sign up again. v1 also signs in with GitHub, so each account keeps its GitHub user ID and is the same account when its owner signs in to v2. Its v1 token is imported as a hash, like any other token, so existing keys work on v2 unchanged until their owners create new ones. The `import-v1` command reads an export of v1's `users` and `identities` tables and can run again without creating duplicates, so the last import can happen right before v1 is turned off. A rerun never replaces a token made on v2, or the name and email of someone who has signed in to v2.
 
 The pages at the root, the sign-in page and the API's docs, are rendered on the server from templates.
 
@@ -99,5 +101,6 @@ Rust, in `v2/`:
 - [rusqlite](https://github.com/rusqlite/rusqlite) with its bundled SQLite, which has FTS5: a small pool of read-only connections for `course-db.sqlite`, and one read-write connection for `api.sqlite`, whose queries are small.
 - [prost](https://github.com/tokio-rs/prost) generates the API's messages from the `.proto` files, and tonic's build step their services.
 - [oauth2](https://github.com/ramosbugs/oauth2-rs) for GitHub sign-in, with [reqwest](https://github.com/seanmonstar/reqwest) on rustls to call GitHub, and axum-extra's signed and encrypted cookies.
+- [governor](https://github.com/boinkor-net/governor) for the rate limits' token buckets, [clap](https://github.com/clap-rs/clap) for the binary's commands, and [csv](https://github.com/BurntSushi/rust-csv) to read v1's exports.
 
 `cargo fmt`, `cargo clippy` with warnings as errors, and a 90% line coverage floor with `cargo llvm-cov`, as course-db has with Kotlin. Tests run against a small `course-db.sqlite` that course-db's test fixtures build. The server builds into a small Docker image from `v2/`, with a dev container in `.devcontainer/v2/`.

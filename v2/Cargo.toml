@@ -12,8 +12,11 @@ askama = "0.16.1"
 axum = "0.8.9"
 axum-extra = { version = "0.12.6", features = ["cookie-signed", "cookie-private"], default-features = false }
 base64 = "0.22.1"
+clap = { version = "4.6.10", features = ["derive"] }
 cookie = { version = "0.18.3", default-features = false }
+csv = "1.4.0"
 getrandom = "0.4.4"
+governor = { version = "0.10.4", default-features = false, features = ["std", "dashmap"] }
 oauth2 = { version = "5.0.0", default-features = false }
 pbjson = "0.9.0"
 prost = "0.14.6"
@@ -37,7 +40,7 @@ prost-types = "0.14.6"
 [dev-dependencies]
 serde_json = "1.0.157"
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["io-util"] }
+tokio = { version = "1.54.1", features = ["io-util", "test-util"] }
 tower = { version = "0.5.3", features = ["util"] }
 
 [lints.rust]
