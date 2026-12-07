@@ -1,10 +1,10 @@
 //! `instructors/{instructor}`: an instructor by their ID.
 
-use rusqlite::{Connection, Row, types::Value};
+use rusqlite::{Connection, Row};
 
 use super::{
     GradeTotals,
-    list::{FilterField, ListRequest, Page, Plan, resource_id},
+    list::{FilterField, ListRequest, Op, Page, Plan, text},
     row,
 };
 use crate::data::{Error, Result};
@@ -15,7 +15,7 @@ pub struct Instructor {
     /// The instructor's ID, their employee ID.
     pub id: String,
     /// The instructor's name.
-    pub name: String,
+    pub display_name: String,
     /// The totals of the grades of the sections they taught.
     pub grades: GradeTotals,
 }
@@ -25,23 +25,22 @@ const SELECT: &str = "SELECT i.instructor_id, coalesce(i.name, ''), \
     FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)";
 
 const ORDER: &[(&str, &str)] = &[
-    ("id", "i.instructor_id"),
-    ("name", "i.name"),
-    ("graded", "coalesce(g.graded, 0)"),
+    ("name", "i.instructor_id"),
     ("gpa", "g.gpa"),
+    ("graded", "coalesce(g.graded, 0)"),
 ];
 
 const FILTERS: &[FilterField] = &[FilterField {
-    name: "subject",
-    condition: "EXISTS (SELECT 1 FROM teachings t \
-        WHERE t.instructor_id = i.instructor_id AND t.subject_code = ?)",
-    parse: |value| resource_id("subjects", value).map(Value::Text),
+    name: "display_name",
+    op: Op::Equals,
+    condition: "i.name = ?",
+    parse: text,
 }];
 
 fn instructor(row: &Row<'_>) -> rusqlite::Result<Instructor> {
     Ok(Instructor {
         id: row.get(0)?,
-        name: row.get(1)?,
+        display_name: row.get(1)?,
         grades: GradeTotals::from_row(row, 2)?,
     })
 }
@@ -61,9 +60,17 @@ pub fn get(conn: &Connection, id: &str) -> Result<Instructor> {
     .ok_or_else(|| Error::NotFound(format!("instructors/{id} doesn't exist.")))
 }
 
-/// Lists instructors, by ID unless `request` sorts them otherwise. They can be
-/// sorted by `id`, `name`, `graded` and `gpa`, and filtered by a `subject`
-/// they taught, such as `subject = "subjects/266"`.
+/// Gets the instructors with `ids`, in their order.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if any of them doesn't exist.
+pub fn batch_get(conn: &Connection, ids: &[impl AsRef<str>]) -> Result<Vec<Instructor>> {
+    ids.iter().map(|id| get(conn, id.as_ref())).collect()
+}
+
+/// Lists instructors, by ID unless `request` sorts them by `name` (their ID),
+/// `gpa` or `graded`. They can be filtered by `display_name`.
 ///
 /// # Errors
 ///
@@ -82,9 +89,22 @@ mod tests {
         let db = database();
         let instructor = db.read_blocking(|r| get(r, "0003467904")).unwrap();
         assert_eq!(instructor.grades.graded, 853);
-        assert_ne!(instructor.name.len(), 0);
+        assert_ne!(instructor.display_name.len(), 0);
         let error = db.read_blocking(|r| get(r, "0")).unwrap_err();
         assert!(matches!(error, Error::NotFound(m) if m == "instructors/0 doesn't exist."));
+    }
+
+    #[test]
+    fn gets_instructors_in_a_batch() {
+        let db = database();
+        let ids = ["0005886956", "0003467904"];
+        let instructors = db.read_blocking(|r| batch_get(r, &ids)).unwrap();
+        let got: Vec<_> = instructors.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(got, ids);
+        let error = db
+            .read_blocking(|r| batch_get(r, &["0003467904", "0"]))
+            .unwrap_err();
+        assert!(matches!(error, Error::NotFound(_)));
     }
 
     #[test]
@@ -92,19 +112,20 @@ mod tests {
         let db = database();
         let request = ListRequest {
             order_by: "graded desc".into(),
-            filter: r#"subject = "subjects/600""#.into(),
             page_size: 2,
             ..ListRequest::default()
         };
         let page = db.read_blocking(|r| list(r, &request)).unwrap();
-        assert_eq!(page.items.len(), 2);
+        assert_eq!(page.items[0].id, "0003467904");
         assert!(page.items[0].grades.graded >= page.items[1].grades.graded);
-        assert!(page.next_page_token.is_some());
+        assert_eq!(page.total_size, Some(222));
 
-        let all = db
-            .read_blocking(|r| list(r, &ListRequest::default()))
-            .unwrap();
-        assert_eq!(all.items.len(), 50);
-        assert!(all.items.is_sorted_by(|a, b| a.id < b.id));
+        let name = page.items[0].display_name.clone();
+        let request = ListRequest {
+            filter: format!("display_name = {name:?}"),
+            ..ListRequest::default()
+        };
+        let page = db.read_blocking(|r| list(r, &request)).unwrap();
+        assert_eq!(page.items[0].id, "0003467904");
     }
 }

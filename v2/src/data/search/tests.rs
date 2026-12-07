@@ -454,6 +454,39 @@ fn searches_the_fixture() {
 }
 
 #[test]
+fn pages_results() {
+    let db = crate::data::testing::database();
+    let search = |page_size, page_token: &str| {
+        let request = SearchRequest {
+            query: "math".into(),
+            page_size,
+            page_token: page_token.into(),
+        };
+        db.read_blocking(|r| page(&request, |q, n| courses(r, q, n)))
+            .unwrap()
+    };
+    let all = search(0, "");
+    assert_eq!(all.items.len(), 3);
+    assert_eq!(all.next_page_token, None);
+
+    let first = search(2, "");
+    assert_eq!(first.items, all.items[..2]);
+    let token = first.next_page_token.unwrap();
+    let second = search(2, &token);
+    assert_eq!(second.items, all.items[2..]);
+    assert_eq!(second.next_page_token, None);
+
+    let bad = SearchRequest {
+        page_token: "x".into(),
+        ..SearchRequest::default()
+    };
+    let error = db
+        .read_blocking(|r| page(&bad, |q, n| courses(r, q, n)))
+        .unwrap_err();
+    assert!(matches!(error, crate::data::Error::InvalidArgument(_)));
+}
+
+#[test]
 fn caches_vocabularies() {
     let search = Input::default()
         .offerings(&["1222,600,221,1,Calculus,600-221,"])

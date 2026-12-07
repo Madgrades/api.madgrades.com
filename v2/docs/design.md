@@ -35,7 +35,7 @@ Grades are singletons under the resource they describe: `courses/{course}/grades
 
 ### Search
 
-`courses:search`, `subjects:search` and `instructors:search` take a `query` and return results best match first, from course-db's FTS5 tables. The query rules are course-db's, ported to Rust: word starts match, whole words rank higher, numbers split from words, popular results rank higher, and queries with fewer than 5 results retry with one-typo corrections. A file of queries and their expected top results lives in course-db, and both repos' tests run it, so the two can't drift apart.
+`courses:search`, `subjects:search` and `instructors:search` take a `query` and return results best match first, from course-db's FTS5 tables. The query rules are course-db's, ported to Rust: word starts match, whole words rank higher, numbers split from words, popular results rank higher, and queries with fewer than 5 results retry with one-typo corrections. The server's search tests are course-db's search tests, ported case by case, so the two rank the same rows the same way.
 
 ### Legacy IDs
 
@@ -73,4 +73,4 @@ Rust, in `v2/`:
 - [prost](https://github.com/tokio-rs/prost) generates the API's types from the `.proto` files, and [pbjson](https://github.com/influxdata/pbjson) their JSON mapping.
 - [oauth2](https://github.com/ramosbugs/oauth2-rs) for GitHub sign-in.
 
-`cargo fmt`, `cargo clippy` with warnings as errors, and a 90% line coverage floor with `cargo llvm-cov`, as course-db has with Kotlin. Tests run against a small `course-db.sqlite` that course-db's test fixtures build. The server builds into a small Docker image from `v2/`, with a dev container in `.devcontainer/v2/`.
+`cargo fmt`, `cargo clippy` with warnings as errors, and a 90% line coverage floor with `cargo llvm-cov`, as course-db has with Kotlin. Tests run against a small slice of a course-db release, `tests/fixtures/course-db.sql`, which `tests/fixtures/make-course-db.py` cuts from a release's `course-db.sqlite`. The server builds into a small Docker image from `v2/`, with a dev container in `.devcontainer/v2/`.

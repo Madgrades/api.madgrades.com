@@ -2,11 +2,15 @@
 //! `courses/{course}/offerings/{offering}/grades` and
 //! `instructors/{instructor}/grades`.
 //!
-//! Each is the grade reports in its scope, totalled, and by term, section and
-//! instructor. Like course-db's totals, redacted reports, which have no
-//! counts, don't count, and an instructor is credited with a report when they
-//! teach any section of its listing with its section number, once however
-//! many such sections they teach.
+//! Each is the grade reports in its scope, totalled, and by offering, section
+//! and instructor. Like course-db's totals, redacted reports, which have no
+//! counts, count for nothing, and an instructor is credited with a report when
+//! they teach any section of its listing with its section number, once however
+//! many such sections they teach. A grade report covers a section number of
+//! one listing, so an offering's section is the reports of its listings with
+//! that number.
+
+use std::collections::HashMap;
 
 use rusqlite::{Connection, Row};
 
@@ -42,7 +46,7 @@ pub struct Distribution {
     pub nr: i64,
     /// Any other grade.
     pub other: i64,
-    /// How many grade reports these are from.
+    /// How many grade reports with counts these are from.
     pub grade_reports: i64,
 }
 
@@ -93,47 +97,41 @@ impl Distribution {
 }
 
 /// The columns [`Distribution::from_row`] reads, summed over grade reports.
+/// Redacted reports' counts are `NULL`, which `sum` and `count` skip.
 const SUMS: &str = "coalesce(sum(a_count), 0), coalesce(sum(ab_count), 0), \
     coalesce(sum(b_count), 0), coalesce(sum(bc_count), 0), coalesce(sum(c_count), 0), \
     coalesce(sum(d_count), 0), coalesce(sum(f_count), 0), coalesce(sum(s_count), 0), \
     coalesce(sum(u_count), 0), coalesce(sum(cr_count), 0), coalesce(sum(n_count), 0), \
     coalesce(sum(p_count), 0), coalesce(sum(i_count), 0), coalesce(sum(nw_count), 0), \
-    coalesce(sum(nr_count), 0), coalesce(sum(other_count), 0), count(*)";
+    coalesce(sum(nr_count), 0), coalesce(sum(other_count), 0), count(a_count)";
 
-/// A course's, an offering's or an instructor's grades.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Grades {
-    /// All the grades.
-    pub total: Distribution,
-    /// The grades by term, oldest first.
-    pub terms: Vec<TermGrades>,
-    /// The grades by section, by term, offering and section number.
-    pub sections: Vec<SectionGrades>,
-    /// The grades by instructor, by instructor ID.
-    pub instructors: Vec<InstructorGrades>,
-}
-
-/// The grades in one term.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TermGrades {
-    /// The term's code.
-    pub term_code: i64,
-    /// The term's grades.
-    pub grades: Distribution,
-}
-
-/// The grades of one section of an offering, across its listings.
+/// The grades of one section number of an offering, across its listings.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SectionGrades {
-    /// The section's term's code.
-    pub term_code: i64,
-    /// The section's offering's ID, or `None` for the few grade reports
-    /// course-db can't link to an offering.
-    pub course_offering_id: Option<String>,
     /// The section's number, such as `001`.
     pub section: String,
+    /// The IDs of the instructors who teach a section with this number.
+    pub instructors: Vec<String>,
+    /// Whether the registrar redacted the section's grades, which leaves its
+    /// distribution empty.
+    pub redacted: bool,
     /// The section's grades.
-    pub grades: Distribution,
+    pub distribution: Distribution,
+}
+
+/// The grades of one offering.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfferingGrades {
+    /// The offering's ID.
+    pub course_offering_id: String,
+    /// The ID of the offering's course.
+    pub course_id: String,
+    /// The code of the offering's term.
+    pub term_code: i64,
+    /// The offering's grades.
+    pub distribution: Distribution,
+    /// The grades of each of its sections, by number.
+    pub sections: Vec<SectionGrades>,
 }
 
 /// The grades of the sections one instructor taught.
@@ -141,10 +139,40 @@ pub struct SectionGrades {
 pub struct InstructorGrades {
     /// The instructor's ID.
     pub instructor_id: String,
-    /// The instructor's name.
-    pub name: String,
     /// The instructor's grades.
-    pub grades: Distribution,
+    pub distribution: Distribution,
+}
+
+/// A course's grades in every term it was offered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CourseGrades {
+    /// All the course's grades.
+    pub distribution: Distribution,
+    /// The grades of each offering, oldest first.
+    pub course_offerings: Vec<OfferingGrades>,
+    /// The grades of each instructor, by ID.
+    pub instructors: Vec<InstructorGrades>,
+}
+
+/// An offering's grades.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CourseOfferingGrades {
+    /// All the offering's grades.
+    pub distribution: Distribution,
+    /// The grades of each section, by number.
+    pub sections: Vec<SectionGrades>,
+    /// The grades of each instructor, by ID.
+    pub instructors: Vec<InstructorGrades>,
+}
+
+/// The grades of the sections an instructor taught.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstructorGradesTotal {
+    /// All the instructor's grades.
+    pub distribution: Distribution,
+    /// The grades of each offering they taught, oldest first, with the
+    /// sections they taught.
+    pub course_offerings: Vec<OfferingGrades>,
 }
 
 /// The grade reports in a scope, each with its `rowid` as `grade_row`, from a
@@ -153,83 +181,136 @@ struct Scope(&'static str);
 
 const COURSE: Scope = Scope(
     "SELECT g.rowid AS grade_row, g.* FROM course_offerings co \
-     JOIN grades g USING (course_offering_id) WHERE co.course_id = ?1 AND g.a_count IS NOT NULL",
+     JOIN grades g USING (course_offering_id) WHERE co.course_id = ?1",
 );
 
-const OFFERING: Scope = Scope(
-    "SELECT g.rowid AS grade_row, g.* FROM grades g \
-     WHERE g.course_offering_id = ?1 AND g.a_count IS NOT NULL",
-);
+const OFFERING: Scope =
+    Scope("SELECT g.rowid AS grade_row, g.* FROM grades g WHERE g.course_offering_id = ?1");
 
 const INSTRUCTOR: Scope = Scope(
     "SELECT g.rowid AS grade_row, g.* FROM (SELECT DISTINCT term_code, subject_code, \
      course_number, section FROM teachings WHERE instructor_id = ?1) t \
-     JOIN grades g USING (term_code, subject_code, course_number, section) \
-     WHERE g.a_count IS NOT NULL",
+     JOIN grades g USING (term_code, subject_code, course_number, section)",
 );
 
+/// Joins a scope's report `s` to the teachings of its listing's sections with
+/// its number.
+const TEACHINGS: &str = "JOIN teachings t ON t.term_code = s.term_code \
+    AND t.subject_code = s.subject_code AND t.course_number = s.course_number \
+    AND t.section = s.section";
+
 impl Scope {
-    fn grades(&self, conn: &Connection, id: &str) -> Result<Grades> {
-        let with = format!("WITH scope AS ({})", self.0);
-        let total = row(
+    fn with(&self) -> String {
+        format!("WITH scope AS ({})", self.0)
+    }
+
+    fn total(&self, conn: &Connection, id: &str) -> Result<Distribution> {
+        Ok(row(
             conn,
-            &format!("{with} SELECT {SUMS} FROM scope"),
+            &format!("{} SELECT {SUMS} FROM scope", self.with()),
             [id],
             |row| Distribution::from_row(row, 0),
         )?
-        .unwrap_or_default();
-        let terms = rows(
-            conn,
-            &format!("{with} SELECT term_code, {SUMS} FROM scope GROUP BY 1 ORDER BY 1"),
-            [id],
-            |row| {
-                Ok(TermGrades {
-                    term_code: row.get(0)?,
-                    grades: Distribution::from_row(row, 1)?,
-                })
-            },
-        )?;
-        let sections = rows(
+        .unwrap_or_default())
+    }
+
+    /// The scope's sections, by offering ID.
+    fn sections(&self, conn: &Connection, id: &str) -> Result<HashMap<String, Vec<SectionGrades>>> {
+        let with = self.with();
+        let mut instructors: HashMap<(String, String), Vec<String>> = HashMap::new();
+        for (offering, section, instructor) in rows(
             conn,
             &format!(
-                "{with} SELECT term_code, course_offering_id, coalesce(section, ''), {SUMS} \
-                 FROM scope GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+                "{with} SELECT DISTINCT s.course_offering_id, s.section, t.instructor_id \
+                 FROM scope s {TEACHINGS} WHERE s.course_offering_id IS NOT NULL ORDER BY 1, 2, 3"
+            ),
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )? {
+            instructors
+                .entry((offering, section))
+                .or_default()
+                .push(instructor);
+        }
+
+        let mut sections: HashMap<String, Vec<SectionGrades>> = HashMap::new();
+        for (offering, section) in rows(
+            conn,
+            &format!(
+                "{with} SELECT course_offering_id, coalesce(section, ''), count(a_count) = 0, \
+                 {SUMS} FROM scope WHERE course_offering_id IS NOT NULL \
+                 GROUP BY 1, 2 ORDER BY 1, 2"
             ),
             [id],
             |row| {
-                Ok(SectionGrades {
-                    term_code: row.get(0)?,
-                    course_offering_id: row.get(1)?,
-                    section: row.get(2)?,
-                    grades: Distribution::from_row(row, 3)?,
+                let offering: String = row.get(0)?;
+                let section = SectionGrades {
+                    section: row.get(1)?,
+                    instructors: Vec::new(),
+                    redacted: row.get(2)?,
+                    distribution: Distribution::from_row(row, 3)?,
+                };
+                Ok((offering, section))
+            },
+        )? {
+            let key = (offering, section.section.clone());
+            let section = SectionGrades {
+                instructors: instructors.remove(&key).unwrap_or_default(),
+                ..section
+            };
+            sections.entry(key.0).or_default().push(section);
+        }
+        Ok(sections)
+    }
+
+    fn offerings(&self, conn: &Connection, id: &str) -> Result<Vec<OfferingGrades>> {
+        let mut sections = self.sections(conn, id)?;
+        let offerings = rows(
+            conn,
+            &format!(
+                "{} SELECT co.course_offering_id, co.course_id, co.term_code, {SUMS} FROM scope \
+                 JOIN course_offerings co USING (course_offering_id) GROUP BY 1 ORDER BY 3, 1",
+                self.with()
+            ),
+            [id],
+            |row| {
+                Ok(OfferingGrades {
+                    course_offering_id: row.get(0)?,
+                    course_id: row.get(1)?,
+                    term_code: row.get(2)?,
+                    distribution: Distribution::from_row(row, 3)?,
+                    sections: Vec::new(),
                 })
             },
         )?;
-        let instructors = rows(
+        Ok(offerings
+            .into_iter()
+            .map(|offering| OfferingGrades {
+                sections: sections
+                    .remove(&offering.course_offering_id)
+                    .unwrap_or_default(),
+                ..offering
+            })
+            .collect())
+    }
+
+    fn instructors(&self, conn: &Connection, id: &str) -> Result<Vec<InstructorGrades>> {
+        rows(
             conn,
             &format!(
-                "{with}, credited AS (SELECT DISTINCT s.grade_row, t.instructor_id FROM scope s \
-                 JOIN teachings t ON t.term_code = s.term_code AND t.subject_code = s.subject_code \
-                 AND t.course_number = s.course_number AND t.section = s.section) \
-                 SELECT c.instructor_id, coalesce(i.name, ''), {SUMS} FROM credited c \
-                 JOIN scope USING (grade_row) LEFT JOIN instructors i USING (instructor_id) \
-                 GROUP BY 1 ORDER BY 1"
+                "{}, credited AS (SELECT DISTINCT s.grade_row, t.instructor_id FROM scope s \
+                 {TEACHINGS}) SELECT c.instructor_id, {SUMS} FROM credited c \
+                 JOIN scope USING (grade_row) GROUP BY 1 ORDER BY 1",
+                self.with()
             ),
             [id],
             |row| {
                 Ok(InstructorGrades {
                     instructor_id: row.get(0)?,
-                    name: row.get(1)?,
-                    grades: Distribution::from_row(row, 2)?,
+                    distribution: Distribution::from_row(row, 1)?,
                 })
             },
-        )?;
-        Ok(Grades {
-            total,
-            terms,
-            sections,
-            instructors,
-        })
+        )
     }
 }
 
@@ -238,8 +319,13 @@ impl Scope {
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such course.
-pub fn course(conn: &Connection, course: &str) -> Result<Grades> {
-    COURSE.grades(conn, &courses::resolve(conn, course)?)
+pub fn course(conn: &Connection, course: &str) -> Result<CourseGrades> {
+    let id = courses::resolve(conn, course)?;
+    Ok(CourseGrades {
+        distribution: COURSE.total(conn, &id)?,
+        course_offerings: COURSE.offerings(conn, &id)?,
+        instructors: COURSE.instructors(conn, &id)?,
+    })
 }
 
 /// The grades of the offering with `offering` of the course with `course`,
@@ -248,9 +334,16 @@ pub fn course(conn: &Connection, course: &str) -> Result<Grades> {
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such offering of the course.
-pub fn offering(conn: &Connection, course: &str, offering: &str) -> Result<Grades> {
-    let (_, offering) = offerings::resolve(conn, course, offering)?;
-    OFFERING.grades(conn, &offering)
+pub fn offering(conn: &Connection, course: &str, offering: &str) -> Result<CourseOfferingGrades> {
+    let (_, id) = offerings::resolve(conn, course, offering)?;
+    Ok(CourseOfferingGrades {
+        distribution: OFFERING.total(conn, &id)?,
+        sections: OFFERING
+            .sections(conn, &id)?
+            .remove(&id)
+            .unwrap_or_default(),
+        instructors: OFFERING.instructors(conn, &id)?,
+    })
 }
 
 /// The grades of the sections the instructor with `id` taught.
@@ -258,7 +351,7 @@ pub fn offering(conn: &Connection, course: &str, offering: &str) -> Result<Grade
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such instructor.
-pub fn instructor(conn: &Connection, id: &str) -> Result<Grades> {
+pub fn instructor(conn: &Connection, id: &str) -> Result<InstructorGradesTotal> {
     row(
         conn,
         "SELECT 1 FROM instructors WHERE instructor_id = ?1",
@@ -266,7 +359,10 @@ pub fn instructor(conn: &Connection, id: &str) -> Result<Grades> {
         |_| Ok(()),
     )?
     .ok_or_else(|| Error::NotFound(format!("instructors/{id} doesn't exist.")))?;
-    INSTRUCTOR.grades(conn, id)
+    Ok(InstructorGradesTotal {
+        distribution: INSTRUCTOR.total(conn, id)?,
+        course_offerings: INSTRUCTOR.offerings(conn, id)?,
+    })
 }
 
 #[cfg(test)]
@@ -278,25 +374,43 @@ mod tests {
     const CS_252_1252: &str = "42d22794-76d2-37eb-9092-840b067069dd";
     const MATH_221_LEGACY: &str = "ba5e501e-ce8d-30f5-afc5-974a94abb3b4";
 
+    fn graded<'a>(distributions: impl Iterator<Item = &'a Distribution>) -> i64 {
+        distributions.map(Distribution::graded).sum()
+    }
+
     #[test]
     fn totals_a_courses_grades_like_course_db() {
         let db = database();
         let (grades, course) = db
             .read_blocking(|r| Ok((course(r, CS_252)?, queries::courses::get(r, CS_252)?)))
             .unwrap();
-        assert_eq!(grades.total.graded(), course.grades.graded);
-        assert_eq!(grades.total.grade_reports, course.grades.grade_reports);
-        let (gpa, expected) = (grades.total.gpa().unwrap(), course.grades.gpa.unwrap());
+        let total = &grades.distribution;
+        assert_eq!(total.graded(), course.grades.graded);
+        assert_eq!(total.grade_reports, course.grades.grade_reports);
+        let (gpa, expected) = (total.gpa().unwrap(), course.grades.gpa.unwrap());
         assert!((gpa - expected).abs() < 1e-9);
 
-        let terms: Vec<_> = grades.terms.iter().map(|t| t.term_code).collect();
+        let terms: Vec<_> = grades
+            .course_offerings
+            .iter()
+            .map(|o| o.term_code)
+            .collect();
         assert_eq!(terms, [1244, 1252]);
-        let by_term: i64 = grades.terms.iter().map(|t| t.grades.graded()).sum();
-        assert_eq!(by_term, grades.total.graded());
-        let by_section: i64 = grades.sections.iter().map(|s| s.grades.graded()).sum();
-        assert_eq!(by_section, grades.total.graded());
+        assert!(
+            grades
+                .course_offerings
+                .iter()
+                .all(|o| o.course_id == CS_252)
+        );
+        let offerings = grades.course_offerings.iter().map(|o| &o.distribution);
+        assert_eq!(graded(offerings), total.graded());
+        let sections = grades
+            .course_offerings
+            .iter()
+            .flat_map(|o| &o.sections)
+            .map(|s| &s.distribution);
+        assert_eq!(graded(sections), total.graded());
         assert_ne!(grades.instructors.len(), 0);
-        assert!(grades.instructors.iter().all(|i| !i.name.is_empty()));
     }
 
     #[test]
@@ -306,20 +420,39 @@ mod tests {
             .read_blocking(|r| offering(r, CS_252, CS_252_1252))
             .unwrap();
         // Five grade reports, from two listings' sections.
-        assert_eq!(grades.total.grade_reports, 5);
-        assert_eq!(grades.total.a, 285);
-        let by_section: i64 = grades.sections.iter().map(|s| s.grades.grade_reports).sum();
-        assert_eq!(by_section, 5);
+        assert_eq!(grades.distribution.grade_reports, 5);
+        assert_eq!(grades.distribution.a, 285);
+        let reports: i64 = grades
+            .sections
+            .iter()
+            .map(|s| s.distribution.grade_reports)
+            .sum();
+        assert_eq!(reports, 5);
         let mut numbers: Vec<_> = grades.sections.iter().map(|s| &s.section).collect();
         numbers.dedup();
         assert_eq!(numbers.len(), grades.sections.len());
-        assert!(
-            grades
-                .sections
-                .iter()
-                .all(|s| s.course_offering_id.as_deref() == Some(CS_252_1252))
-        );
-        assert_eq!(grades.terms.len(), 1);
+        let first = &grades.sections[0];
+        assert_eq!(first.instructors, ["0005886956"]);
+        assert!(!first.redacted);
+    }
+
+    #[test]
+    fn marks_redacted_sections() {
+        let db = database();
+        let grades = db.read_blocking(|r| course(r, MATH_221_LEGACY)).unwrap();
+        assert_eq!(grades.distribution.graded(), 1841);
+        let sections: Vec<_> = grades
+            .course_offerings
+            .iter()
+            .flat_map(|o| &o.sections)
+            .collect();
+        for section in &sections {
+            assert_eq!(
+                section.redacted,
+                section.distribution == Distribution::default(),
+                "{section:?}"
+            );
+        }
     }
 
     #[test]
@@ -333,35 +466,46 @@ mod tests {
                 ))
             })
             .unwrap();
-        assert_eq!(grades.total.graded(), instructor.grades.graded);
-        // The instructor is credited with all of them, and those they taught
-        // with, with some.
-        let own = grades
+        assert_eq!(grades.distribution.graded(), instructor.grades.graded);
+        let offerings = grades.course_offerings.iter().map(|o| &o.distribution);
+        assert_eq!(graded(offerings), instructor.grades.graded);
+        assert!(
+            grades
+                .course_offerings
+                .iter()
+                .flat_map(|o| &o.sections)
+                .all(|s| s.instructors.iter().any(|i| i == "0003467904"))
+        );
+
+        let offering = &grades.course_offerings[0];
+        let offering_grades = db
+            .read_blocking(|r| {
+                super::offering(r, &offering.course_id, &offering.course_offering_id)
+            })
+            .unwrap();
+        let own = offering_grades
             .instructors
             .iter()
             .find(|i| i.instructor_id == "0003467904")
             .unwrap();
-        assert_eq!(own.grades, grades.total);
-        assert!(grades.instructors.len() > 1);
-    }
-
-    #[test]
-    fn reads_legacy_ids() {
-        let db = database();
-        let grades = db.read_blocking(|r| course(r, MATH_221_LEGACY)).unwrap();
-        assert_eq!(grades.total.graded(), 1841);
+        assert_eq!(own.distribution, offering.distribution);
     }
 
     #[test]
     fn doesnt_find_missing_resources() {
         let db = database();
-        for result in [
+        assert!(matches!(
             db.read_blocking(|r| course(r, "nope")),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
             db.read_blocking(|r| offering(r, CS_252, "nope")),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
             db.read_blocking(|r| instructor(r, "nope")),
-        ] {
-            assert!(matches!(result, Err(Error::NotFound(_))));
-        }
+            Err(Error::NotFound(_))
+        ));
     }
 
     #[test]

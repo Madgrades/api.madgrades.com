@@ -13,7 +13,8 @@
 //! ```
 //!
 //! Gets of courses and offerings accept legacy IDs, and return the current
-//! resource.
+//! resource. Resources refer to others by ID, such as a course's subjects by
+//! their codes, which the API makes resource names.
 //!
 //! [`Database::read`]: super::Database::read
 
@@ -51,27 +52,6 @@ impl GradeTotals {
             graded: row.get(start)?,
             grade_reports: row.get(start + 1)?,
             gpa: row.get(start + 2)?,
-        })
-    }
-}
-
-/// A subject a course or offering is listed under.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SubjectRef {
-    /// The subject's code, such as `266`.
-    pub code: String,
-    /// The subject's abbreviation, such as `COMP SCI`.
-    pub abbreviation: String,
-    /// The subject's name, such as `COMPUTER SCIENCES`.
-    pub name: String,
-}
-
-impl SubjectRef {
-    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            code: row.get(0)?,
-            abbreviation: row.get(1)?,
-            name: row.get(2)?,
         })
     }
 }

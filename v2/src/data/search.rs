@@ -19,7 +19,10 @@ use std::{
 
 use rusqlite::{Connection, functions::FunctionFlags, params};
 
-use super::{Reader, Result};
+use super::{
+    Reader, Result,
+    queries::{Page, list::Paging},
+};
 
 /// Below this many results, a query is retried with typos corrected.
 pub const FEW: usize = 5;
@@ -89,6 +92,42 @@ pub fn subjects(reader: &Reader<'_>, query: &str, limit: usize) -> Result<Vec<St
 /// Returns an error if SQLite fails.
 pub fn instructors(reader: &Reader<'_>, query: &str, limit: usize) -> Result<Vec<String>> {
     search(reader, &INSTRUCTORS, query, " AND ", limit)
+}
+
+/// How many results a page of search results has unless asked for another
+/// number.
+pub const DEFAULT_PAGE_SIZE: usize = 20;
+
+/// A request for a page of search results.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchRequest {
+    /// What to search for.
+    pub query: String,
+    /// How many results to return, [`DEFAULT_PAGE_SIZE`] for 0, and at most
+    /// [`MAX_PAGE_SIZE`](super::queries::list::MAX_PAGE_SIZE).
+    pub page_size: i32,
+    /// The `next_page_token` of the previous page, or empty for the first.
+    pub page_token: String,
+}
+
+/// The page of results `request` asks for from `search`, such as
+/// [`courses`]: `db.read(|r| search::page(&request, |q, n| search::courses(r, q, n)))`.
+///
+/// `search` gets the query and how many results to find. That's never fewer
+/// than [`FEW`], so whether a query's typos are corrected doesn't depend on
+/// the page.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`](super::Error::InvalidArgument) if
+/// `request`'s page size or token isn't valid, or `search`'s error.
+pub fn page(
+    request: &SearchRequest,
+    search: impl FnOnce(&str, usize) -> Result<Vec<String>>,
+) -> Result<Page<String>> {
+    let paging = Paging::new(request.page_size, &request.page_token, DEFAULT_PAGE_SIZE)?;
+    let found = search(&request.query, (paging.offset + paging.limit + 1).max(FEW))?;
+    Ok(paging.page(found.into_iter().skip(paging.offset).collect()))
 }
 
 /// The words of each search table's index, loaded the first time a query
