@@ -9,6 +9,7 @@ pub mod accounts;
 pub mod api_db;
 mod cache;
 pub mod config;
+pub mod data;
 mod docs;
 pub mod proto;
 mod services;
