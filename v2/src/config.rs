@@ -214,6 +214,21 @@ impl Config {
             },
             None => None,
         };
+        // Over HTTPS, the server is in production, where starting without
+        // sign-in or with sessions that end on restart is a mistake.
+        if base_url.scheme() == "https" {
+            let required = [
+                (GITHUB_CLIENT_ID, github.is_some()),
+                (COOKIE_KEY, cookie_key.is_some()),
+            ];
+            if let Some((name, _)) = required.into_iter().find(|(_, set)| !set) {
+                return Err(ConfigError {
+                    name,
+                    value: Value::Unset,
+                    expected: "set, since MADGRADES_BASE_URL is https",
+                });
+            }
+        }
         Ok(Self {
             addr,
             data_version,
@@ -351,6 +366,32 @@ mod tests {
                 format!("MADGRADES_BACKUPS_KEPT is {kept:?}, but should be a positive number")
             );
         }
+    }
+
+    #[test]
+    fn requires_sign_in_and_a_cookie_key_over_https() {
+        let key = STANDARD.encode([7; 64]);
+        let github = [
+            (GITHUB_CLIENT_ID, "client-id"),
+            (GITHUB_CLIENT_SECRET, "client-secret"),
+        ];
+        let https = (BASE_URL, "https://api.madgrades.com");
+
+        assert_eq!(
+            error(&[https, (COOKIE_KEY, &key)]),
+            "MADGRADES_GITHUB_CLIENT_ID isn't set, but should be set, since \
+             MADGRADES_BASE_URL is https"
+        );
+        assert_eq!(
+            error(&[https, github[0], github[1]]),
+            "MADGRADES_COOKIE_KEY isn't set, but should be set, since MADGRADES_BASE_URL is https"
+        );
+        let production = config(&[https, github[0], github[1], (COOKIE_KEY, &key)]).unwrap();
+        assert!(production.github.is_some() && production.cookie_key.is_some());
+
+        // Over HTTP, as on localhost, both are optional.
+        let local = config(&[(BASE_URL, "http://localhost:3000")]).unwrap();
+        assert!(local.github.is_none() && local.cookie_key.is_none());
     }
 
     #[test]

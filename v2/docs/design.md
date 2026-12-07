@@ -49,7 +49,7 @@ People sign in with GitHub at the root of api.madgrades.com to create a token. T
 
 Sign-in is GitHub's OAuth authorization code flow with PKCE. Who's signed in is kept in a signed, `HttpOnly`, `Secure`, `SameSite=Lax` cookie, which also holds a random CSRF token that the forms to create a token and to sign out must send back.
 
-A few `/v2` paths, such as `/v2/version` and the docs, are public, and the server's token check lists them. Every other path under `/v2` needs a token, so a new method needs one without doing anything.
+Two `/v2` paths, `/v2/version` and `/v2/openapi.yaml`, are public, and the server's token check lists them. The docs are at `/docs`, outside `/v2`. Every other path under `/v2` needs a token, so a new method needs one without doing anything.
 
 The pages at the root, the sign-in page and the API's docs, are rendered on the server from templates.
 

@@ -9,7 +9,7 @@
   instructors and grades.
 </p>
 <p>
-  The <a href="/v2/docs">docs</a> list every resource and method, with example
+  The <a href="/docs">docs</a> list every resource and method, with example
   requests and responses.
 </p>
 
@@ -19,7 +19,7 @@
   header:
 </p>
 <pre><code>curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
-  {{ api_url }}/subjects/266</code></pre>
+  "{{ api_url }}/courses:search?query=comp+sci+577"</code></pre>
 
 {% if let Some(account) = account %}
 <section aria-labelledby="account-heading">

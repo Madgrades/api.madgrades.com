@@ -321,10 +321,10 @@ async fn landing_page_explains_the_api() {
             .starts_with("default-src 'none'")
     );
     assert!(page.body.contains(r#"<html lang="en">"#));
-    assert!(page.body.contains(r#"href="/v2/docs""#));
+    assert!(page.body.contains(r#"href="/docs""#));
     assert!(
         page.body
-            .contains("https://api.example.com/v2/subjects/266")
+            .contains(r#""https://api.example.com/v2/courses:search?query=comp+sci+577""#)
     );
     assert!(
         page.body

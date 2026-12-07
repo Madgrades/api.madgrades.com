@@ -92,3 +92,24 @@ fn fails_without_api_db() {
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("api.sqlite: "), "{stderr}");
 }
+
+#[test]
+fn refuses_to_start_over_https_without_sign_in() {
+    let dir = TempDir::new().unwrap();
+    let output = Command::new(BINARY)
+        .env("MADGRADES_ADDR", unused_addr().to_string())
+        .env("MADGRADES_API_DB", dir.path().join("api.sqlite"))
+        .env("MADGRADES_BASE_URL", "https://api.example.com")
+        .env_remove("MADGRADES_GITHUB_CLIENT_ID")
+        .env_remove("MADGRADES_GITHUB_CLIENT_SECRET")
+        .env_remove("MADGRADES_COOKIE_KEY")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("since MADGRADES_BASE_URL is https"),
+        "{stderr}"
+    );
+    assert!(!dir.path().join("api.sqlite").exists());
+}

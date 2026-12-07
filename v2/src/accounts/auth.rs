@@ -9,22 +9,16 @@ use axum::{
 
 use crate::{ApiError, AppState};
 
-/// The `/v2` paths anyone can request without a token.
-pub const PUBLIC_PATHS: &[&str] = &["/v2/version", "/v2/docs", "/v2/openapi.yaml"];
-
-/// The prefixes of the `/v2` paths anyone can request without a token.
-pub const PUBLIC_PREFIXES: &[&str] = &["/v2/docs/"];
+/// The `/v2` paths anyone can request without a token. The docs, at `/docs`,
+/// are outside `/v2`.
+pub const PUBLIC_PATHS: &[&str] = &["/v2/version", "/v2/openapi.yaml"];
 
 /// Whether a request for `path` needs a token: it's under `/v2` and not
 /// public.
 #[must_use]
 pub fn needs_token(path: &str) -> bool {
     let in_v2 = path == "/v2" || path.starts_with("/v2/");
-    let public = PUBLIC_PATHS.contains(&path)
-        || PUBLIC_PREFIXES
-            .iter()
-            .any(|prefix| path.starts_with(prefix) && !path.contains(".."));
-    in_v2 && !public
+    in_v2 && !PUBLIC_PATHS.contains(&path)
 }
 
 /// Middleware that rejects a request that [needs a token](needs_token) with
@@ -94,24 +88,25 @@ mod tests {
             "/v2",
             "/v2/",
             "/v2/courses",
+            "/v2/courses:search",
             "/v2/subjects/266",
             "/v2/version/x",
+            "/v2/docs",
         ] {
             assert!(needs_token(path), "{path}");
         }
         for path in [
             "/",
+            "/docs",
+            "/docs/course",
             "/auth/github",
             "/v1/courses",
             "/v2x",
             "/v2/version",
-            "/v2/docs",
-            "/v2/docs/courses",
             "/v2/openapi.yaml",
         ] {
             assert!(!needs_token(path), "{path}");
         }
-        assert!(needs_token("/v2/docs/../courses"));
     }
 
     #[test]
