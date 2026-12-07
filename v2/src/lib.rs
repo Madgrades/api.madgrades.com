@@ -4,6 +4,7 @@
 //! socket, and [`serve`] runs it on a listener until a shutdown signal.
 
 pub mod config;
+pub mod data;
 pub mod error;
 pub mod proto;
 mod version;
