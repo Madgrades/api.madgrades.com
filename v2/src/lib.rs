@@ -1,5 +1,6 @@
-//! The Madgrades API's server, which serves the `/v2` API as JSON, and the
-//! pages at the root where people sign in to get an API token.
+//! The Madgrades API's server, which serves the v2 API, the pages at the root
+//! where people sign in to get an API token, and forwards `/v1` to the v1
+//! server.
 //!
 //! [`app`] builds the router, so tests can send it requests without a
 //! socket, and [`serve`] runs it on a listener until a shutdown signal.
@@ -11,20 +12,22 @@ mod docs;
 pub mod error;
 pub mod proto;
 mod services;
+pub mod v1;
 mod version;
 
-use std::{error::Error, future::Future, io, sync::Arc};
+use std::{error::Error, future::Future, io, net::SocketAddr, sync::Arc};
 
 use axum::{Router, http::Uri, middleware, routing::get};
 use tokio::net::TcpListener;
 
-pub use crate::{accounts::Accounts, config::Config, error::ApiError};
+pub use crate::{accounts::Accounts, config::Config, error::ApiError, v1::V1};
 
 /// What request handlers share.
 #[derive(Clone, Debug)]
 pub struct AppState {
     data_version: Arc<str>,
     accounts: Accounts,
+    v1: Option<V1>,
 }
 
 impl AppState {
@@ -45,6 +48,7 @@ impl AppState {
         Self {
             data_version: config.data_version.as_str().into(),
             accounts,
+            v1: config.v1_url.clone().map(V1::new),
         }
     }
 
@@ -61,6 +65,7 @@ impl AppState {
 /// [`accounts::needs_token`] lists as public, since the token check is a
 /// layer over the whole router.
 pub fn app(state: AppState) -> Router {
+    let v1 = state.v1.clone().map(v1::routes).unwrap_or_default();
     Router::new()
         .route("/v2/version", get(version::get_version))
         .merge(accounts::routes())
@@ -72,6 +77,8 @@ pub fn app(state: AppState) -> Router {
             accounts::require_token,
         ))
         .with_state(state)
+        // v1 checks its own tokens.
+        .merge(v1)
 }
 
 /// Serves the API on `listener` until `shutdown` completes, then waits for
@@ -87,9 +94,12 @@ pub async fn serve(
 ) -> io::Result<()> {
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let backups = tokio::spawn(state.accounts.db().clone().run_backups());
-    let served = axum::serve(listener, app(state))
-        .with_graceful_shutdown(shutdown)
-        .await;
+    let served = axum::serve(
+        listener,
+        app(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown)
+    .await;
     backups.abort();
     served
 }

@@ -39,6 +39,11 @@ pub const GITHUB_CLIENT_SECRET: &str = "MADGRADES_GITHUB_CLIENT_SECRET";
 /// sessions end when it restarts.
 pub const COOKIE_KEY: &str = "MADGRADES_COOKIE_KEY";
 
+/// The variable with the URL of the v1 server, such as `http://api-v1:80`,
+/// which `/v1` and v1's assets are forwarded to. Without it, `/v1` isn't
+/// served.
+pub const V1_URL: &str = "MADGRADES_V1_URL";
+
 /// The server's configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -57,6 +62,8 @@ pub struct Config {
     pub github: Option<GitHub>,
     /// The key that signs and encrypts cookies, if one is set.
     pub cookie_key: Option<Secret>,
+    /// The v1 server that `/v1` is forwarded to, if it's served.
+    pub v1_url: Option<Url>,
 }
 
 /// Where to back `api.sqlite` up to, and how many backups to keep.
@@ -214,6 +221,19 @@ impl Config {
             },
             None => None,
         };
+        let v1_url = match var(V1_URL) {
+            Some(value) => match Url::parse(&value) {
+                Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Some(url),
+                _ => {
+                    return Err(ConfigError {
+                        name: V1_URL,
+                        value: Value::Shown(value),
+                        expected: "an http or https URL such as http://api-v1:80",
+                    });
+                }
+            },
+            None => None,
+        };
         // Over HTTPS, the server is in production, where starting without
         // sign-in or with sessions that end on restart is a mistake.
         if base_url.scheme() == "https" {
@@ -237,6 +257,7 @@ impl Config {
             base_url,
             github,
             cookie_key,
+            v1_url,
         })
     }
 }
@@ -299,6 +320,7 @@ mod tests {
                 base_url: Url::parse("http://localhost:8080").unwrap(),
                 github: None,
                 cookie_key: None,
+                v1_url: None,
             })
         );
     }
@@ -316,6 +338,7 @@ mod tests {
             (GITHUB_CLIENT_ID, "client-id"),
             (GITHUB_CLIENT_SECRET, "client-secret"),
             (COOKIE_KEY, &STANDARD.encode(key)),
+            (V1_URL, "http://api-v1:80"),
         ])
         .unwrap();
         assert_eq!(
@@ -334,6 +357,7 @@ mod tests {
                     Secret::new("client-secret")
                 )),
                 cookie_key: Some(Secret::new(key)),
+                v1_url: Some(Url::parse("http://api-v1:80").unwrap()),
             }
         );
     }
@@ -403,6 +427,16 @@ mod tests {
         ] {
             assert!(
                 error(&[(BASE_URL, url)]).starts_with("MADGRADES_BASE_URL is "),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_v1_url() {
+        for url in ["api-v1:80", "ftp://api-v1"] {
+            assert!(
+                error(&[(V1_URL, url)]).starts_with("MADGRADES_V1_URL is "),
                 "{url}"
             );
         }

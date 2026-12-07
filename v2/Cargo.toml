@@ -19,7 +19,7 @@ pbjson = "0.9.0"
 prost = "0.14.6"
 prost-reflect = "0.16.5"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
-reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls", "stream"] }
 rusqlite = { version = "0.43.0", features = ["bundled", "backup"] }
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.10.9"
