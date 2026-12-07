@@ -1,0 +1,65 @@
+# Design
+
+The Madgrades API's second version: a Rust server that serves [madgrades-course-db](https://github.com/Madgrades/madgrades-course-db)'s database as the `/v2` API, and the site at the root of api.madgrades.com where people get API tokens. It's one small binary with no database server or search server to run.
+
+## Data
+
+The server reads two SQLite files, kept apart because they have different owners and lifecycles:
+
+- **`course-db.sqlite`**, the course data, from course-db's latest release. It's public and reproducible, so it's never backed up, and the server opens it read-only and never writes to it.
+- **`api.sqlite`**, the API's own state: accounts and their tokens today, and anything else the API writes later. It's private, written by the server, backed up nightly with SQLite's online backup, and changed only through numbered migrations the server applies at startup.
+
+No query joins the two. A request checks its token against `api.sqlite`, then reads from `course-db.sqlite`.
+
+### Updates
+
+The server checks course-db's releases every hour. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned in an `ETag` header and in `GET /v2/version`, so responses can be cached until the data changes.
+
+## API
+
+The API is defined in Protocol Buffers, in `v2/proto/`, following Google's [API Improvement Proposals](https://aip.dev). The `.proto` files are the API's reference: their comments become the docs, madgrades.com generates its client from them, and CI checks them with `buf lint`, Google's `api-linter` and `buf breaking`, so a change that would break clients fails before it merges.
+
+It's served as JSON over HTTP, with each method mapped to a URL by a `google.api.http` annotation and JSON in the standard proto3 mapping. Every method is a GET, so browsers, `curl` and caches work with it as with any JSON API.
+
+### Resources
+
+- `subjects/{subject}`: a subject by its code, e.g. `subjects/266`.
+- `instructors/{instructor}`: an instructor by their ID.
+- `courses/{course}`: a course across terms, with its subjects, number, titles and legacy IDs.
+- `courses/{course}/offerings/{offering}`: a course in one term, with its sections, meetings and instructors.
+- `terms/{term}`: a term by its code, e.g. `terms/1252`.
+
+Each has the standard Get and List methods. List methods page with `page_size` and `page_token`, sort with `order_by` (such as `gpa desc` or `graded desc` for the explore pages), and take a `filter` in a small subset of [AIP-160](https://aip.dev/160): equality on a resource's fields and its parents, such as `subject = "subjects/266"`, joined by `AND`.
+
+Grades are singletons under the resource they describe: `courses/{course}/grades`, `courses/{course}/offerings/{offering}/grades` and `instructors/{instructor}/grades`. Each has the totals and the distribution by term, section and instructor.
+
+### Search
+
+`courses:search`, `subjects:search` and `instructors:search` take a `query` and return results best match first, from course-db's FTS5 tables. The query rules are course-db's, ported to Rust: word starts match, whole words rank higher, numbers split from words, popular results rank higher, and queries with fewer than 5 results retry with one-typo corrections. A file of queries and their expected top results lives in course-db, and both repos' tests run it, so the two can't drift apart.
+
+### Legacy IDs
+
+Every Get accepts a legacy ID in place of a current one and returns the current resource, whose `name` has the current ID. A resource lists its legacy IDs in `legacy_ids`, so madgrades.com can redirect old links.
+
+## Accounts and tokens
+
+Every `/v2` request needs an API token, sent as `Authorization: Bearer <token>`. A token identifies who uses the API, and lets one be revoked without affecting anyone else.
+
+People sign in with GitHub at the root of api.madgrades.com to create a token. The server keeps an account's GitHub user ID, name and email, and a SHA-256 hash of its token, never the token itself, so a token is shown once when it's created. Creating a new one replaces it.
+
+The pages at the root, the sign-in page and the API's docs, are rendered on the server from templates. The docs are generated from the `.proto` files' comments at build time.
+
+## Routing
+
+The server owns api.madgrades.com's port. It serves `/v2`, the pages at the root and `/auth`, and forwards `/v1` unchanged to the Rails app, so both versions run behind one address with no separate proxy. Turning `/v1` off removes the forwarding rule.
+
+## Code
+
+Rust, in `v2/`:
+
+- [axum](https://github.com/tokio-rs/axum) for HTTP, and [askama](https://github.com/askama-rs/askama) for the pages, checked at compile time.
+- [rusqlite](https://github.com/rusqlite/rusqlite) with its bundled SQLite, which has FTS5, and a small pool of read-only connections per file.
+- [prost](https://github.com/tokio-rs/prost) generates the API's types from the `.proto` files, and [pbjson](https://github.com/influxdata/pbjson) their JSON mapping.
+- [oauth2](https://github.com/ramosbugs/oauth2-rs) for GitHub sign-in.
+
+`cargo fmt`, `cargo clippy` with warnings as errors, and a 90% line coverage floor with `cargo llvm-cov`, as course-db has with Kotlin. Tests run against a small `course-db.sqlite` that course-db's test fixtures build. The server builds into a small Docker image from `v2/`, with a dev container in `.devcontainer/v2/`.
