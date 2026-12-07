@@ -67,6 +67,10 @@ Every call counts against a limit, and a call over it is rejected with `RESOURCE
 
 Limits are token buckets kept in memory, which is enough for one server. An account's limit is stored with it, so one can be raised without a release.
 
+The site key's limit is sized for a network, not a person, since a dorm or campus network can put many students behind one address. A page on madgrades.com makes a few calls, and searches wait for typing to pause, so someone browsing all hour makes a few thousand. The site key's bucket holds 200 calls and refills at 5 a second, about 18,000 an hour per address: room for a building of people browsing, while copying the whole dataset through it would take hours. The server logs each address's call rate, so the limit can be set from real traffic.
+
+When madgrades.com is rate-limited, it shows a "Slow down" message that says when it'll try again, from `retry-after`, and retries on its own then, rather than failing the page.
+
 ### Accounts from v1
 
 v1's accounts are imported into `api.sqlite`, so nobody has to sign up again. v1 also signs in with GitHub, so each account keeps its GitHub user ID and is the same account when its owner signs in to v2. Its v1 token is imported as a hash, like any other token, so existing keys work on v2 unchanged until their owners create new ones. The `import-v1` command reads an export of v1's `users` and `identities` tables and can run again without creating duplicates, so the last import can happen right before v1 is turned off.
