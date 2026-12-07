@@ -7,7 +7,7 @@ The Madgrades API's second version: a Rust server that serves [madgrades-course-
 The server reads two SQLite files, kept apart because they have different owners and lifecycles:
 
 - **`course-db.sqlite`**, the course data, from course-db's latest release. It's public and reproducible, so it's never backed up, and the server opens it read-only and never writes to it.
-- **`api.sqlite`**, the API's own state: accounts and their tokens today, and anything else the API writes later. It's private, written by the server, backed up nightly with SQLite's online backup, and changed only through numbered migrations the server applies at startup.
+- **`api.sqlite`**, the API's own state: accounts and their tokens today, and anything else the API writes later. It's private, written by the server, backed up with SQLite's online backup when the server starts and every day after, and changed only through numbered migrations the server applies at startup.
 
 No query joins the two. A request checks its token against `api.sqlite`, then reads from `course-db.sqlite`.
 
@@ -45,7 +45,11 @@ Every Get accepts a legacy ID in place of a current one and returns the current 
 
 Every `/v2` request needs an API token, sent as `Authorization: Bearer <token>`. A token identifies who uses the API, and lets one be revoked without affecting anyone else.
 
-People sign in with GitHub at the root of api.madgrades.com to create a token. The server keeps an account's GitHub user ID, name and email, and a SHA-256 hash of its token, never the token itself, so a token is shown once when it's created. Creating a new one replaces it.
+People sign in with GitHub at the root of api.madgrades.com to create a token. The server keeps an account's GitHub user ID, login, name and primary verified email, and a SHA-256 hash of its token, never the token itself, so a token is shown once when it's created. Creating a new one replaces it. A token is `mg_` and 256 random bits, so it's recognizable in a leak and can't be guessed.
+
+Sign-in is GitHub's OAuth authorization code flow with PKCE. Who's signed in is kept in a signed, `HttpOnly`, `Secure`, `SameSite=Lax` cookie, which also holds a random CSRF token that the forms to create a token and to sign out must send back.
+
+A few `/v2` paths, such as `/v2/version` and the docs, are public, and the server's token check lists them. Every other path under `/v2` needs a token, so a new method needs one without doing anything.
 
 The pages at the root, the sign-in page and the API's docs, are rendered on the server from templates.
 
@@ -69,8 +73,8 @@ The server owns api.madgrades.com's port. It serves `/v2`, the pages at the root
 Rust, in `v2/`:
 
 - [axum](https://github.com/tokio-rs/axum) for HTTP, and [askama](https://github.com/askama-rs/askama) for the pages, checked at compile time.
-- [rusqlite](https://github.com/rusqlite/rusqlite) with its bundled SQLite, which has FTS5, and a small pool of read-only connections per file.
+- [rusqlite](https://github.com/rusqlite/rusqlite) with its bundled SQLite, which has FTS5: a small pool of read-only connections for `course-db.sqlite`, and one read-write connection for `api.sqlite`, whose queries are small.
 - [prost](https://github.com/tokio-rs/prost) generates the API's types from the `.proto` files, and [pbjson](https://github.com/influxdata/pbjson) their JSON mapping.
-- [oauth2](https://github.com/ramosbugs/oauth2-rs) for GitHub sign-in.
+- [oauth2](https://github.com/ramosbugs/oauth2-rs) for GitHub sign-in, with [reqwest](https://github.com/seanmonstar/reqwest) on rustls to call GitHub, and axum-extra's signed and encrypted cookies.
 
 `cargo fmt`, `cargo clippy` with warnings as errors, and a 90% line coverage floor with `cargo llvm-cov`, as course-db has with Kotlin. Tests run against a small `course-db.sqlite` that course-db's test fixtures build. The server builds into a small Docker image from `v2/`, with a dev container in `.devcontainer/v2/`.

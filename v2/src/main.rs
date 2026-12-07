@@ -25,7 +25,8 @@ async fn main() -> ExitCode {
 async fn run() -> Result<(), Box<dyn Error>> {
     let config = Config::from_env()?;
     let listener = TcpListener::bind(config.addr).await?;
-    madgrades_api::serve(listener, AppState::new(&config), shutdown_signal()).await?;
+    let state = AppState::new(&config).map_err(|error| error as Box<dyn Error>)?;
+    madgrades_api::serve(listener, state, shutdown_signal()).await?;
     Ok(())
 }
 

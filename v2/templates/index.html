@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+
+{% block content %}
+<h1>UW–Madison grades, as an API</h1>
+<p>
+  The Madgrades API serves the grade distributions, courses, instructors and
+  subjects behind <a href="https://madgrades.com">madgrades.com</a> as JSON over
+  HTTP: each course's offerings by term, with their sections, meetings,
+  instructors and grades.
+</p>
+<p>
+  The <a href="/v2/docs">docs</a> list every resource and method, with example
+  requests and responses.
+</p>
+
+<h2>Tokens</h2>
+<p>
+  Every request needs an API token, sent in an <code>Authorization</code>
+  header:
+</p>
+<pre><code>curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  {{ api_url }}/subjects/266</code></pre>
+
+{% if let Some(account) = account %}
+<section aria-labelledby="account-heading">
+  <h2 id="account-heading">Your token</h2>
+  <p class="muted">
+    Signed in with GitHub as <strong>{{ account.github_login }}</strong>.
+  </p>
+
+  {% if let Some(token) = new_token %}
+  <div class="notice" role="status">
+    <p><strong>Here's your new token.</strong> Copy it now: it won't be shown again.</p>
+    <code class="token" aria-label="Your new API token">{{ token }}</code>
+  </div>
+  <p>Any token you had before has stopped working.</p>
+  {% else if let Some(date) = token_date() %}
+  <p>
+    You made a token on {{ date }}. It's only shown once, so if you've lost it,
+    make a new one. The old one stops working when you do.
+  </p>
+  {% else %}
+  <p>You don't have a token yet.</p>
+  {% endif %}
+
+  <form method="post" action="/account/token">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="button" type="submit">
+      {%- if account.token_created_at.is_some() %}Make a new token{% else %}Make a token{% endif -%}
+    </button>
+  </form>
+
+  <form method="post" action="/auth/sign-out">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p><button class="link-button" type="submit">Sign out</button></p>
+  </form>
+</section>
+{% else if sign_in %}
+<p>Sign in with GitHub to get one. It's free.</p>
+<p><a class="button" href="/auth/github">Sign in with GitHub</a></p>
+{% else %}
+<p class="notice">Sign-in isn't set up on this server, so it can't make tokens.</p>
+{% endif %}
+
+<p class="muted">
+  Tokens from the first version of the API work only with <code>/v1</code>. For <code>/v2</code>, sign in here to make a new one.
+</p>
+{% endblock %}

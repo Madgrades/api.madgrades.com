@@ -1,6 +1,9 @@
 //! The server's configuration, read from environment variables.
 
-use std::{env, error::Error, fmt, net::SocketAddr};
+use std::{env, error::Error, fmt, net::SocketAddr, path::PathBuf};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use oauth2::url::Url;
 
 /// The variable with the address to listen on, `0.0.0.0:8080` by default.
 pub const ADDR: &str = "MADGRADES_ADDR";
@@ -9,6 +12,33 @@ pub const ADDR: &str = "MADGRADES_ADDR";
 /// stands in for the release tag until the server loads releases itself.
 pub const DATA_VERSION: &str = "MADGRADES_DATA_VERSION";
 
+/// The variable with the path to `api.sqlite`, `api.sqlite` by default.
+pub const API_DB: &str = "MADGRADES_API_DB";
+
+/// The variable with the directory to back `api.sqlite` up to. Without it,
+/// there are no backups.
+pub const BACKUP_DIR: &str = "MADGRADES_BACKUP_DIR";
+
+/// The variable with the number of backups to keep, 7 by default.
+pub const BACKUPS_KEPT: &str = "MADGRADES_BACKUPS_KEPT";
+
+/// The variable with the URL people reach the server at,
+/// `http://localhost:8080` by default. GitHub sends people back to it after
+/// they sign in.
+pub const BASE_URL: &str = "MADGRADES_BASE_URL";
+
+/// The variable with the GitHub OAuth app's client ID. Without it and
+/// [`GITHUB_CLIENT_SECRET`], sign-in is off.
+pub const GITHUB_CLIENT_ID: &str = "MADGRADES_GITHUB_CLIENT_ID";
+
+/// The variable with the GitHub OAuth app's client secret.
+pub const GITHUB_CLIENT_SECRET: &str = "MADGRADES_GITHUB_CLIENT_SECRET";
+
+/// The variable with the key that signs and encrypts cookies: at least 64
+/// bytes, in base64. Without it, the server makes a key when it starts, so
+/// sessions end when it restarts.
+pub const COOKIE_KEY: &str = "MADGRADES_COOKIE_KEY";
+
 /// The server's configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -16,6 +46,84 @@ pub struct Config {
     pub addr: SocketAddr,
     /// The version of the course data being served.
     pub data_version: String,
+    /// The path to `api.sqlite`, or `:memory:` for a database that lasts as
+    /// long as the server.
+    pub api_db: PathBuf,
+    /// Where to back `api.sqlite` up to, if anywhere.
+    pub backups: Option<Backups>,
+    /// The URL people reach the server at.
+    pub base_url: Url,
+    /// The GitHub OAuth app people sign in with, if sign-in is on.
+    pub github: Option<GitHub>,
+    /// The key that signs and encrypts cookies, if one is set.
+    pub cookie_key: Option<Secret>,
+}
+
+/// Where to back `api.sqlite` up to, and how many backups to keep.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Backups {
+    /// The directory the backups are in.
+    pub dir: PathBuf,
+    /// How many of the most recent backups to keep.
+    pub kept: usize,
+}
+
+/// A GitHub OAuth app, and the GitHub endpoints it uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitHub {
+    /// The app's client ID.
+    pub client_id: String,
+    /// The app's client secret.
+    pub client_secret: Secret,
+    /// The page people authorize the app on.
+    pub authorize_url: Url,
+    /// The endpoint that exchanges an authorization code for an access token.
+    pub token_url: Url,
+    /// The root of GitHub's REST API.
+    pub api_url: Url,
+}
+
+impl GitHub {
+    /// An app on github.com with the given credentials.
+    #[must_use]
+    pub fn new(client_id: String, client_secret: Secret) -> Self {
+        Self {
+            client_id,
+            client_secret,
+            authorize_url: url("https://github.com/login/oauth/authorize"),
+            token_url: url("https://github.com/login/oauth/access_token"),
+            api_url: url("https://api.github.com/"),
+        }
+    }
+}
+
+/// Parses a URL that's known to be valid.
+fn url(url: &str) -> Url {
+    Url::parse(url).unwrap_or_else(|error| unreachable!("{url} is invalid: {error}"))
+}
+
+/// A secret value, which `Debug` doesn't show.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Secret(Vec<u8>);
+
+impl Secret {
+    /// Wraps a secret value.
+    #[must_use]
+    pub fn new(value: impl Into<Vec<u8>>) -> Self {
+        Self(value.into())
+    }
+
+    /// The secret's bytes.
+    #[must_use]
+    pub fn expose(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
 }
 
 impl Config {
@@ -38,13 +146,83 @@ impl Config {
         let addr = match var(ADDR) {
             Some(value) => value.parse().map_err(|_| ConfigError {
                 name: ADDR,
-                value,
+                value: Value::Shown(value),
                 expected: "a socket address such as 0.0.0.0:8080",
             })?,
             None => SocketAddr::from(([0, 0, 0, 0], 8080)),
         };
         let data_version = var(DATA_VERSION).unwrap_or_else(|| "unknown".to_owned());
-        Ok(Self { addr, data_version })
+        let api_db = PathBuf::from(var(API_DB).unwrap_or_else(|| "api.sqlite".to_owned()));
+        let kept = match var(BACKUPS_KEPT) {
+            Some(value) => match value.parse() {
+                Ok(kept) if kept > 0 => kept,
+                _ => {
+                    return Err(ConfigError {
+                        name: BACKUPS_KEPT,
+                        value: Value::Shown(value),
+                        expected: "a positive number",
+                    });
+                }
+            },
+            None => 7,
+        };
+        let backups = var(BACKUP_DIR).map(|dir| Backups {
+            dir: dir.into(),
+            kept,
+        });
+        let base_url = match var(BASE_URL) {
+            Some(value) => match Url::parse(&value) {
+                Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => url,
+                _ => {
+                    return Err(ConfigError {
+                        name: BASE_URL,
+                        value: Value::Shown(value),
+                        expected: "an http or https URL such as https://api.madgrades.com",
+                    });
+                }
+            },
+            None => url("http://localhost:8080"),
+        };
+        let github = match (var(GITHUB_CLIENT_ID), var(GITHUB_CLIENT_SECRET)) {
+            (Some(id), Some(secret)) => Some(GitHub::new(id, Secret::new(secret))),
+            (None, None) => None,
+            (Some(_), None) => {
+                return Err(ConfigError {
+                    name: GITHUB_CLIENT_SECRET,
+                    value: Value::Unset,
+                    expected: "set, since MADGRADES_GITHUB_CLIENT_ID is",
+                });
+            }
+            (None, Some(_)) => {
+                return Err(ConfigError {
+                    name: GITHUB_CLIENT_ID,
+                    value: Value::Unset,
+                    expected: "set, since MADGRADES_GITHUB_CLIENT_SECRET is",
+                });
+            }
+        };
+        let cookie_key = match var(COOKIE_KEY) {
+            Some(value) => match STANDARD.decode(value.trim()) {
+                Ok(key) if key.len() >= 64 => Some(Secret::new(key)),
+                _ => {
+                    return Err(ConfigError {
+                        name: COOKIE_KEY,
+                        value: Value::Hidden,
+                        expected: "at least 64 bytes in base64, such as from `openssl rand -base64 64`",
+                    });
+                }
+            },
+            None => None,
+        };
+        Ok(Self {
+            addr,
+            data_version,
+            api_db,
+            backups,
+            base_url,
+            github,
+            cookie_key,
+        })
     }
 }
 
@@ -52,17 +230,28 @@ impl Config {
 #[derive(Debug, PartialEq, Eq)]
 pub struct ConfigError {
     name: &'static str,
-    value: String,
+    value: Value,
     expected: &'static str,
+}
+
+/// The value of a variable in a [`ConfigError`].
+#[derive(Debug, PartialEq, Eq)]
+enum Value {
+    Shown(String),
+    /// A secret, which the error doesn't repeat.
+    Hidden,
+    Unset,
 }
 
 impl fmt::Display for ConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} is {:?}, but should be {}",
-            self.name, self.value, self.expected
-        )
+        let name = self.name;
+        let expected = self.expected;
+        match &self.value {
+            Value::Shown(value) => write!(f, "{name} is {value:?}, but should be {expected}"),
+            Value::Hidden => write!(f, "{name} isn't valid: it should be {expected}"),
+            Value::Unset => write!(f, "{name} isn't set, but should be {expected}"),
+        }
     }
 }
 
@@ -79,6 +268,10 @@ mod tests {
         Config::from_vars(|name| vars.get(name).map(|&value| value.to_owned()))
     }
 
+    fn error(vars: &[(&str, &str)]) -> String {
+        config(vars).unwrap_err().to_string()
+    }
+
     #[test]
     fn defaults() {
         assert_eq!(
@@ -86,27 +279,117 @@ mod tests {
             Ok(Config {
                 addr: "0.0.0.0:8080".parse().unwrap(),
                 data_version: "unknown".to_owned(),
+                api_db: "api.sqlite".into(),
+                backups: None,
+                base_url: Url::parse("http://localhost:8080").unwrap(),
+                github: None,
+                cookie_key: None,
             })
         );
     }
 
     #[test]
     fn reads_variables() {
+        let key = [7; 64];
+        let config = config(&[
+            (ADDR, "127.0.0.1:3000"),
+            (DATA_VERSION, "v2026.1"),
+            (API_DB, "/var/lib/madgrades/api.sqlite"),
+            (BACKUP_DIR, "/var/backups/madgrades"),
+            (BACKUPS_KEPT, "3"),
+            (BASE_URL, "https://api.madgrades.com"),
+            (GITHUB_CLIENT_ID, "client-id"),
+            (GITHUB_CLIENT_SECRET, "client-secret"),
+            (COOKIE_KEY, &STANDARD.encode(key)),
+        ])
+        .unwrap();
         assert_eq!(
-            config(&[(ADDR, "127.0.0.1:3000"), (DATA_VERSION, "v2026.1")]),
-            Ok(Config {
+            config,
+            Config {
                 addr: "127.0.0.1:3000".parse().unwrap(),
                 data_version: "v2026.1".to_owned(),
-            })
+                api_db: "/var/lib/madgrades/api.sqlite".into(),
+                backups: Some(Backups {
+                    dir: "/var/backups/madgrades".into(),
+                    kept: 3,
+                }),
+                base_url: Url::parse("https://api.madgrades.com").unwrap(),
+                github: Some(GitHub::new(
+                    "client-id".to_owned(),
+                    Secret::new("client-secret")
+                )),
+                cookie_key: Some(Secret::new(key)),
+            }
         );
     }
 
     #[test]
+    fn debug_hides_secrets() {
+        let config = config(&[
+            (GITHUB_CLIENT_ID, "client-id"),
+            (GITHUB_CLIENT_SECRET, "client-secret"),
+        ])
+        .unwrap();
+        let debug = format!("{config:?}");
+        assert!(debug.contains("client-id"), "{debug}");
+        assert!(!debug.contains("client-secret"), "{debug}");
+    }
+
+    #[test]
     fn rejects_invalid_addr() {
-        let error = config(&[(ADDR, "localhost")]).unwrap_err();
         assert_eq!(
-            error.to_string(),
+            error(&[(ADDR, "localhost")]),
             "MADGRADES_ADDR is \"localhost\", but should be a socket address such as 0.0.0.0:8080"
         );
+    }
+
+    #[test]
+    fn rejects_invalid_backups_kept() {
+        for kept in ["0", "-1", "many"] {
+            assert_eq!(
+                error(&[(BACKUPS_KEPT, kept)]),
+                format!("MADGRADES_BACKUPS_KEPT is {kept:?}, but should be a positive number")
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_base_url() {
+        for url in [
+            "api.madgrades.com",
+            "ftp://api.madgrades.com",
+            "mailto:a@b.c",
+        ] {
+            assert!(
+                error(&[(BASE_URL, url)]).starts_with("MADGRADES_BASE_URL is "),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_half_a_github_app() {
+        assert_eq!(
+            error(&[(GITHUB_CLIENT_ID, "client-id")]),
+            "MADGRADES_GITHUB_CLIENT_SECRET isn't set, but should be set, since \
+             MADGRADES_GITHUB_CLIENT_ID is"
+        );
+        assert_eq!(
+            error(&[(GITHUB_CLIENT_SECRET, "client-secret")]),
+            "MADGRADES_GITHUB_CLIENT_ID isn't set, but should be set, since \
+             MADGRADES_GITHUB_CLIENT_SECRET is"
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_cookie_key_without_showing_it() {
+        for key in ["not base64!", &STANDARD.encode([1; 32])] {
+            let error = error(&[(COOKIE_KEY, key)]);
+            assert!(
+                error.starts_with("MADGRADES_COOKIE_KEY isn't valid"),
+                "{error}"
+            );
+            assert!(!error.contains(key), "{error}");
+        }
     }
 }
