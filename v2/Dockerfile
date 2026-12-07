@@ -6,11 +6,15 @@ COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
-    && cp target/release/madgrades-api /madgrades-api
+    && cp target/release/madgrades-api /madgrades-api \
+    && mkdir /data
 
 FROM gcr.io/distroless/cc-debian13:nonroot
 COPY --from=build /madgrades-api /usr/local/bin/madgrades-api
+COPY --from=build --chown=nonroot:nonroot /data /data
 ENV MADGRADES_ADDR=0.0.0.0:8080
+ENV MADGRADES_API_DB=/data/api.sqlite
+VOLUME /data
 EXPOSE 8080
 USER nonroot
 ENTRYPOINT ["/usr/local/bin/madgrades-api"]

@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tempfile::TempDir;
+
 const BINARY: &str = env!("CARGO_BIN_EXE_madgrades-api");
 
 fn unused_addr() -> SocketAddr {
@@ -36,8 +38,10 @@ fn connect(server: &mut Child, addr: SocketAddr) -> TcpStream {
 #[test]
 fn serves_until_sigterm() {
     let addr = unused_addr();
+    let dir = TempDir::new().unwrap();
     let mut server = Command::new(BINARY)
         .env("MADGRADES_ADDR", addr.to_string())
+        .env("MADGRADES_API_DB", dir.path().join("api.sqlite"))
         .env("MADGRADES_DATA_VERSION", "v2026.1")
         .stderr(Stdio::null())
         .spawn()
@@ -74,4 +78,38 @@ fn rejects_invalid_config() {
         stderr.contains("MADGRADES_ADDR is \"localhost\""),
         "{stderr}"
     );
+}
+
+#[test]
+fn fails_without_api_db() {
+    let dir = TempDir::new().unwrap();
+    let output = Command::new(BINARY)
+        .env("MADGRADES_ADDR", unused_addr().to_string())
+        .env("MADGRADES_API_DB", dir.path().join("missing/api.sqlite"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("api.sqlite: "), "{stderr}");
+}
+
+#[test]
+fn refuses_to_start_over_https_without_sign_in() {
+    let dir = TempDir::new().unwrap();
+    let output = Command::new(BINARY)
+        .env("MADGRADES_ADDR", unused_addr().to_string())
+        .env("MADGRADES_API_DB", dir.path().join("api.sqlite"))
+        .env("MADGRADES_BASE_URL", "https://api.example.com")
+        .env_remove("MADGRADES_GITHUB_CLIENT_ID")
+        .env_remove("MADGRADES_GITHUB_CLIENT_SECRET")
+        .env_remove("MADGRADES_COOKIE_KEY")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("since MADGRADES_BASE_URL is https"),
+        "{stderr}"
+    );
+    assert!(!dir.path().join("api.sqlite").exists());
 }

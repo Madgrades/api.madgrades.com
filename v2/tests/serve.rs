@@ -1,6 +1,9 @@
 //! Tests serving the API over a socket.
 
-use madgrades_api::{AppState, Config};
+use std::time::Duration;
+
+use madgrades_api::{AppState, Config, config::Backups};
+use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -11,14 +14,21 @@ use tokio::{
 async fn serves_until_shutdown() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
+    let dir = TempDir::new().unwrap();
     let config = Config {
         addr,
         data_version: "v2026.1".to_owned(),
+        api_db: dir.path().join("api.sqlite"),
+        backups: Some(Backups {
+            dir: dir.path().join("backups"),
+            kept: 2,
+        }),
+        ..Config::from_vars(|_| None).unwrap()
     };
     let (shutdown, shutdown_received) = oneshot::channel::<()>();
     let server = tokio::spawn(madgrades_api::serve(
         listener,
-        AppState::new(&config),
+        AppState::new(&config).unwrap(),
         async {
             shutdown_received.await.ok();
         },
@@ -36,6 +46,16 @@ async fn serves_until_shutdown() {
         response.ends_with(r#"{"name":"version","dataVersion":"v2026.1"}"#),
         "{response}"
     );
+
+    // It backs up when it starts.
+    let backups = dir.path().join("backups");
+    for _ in 0..500 {
+        if backups.exists() && backups.read_dir().unwrap().count() > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(backups.read_dir().unwrap().count(), 1);
 
     shutdown.send(()).unwrap();
     server.await.unwrap().unwrap();

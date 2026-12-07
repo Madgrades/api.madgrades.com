@@ -13,6 +13,10 @@ use serde::Serialize;
 pub enum Code {
     /// The resource doesn't exist.
     NotFound,
+    /// The request has no valid API token.
+    Unauthenticated,
+    /// The server failed in a way the client can't fix.
+    Internal,
     /// The method isn't implemented.
     Unimplemented,
 }
@@ -23,6 +27,8 @@ impl Code {
     pub fn status(self) -> StatusCode {
         match self {
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::Unauthenticated => StatusCode::UNAUTHORIZED,
+            Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             Self::Unimplemented => StatusCode::NOT_IMPLEMENTED,
         }
     }
@@ -32,6 +38,8 @@ impl Code {
     pub fn name(self) -> &'static str {
         match self {
             Self::NotFound => "NOT_FOUND",
+            Self::Unauthenticated => "UNAUTHENTICATED",
+            Self::Internal => "INTERNAL",
             Self::Unimplemented => "UNIMPLEMENTED",
         }
     }
@@ -56,6 +64,17 @@ impl ApiError {
     /// Creates a `NOT_FOUND` error.
     pub fn not_found(message: impl Into<String>) -> Self {
         Self::new(Code::NotFound, message)
+    }
+
+    /// Creates an `UNAUTHENTICATED` error.
+    pub fn unauthenticated(message: impl Into<String>) -> Self {
+        Self::new(Code::Unauthenticated, message)
+    }
+
+    /// Creates an `INTERNAL` error, whose message doesn't say what failed.
+    #[must_use]
+    pub fn internal() -> Self {
+        Self::new(Code::Internal, "The server failed to handle the request.")
     }
 
     /// Creates an `UNIMPLEMENTED` error.

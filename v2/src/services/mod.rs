@@ -68,19 +68,50 @@ mod tests {
 
     #[tokio::test]
     async fn routes_every_method() {
-        let state = AppState::new(&Config::from_vars(|_| None).unwrap());
+        let config = Config {
+            api_db: ":memory:".into(),
+            ..Config::from_vars(|_| None).unwrap()
+        };
+        let state = AppState::new(&config).unwrap();
+        let token = state.accounts().create_test_token().await.unwrap();
         let app = crate::app(state);
         for (method, http) in API.methods() {
             assert_eq!(http.verb, "GET", "{method}");
             let uri = url(&http.template);
+            let public = method == "GetVersion";
+
+            // Every method but GetVersion needs a token.
             let request = Request::get(&uri).body(Body::empty()).unwrap();
             let response = app.clone().oneshot(request).await.unwrap();
-            let expected = if method == "GetVersion" {
+            let expected = if public {
+                StatusCode::OK
+            } else {
+                StatusCode::UNAUTHORIZED
+            };
+            assert_eq!(
+                response.status(),
+                expected,
+                "{method} at {uri} without a token"
+            );
+
+            let request = Request::get(&uri)
+                .header(
+                    axum::http::header::AUTHORIZATION,
+                    format!("Bearer {}", token.as_str()),
+                )
+                .body(Body::empty())
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let expected = if public {
                 StatusCode::OK
             } else {
                 StatusCode::NOT_IMPLEMENTED
             };
-            assert_eq!(response.status(), expected, "{method} at {uri}");
+            assert_eq!(
+                response.status(),
+                expected,
+                "{method} at {uri} with a token"
+            );
         }
     }
 }
