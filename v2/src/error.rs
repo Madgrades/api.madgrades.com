@@ -1,0 +1,84 @@
+//! Errors the API returns, in the JSON form [AIP-193](https://aip.dev/193)
+//! describes.
+
+use axum::{
+    Json,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::Serialize;
+
+/// The canonical error codes the API uses, from `google.rpc.Code`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Code {
+    /// The resource doesn't exist.
+    NotFound,
+}
+
+impl Code {
+    /// The HTTP status code for the error code.
+    #[must_use]
+    pub fn status(self) -> StatusCode {
+        match self {
+            Self::NotFound => StatusCode::NOT_FOUND,
+        }
+    }
+
+    /// The error code's name, such as `NOT_FOUND`.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NotFound => "NOT_FOUND",
+        }
+    }
+}
+
+/// An error the API returns to a client.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ApiError {
+    code: Code,
+    message: String,
+}
+
+impl ApiError {
+    /// Creates an error with a message for the client.
+    pub fn new(code: Code, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// Creates a `NOT_FOUND` error.
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self::new(Code::NotFound, message)
+    }
+}
+
+/// The body of an error response: `{"error": {"code": …, "message": …,
+/// "status": …}}`.
+#[derive(Serialize)]
+struct ErrorBody<'a> {
+    error: RpcStatus<'a>,
+}
+
+#[derive(Serialize)]
+struct RpcStatus<'a> {
+    code: u16,
+    message: &'a str,
+    status: &'static str,
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let status = self.code.status();
+        let body = ErrorBody {
+            error: RpcStatus {
+                code: status.as_u16(),
+                message: &self.message,
+                status: self.code.name(),
+            },
+        };
+        (status, Json(body)).into_response()
+    }
+}

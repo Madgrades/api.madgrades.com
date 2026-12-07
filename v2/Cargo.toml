@@ -1,0 +1,32 @@
+[package]
+name = "madgrades-api"
+version = "0.1.0"
+edition = "2024"
+description = "The Madgrades API's server"
+license = "MIT"
+repository = "https://github.com/Madgrades/api.madgrades.com"
+publish = false
+
+[dependencies]
+axum = "0.8.9"
+prost = "0.14.6"
+serde = { version = "1.0.229", features = ["derive"] }
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[build-dependencies]
+pbjson-build = "0.9.0"
+prost-build = "0.14.6"
+
+[dev-dependencies]
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["io-util"] }
+tower = { version = "0.5.3", features = ["util"] }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

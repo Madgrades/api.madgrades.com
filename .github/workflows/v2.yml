@@ -1,0 +1,106 @@
+name: v2
+on:
+  pull_request:
+    paths:
+      - v2/**
+      - .github/workflows/v2.yml
+  push:
+    branches:
+      - main
+    paths:
+      - v2/**
+      - .github/workflows/v2.yml
+permissions:
+  contents: read
+concurrency:
+  group: v2-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # Keep these in step with .devcontainer/v2/Dockerfile.
+  BUF_VERSION: 1.76.0
+  API_LINTER_VERSION: 2.4.1
+  CARGO_LLVM_COV_VERSION: 0.9.4
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: v2
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }}
+      - name: Check formatting
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test with coverage
+        run: cargo llvm-cov --locked --fail-under-lines 90
+
+  proto:
+    name: Protos
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: v2/proto
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install buf
+        uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
+        with:
+          version: ${{ env.BUF_VERSION }}
+          setup_only: true
+      - name: Install api-linter
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL "https://github.com/googleapis/api-linter/releases/download/v${API_LINTER_VERSION}/api-linter-${API_LINTER_VERSION}-linux-amd64.tar.gz" \
+            | tar -xz api-linter
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: buf lint
+        run: buf lint --error-format github-actions
+      - name: buf format
+        run: buf format -d --exit-code
+      - name: Check the descriptor set is up to date
+        run: |
+          buf build --exclude-imports -o descriptor.binpb
+          if ! git diff --quiet -- descriptor.binpb; then
+            echo "::error file=v2/proto/descriptor.binpb::The descriptor set doesn't match the .proto files. Run 'buf build --exclude-imports -o descriptor.binpb' in v2/proto and commit it."
+            exit 1
+          fi
+      - name: api-linter
+        run: |
+          buf build -o "$RUNNER_TEMP/protos.binpb"
+          find madgrades -name '*.proto' -print0 \
+            | xargs -0 api-linter --descriptor-set-in "$RUNNER_TEMP/protos.binpb" --output-format github --set-exit-status
+      - name: buf breaking
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git cat-file -e "$BASE_SHA:v2/proto/buf.yaml" 2>/dev/null; then
+            buf breaking --error-format github-actions --against "../../.git#ref=$BASE_SHA,subdir=v2/proto"
+          else
+            echo "::notice::The base branch has no protos yet, so there's nothing to check for breaking changes."
+          fi
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build image
+        run: docker build v2

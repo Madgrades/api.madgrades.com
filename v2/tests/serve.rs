@@ -1,0 +1,42 @@
+//! Tests serving the API over a socket.
+
+use madgrades_api::{AppState, Config};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+};
+
+#[tokio::test]
+async fn serves_until_shutdown() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let config = Config {
+        addr,
+        data_version: "v2026.1".to_owned(),
+    };
+    let (shutdown, shutdown_received) = oneshot::channel::<()>();
+    let server = tokio::spawn(madgrades_api::serve(
+        listener,
+        AppState::new(&config),
+        async {
+            shutdown_received.await.ok();
+        },
+    ));
+
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream
+        .write_all(b"GET /v2/version HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert!(
+        response.ends_with(r#"{"name":"version","dataVersion":"v2026.1"}"#),
+        "{response}"
+    );
+
+    shutdown.send(()).unwrap();
+    server.await.unwrap().unwrap();
+}
