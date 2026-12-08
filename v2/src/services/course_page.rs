@@ -203,6 +203,7 @@ fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCou
                     gpa: i.counts.gpa(),
                     first_year: int32("first_year", Term::new(i.first_term_code).year)?,
                     last_year: int32("last_year", Term::new(i.last_term_code).year)?,
+                    graded: int32("graded", i.counts.graded())?,
                 })
             })
             .collect::<Result<_, Status>>()?,

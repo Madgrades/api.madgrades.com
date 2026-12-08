@@ -4,7 +4,8 @@
 //! per client network, since it's public: copying it into a script gets one
 //! visitor's worth of calls, and it counts pages rather than calls
 //! ([`pages`]). A request without a token counts against its
-//! client network's own bucket, a tighter one for the sign-in routes. A
+//! client network's own bucket, a tighter one for the sign-in routes and
+//! another for the MCP server, so neither eats into the other's room. A
 //! client's network is its IPv4 address, or its IPv6 address's `/56`, since
 //! an ISP usually gives one subscriber a whole `/56`.
 //!
@@ -44,6 +45,7 @@ use self::pages::{PageId, Pages};
 use crate::{
     AppState,
     accounts::{self, AccountId, Caller, Kind, Limit, auth},
+    services,
 };
 
 /// How often to drop the buckets of callers that have gone quiet.
@@ -101,6 +103,8 @@ enum Key {
     Anonymous(Network),
     /// A client network's requests to the sign-in routes.
     SignIn(Network),
+    /// A client network's requests to the MCP server.
+    Mcp(Network),
 }
 
 impl Key {
@@ -123,6 +127,7 @@ impl Key {
                 ..
             }) => (Self::Address(*account, network), *limit),
             None if accounts::is_sign_in(path) => (Self::SignIn(network), Limit::SIGN_IN),
+            None if path == services::mcp::PATH => (Self::Mcp(network), Limit::MCP),
             None => (Self::Anonymous(network), Limit::ANONYMOUS),
         }
     }
@@ -135,6 +140,7 @@ impl fmt::Display for Key {
             Self::Address(account, network) => write!(f, "{network} with site key {account}"),
             Self::Anonymous(network) => write!(f, "{network} without a token"),
             Self::SignIn(network) => write!(f, "{network} signing in"),
+            Self::Mcp(network) => write!(f, "{network} over MCP"),
         }
     }
 }
@@ -214,7 +220,7 @@ impl<C: Clock + Clone> Limits<C> {
                     None => charge(),
                 }
             }
-            Key::Account(_) | Key::Anonymous(_) | Key::SignIn(_) => {
+            Key::Account(_) | Key::Anonymous(_) | Key::SignIn(_) | Key::Mcp(_) => {
                 self.charge(key, limit, NonZeroU32::MIN)
             }
         };
@@ -387,7 +393,7 @@ fn parse_hop(hop: &str) -> Option<IpAddr> {
 /// [`Key::for_request`] picks it, and rejects one over the limit with a
 /// `retry-after` header with the seconds until it can be retried: a gRPC
 /// call with `RESOURCE_EXHAUSTED`, anything else with `429 Too Many
-/// Requests`. It goes inside [the token check](crate::accounts::require_token),
+/// Requests`, an MCP request's with a JSON-RPC error. It goes inside [the token check](crate::accounts::require_token),
 /// which gives a call with a valid token its [`Caller`].
 pub async fn rate_limit(State(state): State<AppState>, request: Request, next: Next) -> Response {
     let limits = state.limits();
@@ -422,6 +428,7 @@ pub async fn rate_limit(State(state): State<AppState>, request: Request, next: N
                 accounts::error_page(StatusCode::TOO_MANY_REQUESTS, "Slow down", &message)
             }
         }
+        Key::Mcp(_) => services::mcp::too_many_requests(request, seconds).await,
     };
     response
         .headers_mut()
@@ -713,6 +720,30 @@ mod tests {
         expect_that!(
             check_anonymous(&limits, "/auth/github", "192.0.2.1"),
             ok(eq(()))
+        );
+    }
+
+    #[gtest]
+    fn limits_mcp_in_its_own_bucket() {
+        let (limits, clock) = limits();
+        for _ in 0..120 {
+            expect_that!(check_anonymous(&limits, "/mcp", "192.0.2.1"), ok(eq(())));
+        }
+        expect_that!(
+            check_anonymous(&limits, "/mcp", "192.0.2.1"),
+            err(eq(Duration::from_secs(1)))
+        );
+        // The rest of the site, and other addresses, are still open.
+        expect_that!(check_anonymous(&limits, "/", "192.0.2.1"), ok(eq(())));
+        expect_that!(check_anonymous(&limits, "/mcp", "192.0.2.2"), ok(eq(())));
+        // It refills at one call a second, 60 a minute.
+        clock.advance(Duration::from_secs(60));
+        for _ in 0..60 {
+            expect_that!(check_anonymous(&limits, "/mcp", "192.0.2.1"), ok(eq(())));
+        }
+        expect_that!(
+            check_anonymous(&limits, "/mcp", "192.0.2.1"),
+            err(anything())
         );
     }
 

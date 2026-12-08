@@ -47,6 +47,11 @@ message Config {
   // Where the server keeps course-db's releases, and how often it checks for
   // new ones.
   CourseData course_data = 8;
+
+  // The madgrades.com site that the MCP server's results link to,
+  // `https://madgrades.com` by default, such as
+  // `https://staging.madgrades.com` for staging.
+  optional string site_uri = 9;
 }
 
 // Backups of `api.sqlite`, taken when the server starts and every day after.

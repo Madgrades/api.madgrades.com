@@ -60,6 +60,11 @@ pub struct Accounts {
 }
 
 impl Accounts {
+    /// The URL people reach the server at, the configuration's `base_uri`.
+    pub(crate) fn base_url(&self) -> &Url {
+        &self.base_url
+    }
+
     /// Opens `api.sqlite` and sets up sign-in, as `config` says.
     ///
     /// # Errors

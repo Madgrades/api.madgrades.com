@@ -173,6 +173,7 @@
     <a href="/">Madgrades API</a>
     <nav aria-label="Main">
       <a href="/docs"{% block docs_link %}{% endblock %}>Docs</a>
+      <a href="/docs/mcp"{% block mcp_link %}{% endblock %}>MCP</a>
       <a href="/docs/migrate-from-v1"{% block migrate_link %}{% endblock %}>Migrate from v1</a>
       {%- match nav %}
       {%- when Nav::SignedIn { login, avatar, csrf } %}

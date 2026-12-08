@@ -92,6 +92,9 @@ const DEFAULT_ADDR: SocketAddr =
 /// The URL people reach the server at by default.
 const DEFAULT_BASE_URL: &str = "http://localhost:8080";
 
+/// The madgrades.com site that MCP results link to by default.
+const DEFAULT_SITE_URL: &str = "https://madgrades.com";
+
 /// How often the server checks for a new course-db release by default.
 const DEFAULT_UPDATE_INTERVAL: Duration = Duration::from_secs(3600);
 
@@ -121,6 +124,8 @@ pub struct Config {
     pub trusted_proxy: bool,
     /// The v1 server that `/v1` is forwarded to, if it's served.
     pub v1_url: Option<Url>,
+    /// The madgrades.com site that the MCP server's results link to.
+    pub site_url: Url,
 }
 
 /// Where the server keeps course-db's releases, and how it checks for new
@@ -225,6 +230,7 @@ impl Default for Config {
             cookie_key: None,
             trusted_proxy: false,
             v1_url: None,
+            site_url: url(DEFAULT_SITE_URL),
         }
     }
 }
@@ -336,6 +342,14 @@ impl Config {
                 )
             })
             .transpose()?;
+        let site_url = match file.site_uri {
+            Some(value) => http_url(
+                "site_uri",
+                value,
+                "an http or https URL such as https://madgrades.com",
+            )?,
+            None => defaults.site_url,
+        };
         let updates = updates(file.course_data.unwrap_or_default(), defaults.updates, var)?;
         // Over HTTPS, the server is in production, where starting without
         // sign-in or with sessions that end on restart is a mistake.
@@ -362,6 +376,7 @@ impl Config {
             cookie_key,
             trusted_proxy: file.trusted_proxy,
             v1_url,
+            site_url,
         })
     }
 }

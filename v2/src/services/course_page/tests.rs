@@ -108,6 +108,13 @@ async fn shows_an_instructors_grades() {
         some(eq(&format!("instructors/{SKRENTNY}")))
     );
     expect_that!(graded(&page), eq(698));
+    // Each instructor's row has their grades in the course, whatever the
+    // selection.
+    let skrentny = page
+        .instructors
+        .iter()
+        .find(|i| i.instructor == format!("instructors/{SKRENTNY}"));
+    expect_that!(skrentny.map(|i| i.graded), some(eq(698)));
     expect_that!(
         term_names(&page),
         elements_are![eq("terms/1252"), eq("terms/1244")]
