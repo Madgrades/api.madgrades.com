@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package madgrades.v2;
 
-import "google/api/annotations.proto";
 import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
@@ -21,56 +20,57 @@ service CourseService {
   // Gets a course by its ID. The ID may be a legacy ID, and the course
   // returned has its current one.
   //
-  // ```http
-  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a
+  // Request to `madgrades.v2.CourseService/GetCourse`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"
   // ```
   //
-  // ```json
-  // {
-  //   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a",
-  //   "number": "577",
-  //   "subjects": ["subjects/266"],
-  //   "title": "Introduction to Algorithms",
-  //   "titles": ["Introduction to Algorithms"],
-  //   "legacyIds": ["1f36cc02-0eee-3fcf-be09-1ad17aecf83c"],
-  //   "graded": 11070,
-  //   "gradeReports": 105,
-  //   "gpa": 3.094308943089431
-  // }
+  // Response, a `madgrades.v2.Course`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"
+  // number: "577"
+  // subjects: "subjects/266"
+  // title: "Introduction to Algorithms"
+  // titles: "Introduction to Algorithms"
+  // legacy_ids: "1f36cc02-0eee-3fcf-be09-1ad17aecf83c"
+  // graded: 11070
+  // grade_reports: 105
+  // gpa: 3.094308943089431
   // ```
   rpc GetCourse(GetCourseRequest) returns (Course) {
-    option (google.api.http) = {get: "/v2/{name=courses/*}"};
     option (google.api.method_signature) = "name";
   }
 
   // Lists the courses, by ID unless `order_by` says otherwise.
   //
-  // ```http
-  // GET /v2/courses?filter=subjects:%22subjects/266%22&orderBy=gpa%20desc&pageSize=1
+  // Request to `madgrades.v2.CourseService/ListCourses`:
+  //
+  // ```textproto
+  // page_size: 1
+  // filter: "subjects:\"subjects/266\""
+  // order_by: "gpa desc"
   // ```
   //
-  // ```json
-  // {
-  //   "courses": [
-  //     {
-  //       "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a",
-  //       "number": "577",
-  //       "subjects": ["subjects/266"],
-  //       "title": "Introduction to Algorithms",
-  //       "titles": ["Introduction to Algorithms"],
-  //       "legacyIds": ["1f36cc02-0eee-3fcf-be09-1ad17aecf83c"],
-  //       "graded": 11070,
-  //       "gradeReports": 105,
-  //       "gpa": 3.094308943089431
-  //     }
-  //   ],
-  //   "nextPageToken": "CAE",
-  //   "totalSize": 177
+  // Response, a `madgrades.v2.ListCoursesResponse`:
+  //
+  // ```textproto
+  // courses {
+  //   name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"
+  //   number: "577"
+  //   subjects: "subjects/266"
+  //   title: "Introduction to Algorithms"
+  //   titles: "Introduction to Algorithms"
+  //   legacy_ids: "1f36cc02-0eee-3fcf-be09-1ad17aecf83c"
+  //   graded: 11070
+  //   grade_reports: 105
+  //   gpa: 3.094308943089431
   // }
+  // next_page_token: "CAE"
+  // total_size: 177
   // ```
-  rpc ListCourses(ListCoursesRequest) returns (ListCoursesResponse) {
-    option (google.api.http) = {get: "/v2/courses"};
-  }
+  rpc ListCourses(ListCoursesRequest) returns (ListCoursesResponse) {}
 
   // Searches the courses by their numbers, subjects and titles, best match
   // first. A course matches when any word of the query starts a word of its
@@ -78,105 +78,98 @@ service CourseService {
   // counts most, then its subjects, then its titles, and among similar
   // matches, courses that gave more grades rank higher.
   //
-  // ```http
-  // GET /v2/courses:search?query=cs%20577
+  // Request to `madgrades.v2.CourseService/SearchCourses`:
+  //
+  // ```textproto
+  // query: "cs 577"
   // ```
   //
-  // ```json
-  // {
-  //   "courses": [
-  //     {
-  //       "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a",
-  //       "number": "577",
-  //       "subjects": ["subjects/266"],
-  //       "title": "Introduction to Algorithms",
-  //       "titles": ["Introduction to Algorithms"],
-  //       "legacyIds": ["1f36cc02-0eee-3fcf-be09-1ad17aecf83c"],
-  //       "graded": 11070,
-  //       "gradeReports": 105,
-  //       "gpa": 3.094308943089431
-  //     }
-  //   ],
-  //   "nextPageToken": "CAE"
+  // Response, a `madgrades.v2.SearchCoursesResponse`:
+  //
+  // ```textproto
+  // courses {
+  //   name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"
+  //   number: "577"
+  //   subjects: "subjects/266"
+  //   title: "Introduction to Algorithms"
+  //   titles: "Introduction to Algorithms"
+  //   legacy_ids: "1f36cc02-0eee-3fcf-be09-1ad17aecf83c"
+  //   graded: 11070
+  //   grade_reports: 105
+  //   gpa: 3.094308943089431
   // }
+  // next_page_token: "CAE"
   // ```
-  rpc SearchCourses(SearchCoursesRequest) returns (SearchCoursesResponse) {
-    option (google.api.http) = {get: "/v2/courses:search"};
-  }
+  rpc SearchCourses(SearchCoursesRequest) returns (SearchCoursesResponse) {}
 
   // Gets the grades given in a course, in total, in each of its offerings
   // and by each of its instructors.
   //
-  // ```http
-  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades
+  // Request to `madgrades.v2.CourseService/GetCourseGrades`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades"
   // ```
   //
-  // ```json
-  // {
-  //   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades",
-  //   "distribution": {"aCount": 3409, "abCount": 1683, "bCount": 2825, "bcCount": 1423, "cCount": 1129, "dCount": 437, "fCount": 164, "sCount": 77, "uCount": 10, "iCount": 44, "nwCount": 7, "nrCount": 14, "otherCount": 2, "graded": 11070, "gpa": 3.094308943089431},
-  //   "courseOfferings": [
-  //     {
-  //       "courseOffering": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
-  //       "term": "terms/1252",
-  //       "distribution": {"aCount": 127, "abCount": 76, "bCount": 108, "bcCount": 63, "cCount": 103, "dCount": 53, "fCount": 7, "iCount": 4, "nrCount": 1, "graded": 537, "gpa": 2.8203},
-  //       "sections": [
-  //         {
-  //           "section": "001",
-  //           "instructors": ["instructors/0006043085"],
-  //           "distribution": {"aCount": 41, "abCount": 38, "bCount": 51, "bcCount": 25, "cCount": 45, "dCount": 31, "fCount": 1, "iCount": 1, "nrCount": 1, "graded": 232, "gpa": 2.7306}
-  //         }
-  //       ]
-  //     }
-  //   ],
-  //   "instructors": [
-  //     {
-  //       "instructor": "instructors/0006043085",
-  //       "distribution": {"aCount": 967, "abCount": 614, "bCount": 938, "bcCount": 544, "cCount": 453, "dCount": 299, "fCount": 70, "sCount": 2, "uCount": 5, "iCount": 35, "nrCount": 5, "graded": 3885, "gpa": 2.9333}
-  //     }
-  //   ]
+  // Response, a `madgrades.v2.CourseGrades`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades"
+  // distribution { a_count: 3409 ab_count: 1683 b_count: 2825 bc_count: 1423 c_count: 1129 d_count: 437 f_count: 164 s_count: 77 u_count: 10 i_count: 44 nw_count: 7 nr_count: 14 other_count: 2 graded: 11070 gpa: 3.094308943089431 }
+  // course_offerings {
+  //   course_offering: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94"
+  //   term: "terms/1252"
+  //   distribution { a_count: 127 ab_count: 76 b_count: 108 bc_count: 63 c_count: 103 d_count: 53 f_count: 7 i_count: 4 nr_count: 1 graded: 537 gpa: 2.8203 }
+  //   sections {
+  //     section: "001"
+  //     instructors: "instructors/0006043085"
+  //     distribution { a_count: 41 ab_count: 38 b_count: 51 bc_count: 25 c_count: 45 d_count: 31 f_count: 1 i_count: 1 nr_count: 1 graded: 232 gpa: 2.7306 }
+  //   }
+  // }
+  // instructors {
+  //   instructor: "instructors/0006043085"
+  //   distribution { a_count: 967 ab_count: 614 b_count: 938 bc_count: 544 c_count: 453 d_count: 299 f_count: 70 s_count: 2 u_count: 5 i_count: 35 nr_count: 5 graded: 3885 gpa: 2.9333 }
   // }
   // ```
   rpc GetCourseGrades(GetCourseGradesRequest) returns (CourseGrades) {
-    option (google.api.http) = {get: "/v2/{name=courses/*/grades}"};
     option (google.api.method_signature) = "name";
   }
 
   // Gets a course offering by its ID. Either ID may be a legacy ID, and the
   // course offering returned has its current ones.
   //
-  // ```http
-  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94
+  // Request to `madgrades.v2.CourseService/GetCourseOffering`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94"
   // ```
   //
-  // ```json
-  // {
-  //   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
-  //   "term": "terms/1252",
-  //   "number": "577",
-  //   "subjects": ["subjects/266"],
-  //   "title": "Introduction to Algorithms",
-  //   "sections": [
-  //     {
-  //       "component": "LEC",
-  //       "number": "001",
-  //       "session": "A1",
-  //       "enrollment": 240,
-  //       "meetings": [
-  //         {
-  //           "startTime": {"hours": 9, "minutes": 30},
-  //           "endTime": {"hours": 10, "minutes": 45},
-  //           "days": ["TUESDAY", "THURSDAY"],
-  //           "facility": "0060 1220"
-  //         }
-  //       ],
-  //       "instructors": ["instructors/0006043085"]
+  // Response, a `madgrades.v2.CourseOffering`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94"
+  // term: "terms/1252"
+  // number: "577"
+  // subjects: "subjects/266"
+  // title: "Introduction to Algorithms"
+  // sections {
+  //   component: "LEC"
+  //   number: "001"
+  //   session: "A1"
+  //   enrollment: 240
+  //   meetings {
+  //     times {
+  //       start_time { hours: 9 minutes: 30 }
+  //       end_time { hours: 10 minutes: 45 }
   //     }
-  //   ]
+  //     days: TUESDAY
+  //     days: THURSDAY
+  //     facility: "0060 1220"
+  //   }
+  //   instructors: "instructors/0006043085"
   // }
   // ```
   rpc GetCourseOffering(GetCourseOfferingRequest) returns (CourseOffering) {
-    option (google.api.http) = {get: "/v2/{name=courses/*/offerings/*}"};
     option (google.api.method_signature) = "name";
   }
 
@@ -184,75 +177,71 @@ service CourseService {
   // otherwise. The parent `courses/-` lists every course's offerings, such as
   // with the filter `term = "terms/1252"` for every course offered in a term.
   //
-  // ```http
-  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings?pageSize=1
+  // Request to `madgrades.v2.CourseService/ListCourseOfferings`:
+  //
+  // ```textproto
+  // parent: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"
+  // page_size: 1
   // ```
   //
-  // ```json
-  // {
-  //   "courseOfferings": [
-  //     {
-  //       "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
-  //       "term": "terms/1252",
-  //       "number": "577",
-  //       "subjects": ["subjects/266"],
-  //       "title": "Introduction to Algorithms",
-  //       "sections": [
-  //         {
-  //           "component": "DIS",
-  //           "number": "311",
-  //           "session": "A1",
-  //           "enrollment": 32,
-  //           "meetings": [
-  //             {
-  //               "startTime": {"hours": 8, "minutes": 50},
-  //               "endTime": {"hours": 9, "minutes": 40},
-  //               "days": ["WEDNESDAY"],
-  //               "facility": "0402 0119"
-  //             }
-  //           ],
-  //           "instructors": ["instructors/0006043085", "instructors/0006263901"]
-  //         }
-  //       ]
+  // Response, a `madgrades.v2.ListCourseOfferingsResponse`:
+  //
+  // ```textproto
+  // course_offerings {
+  //   name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94"
+  //   term: "terms/1252"
+  //   number: "577"
+  //   subjects: "subjects/266"
+  //   title: "Introduction to Algorithms"
+  //   sections {
+  //     component: "DIS"
+  //     number: "311"
+  //     session: "A1"
+  //     enrollment: 32
+  //     meetings {
+  //       times {
+  //         start_time { hours: 8 minutes: 50 }
+  //         end_time { hours: 9 minutes: 40 }
+  //       }
+  //       days: WEDNESDAY
+  //       facility: "0402 0119"
   //     }
-  //   ],
-  //   "nextPageToken": "CAE",
-  //   "totalSize": 66
+  //     instructors: "instructors/0006043085"
+  //     instructors: "instructors/0006263901"
+  //   }
   // }
+  // next_page_token: "CAE"
+  // total_size: 66
   // ```
   rpc ListCourseOfferings(ListCourseOfferingsRequest) returns (ListCourseOfferingsResponse) {
-    option (google.api.http) = {get: "/v2/{parent=courses/*}/offerings"};
     option (google.api.method_signature) = "parent";
   }
 
   // Gets the grades given in a course offering, in total, in each of its
   // sections and by each of its instructors.
   //
-  // ```http
-  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades
+  // Request to `madgrades.v2.CourseService/GetCourseOfferingGrades`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades"
   // ```
   //
-  // ```json
-  // {
-  //   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades",
-  //   "distribution": {"aCount": 127, "abCount": 76, "bCount": 108, "bcCount": 63, "cCount": 103, "dCount": 53, "fCount": 7, "iCount": 4, "nrCount": 1, "graded": 537, "gpa": 2.8203},
-  //   "sections": [
-  //     {
-  //       "section": "001",
-  //       "instructors": ["instructors/0006043085"],
-  //       "distribution": {"aCount": 41, "abCount": 38, "bCount": 51, "bcCount": 25, "cCount": 45, "dCount": 31, "fCount": 1, "iCount": 1, "nrCount": 1, "graded": 232, "gpa": 2.7306}
-  //     }
-  //   ],
-  //   "instructors": [
-  //     {
-  //       "instructor": "instructors/0006043085",
-  //       "distribution": {"aCount": 101, "abCount": 68, "bCount": 95, "bcCount": 56, "cCount": 95, "dCount": 45, "fCount": 4, "iCount": 4, "nrCount": 1, "graded": 464, "gpa": 2.806}
-  //     }
-  //   ]
+  // Response, a `madgrades.v2.CourseOfferingGrades`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades"
+  // distribution { a_count: 127 ab_count: 76 b_count: 108 bc_count: 63 c_count: 103 d_count: 53 f_count: 7 i_count: 4 nr_count: 1 graded: 537 gpa: 2.8203 }
+  // sections {
+  //   section: "001"
+  //   instructors: "instructors/0006043085"
+  //   distribution { a_count: 41 ab_count: 38 b_count: 51 bc_count: 25 c_count: 45 d_count: 31 f_count: 1 i_count: 1 nr_count: 1 graded: 232 gpa: 2.7306 }
+  // }
+  // instructors {
+  //   instructor: "instructors/0006043085"
+  //   distribution { a_count: 101 ab_count: 68 b_count: 95 bc_count: 56 c_count: 95 d_count: 45 f_count: 4 i_count: 4 nr_count: 1 graded: 464 gpa: 2.806 }
   // }
   // ```
   rpc GetCourseOfferingGrades(GetCourseOfferingGradesRequest) returns (CourseOfferingGrades) {
-    option (google.api.http) = {get: "/v2/{name=courses/*/offerings/*/grades}"};
     option (google.api.method_signature) = "name";
   }
 }

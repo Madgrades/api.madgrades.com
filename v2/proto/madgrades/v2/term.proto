@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package madgrades.v2;
 
-import "google/api/annotations.proto";
 import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
@@ -17,42 +16,51 @@ service TermService {
 
   // Gets a term by its code.
   //
-  // ```http
-  // GET /v2/terms/1252
+  // Request to `madgrades.v2.TermService/GetTerm`:
+  //
+  // ```textproto
+  // name: "terms/1252"
   // ```
   //
-  // ```json
-  // {
-  //   "name": "terms/1252",
-  //   "displayName": "Fall 2024",
-  //   "season": "SEASON_FALL",
-  //   "year": 2024
-  // }
+  // Response, a `madgrades.v2.Term`:
+  //
+  // ```textproto
+  // name: "terms/1252"
+  // display_name: "Fall 2024"
+  // season: SEASON_FALL
+  // year: 2024
   // ```
   rpc GetTerm(GetTermRequest) returns (Term) {
-    option (google.api.http) = {get: "/v2/{name=terms/*}"};
     option (google.api.method_signature) = "name";
   }
 
   // Lists the terms, newest first unless `order_by` says otherwise.
   //
-  // ```http
-  // GET /v2/terms?pageSize=2
+  // Request to `madgrades.v2.TermService/ListTerms`:
+  //
+  // ```textproto
+  // page_size: 2
   // ```
   //
-  // ```json
-  // {
-  //   "terms": [
-  //     {"name": "terms/1272", "displayName": "Fall 2026", "season": "SEASON_FALL", "year": 2026},
-  //     {"name": "terms/1264", "displayName": "Spring 2026", "season": "SEASON_SPRING", "year": 2026}
-  //   ],
-  //   "nextPageToken": "CAI",
-  //   "totalSize": 75
+  // Response, a `madgrades.v2.ListTermsResponse`:
+  //
+  // ```textproto
+  // terms {
+  //   name: "terms/1272"
+  //   display_name: "Fall 2026"
+  //   season: SEASON_FALL
+  //   year: 2026
   // }
+  // terms {
+  //   name: "terms/1264"
+  //   display_name: "Spring 2026"
+  //   season: SEASON_SPRING
+  //   year: 2026
+  // }
+  // next_page_token: "CAI"
+  // total_size: 75
   // ```
-  rpc ListTerms(ListTermsRequest) returns (ListTermsResponse) {
-    option (google.api.http) = {get: "/v2/terms"};
-  }
+  rpc ListTerms(ListTermsRequest) returns (ListTermsResponse) {}
 }
 
 // A term in which UW–Madison offers courses. Its ID is the registrar's term

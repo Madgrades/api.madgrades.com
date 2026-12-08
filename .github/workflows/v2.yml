@@ -92,7 +92,7 @@ jobs:
         run: |
           buf build -o "$RUNNER_TEMP/protos.binpb"
           find madgrades -name '*.proto' -print0 \
-            | xargs -0 api-linter --descriptor-set-in "$RUNNER_TEMP/protos.binpb" --output-format github --set-exit-status
+            | xargs -0 api-linter --config api-linter.yaml --descriptor-set-in "$RUNNER_TEMP/protos.binpb" --output-format github --set-exit-status
       - name: buf breaking
         if: github.event_name == 'pull_request'
         env:
