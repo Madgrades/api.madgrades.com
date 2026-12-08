@@ -6,7 +6,7 @@ The next version of the [Madgrades](https://madgrades.com) API, a Rust server th
 
 The API is defined in Protocol Buffers following Google's [API Improvement Proposals](https://aip.dev), and served with [gRPC](https://grpc.io), and [gRPC-Web](https://github.com/grpc/grpc-web) for browsers, on one port with its docs and the pages where people get API tokens. The server supports gRPC reflection, so [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/) and `grpcurl` can call it without the `.proto` files. The server reads the course data from [madgrades-course-db](https://github.com/Madgrades/madgrades-course-db)'s releases. The [design](docs/design.md) describes where it's headed.
 
-It serves courses, their offerings, subjects, instructors, terms and grades, with search, from course-db's latest release, which it downloads and keeps up to date itself, and documents the API at `/docs`.
+It serves courses, their offerings, subjects, instructors, terms and grades, with search, from course-db's latest release, which it downloads and keeps up to date itself, and documents the API at `/docs`. Moving from v1, which is deprecated? The [migration guide](https://api.madgrades.com/docs/migrate-from-v1) maps every v1 endpoint to v2.
 
 ## Install
 
