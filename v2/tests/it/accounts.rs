@@ -134,7 +134,7 @@ async fn landing_page_explains_the_api() {
     );
     assert!(
         page.body
-            .contains("buf curl --schema descriptor.binpb --protocol grpcweb")
+            .contains(r#"-H "Content-Type: application/json""#)
     );
     assert!(
         page.body
