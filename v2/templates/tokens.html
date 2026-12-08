@@ -28,8 +28,12 @@
 {% endmatch %}
 {% endif %}
 
+{% include "docs/v1_deprecated.html" %}
+
 <p>
   Send a token as <code>authorization: Bearer &lt;token&gt;</code> metadata.
+  A token from v1, named “Imported from v1”, works with v2 too, as
+  <code>Bearer</code>; v1's <code>Token token=</code> form doesn't.
   Make one per app, so you can replace or delete one without touching the
   others. A token's value is shown only once, when it's made.
 </p>
