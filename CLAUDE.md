@@ -97,6 +97,10 @@ There are two: local and production. No staging.
   course-db's releases) and `api.sqlite` (accounts).
 - Configuration is textproto; data files are CSV.
 - Design docs describe the current design only: no history, no plan steps.
+- v2 keeps its features (course data updates, the response cache,
+  backups) and grows where code is useful; its size is not a goal by
+  itself. No duplicated code: extend the shared mechanism instead of
+  copying it per resource or per caller.
 
 ## File organization
 - Every file has one clear purpose and is named for what it is. No
