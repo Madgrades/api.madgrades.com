@@ -102,6 +102,11 @@ async fn shows_the_profile_from_github() {
         );
     }
     assert!(tokens.body.contains("Bucky Badger"), "{}", tokens.body);
+    assert!(
+        tokens
+            .body
+            .contains(r#"<h2 id="data">Data and terms of use</h2>"#)
+    );
     assert!(tokens.body.contains(r#"href="https://github.com/bucky""#));
     let script = browser.get("/account/copy.js").await;
     assert_eq!(script.status, StatusCode::OK);
