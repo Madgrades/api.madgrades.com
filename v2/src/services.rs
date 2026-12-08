@@ -17,9 +17,12 @@ pub(crate) mod connect;
 pub(crate) mod cors;
 mod course;
 mod course_page;
+mod explore_page;
 mod grades;
 mod instructor;
 mod names;
+mod page_filters;
+mod search_page;
 mod status;
 mod subject;
 mod term;
@@ -42,7 +45,9 @@ use crate::{
         madgrades::v2::{
             course_page_service_server::CoursePageServiceServer,
             course_service_server::CourseServiceServer,
+            explore_page_service_server::ExplorePageServiceServer,
             instructor_service_server::InstructorServiceServer,
+            search_page_service_server::SearchPageServiceServer,
             subject_service_server::SubjectServiceServer, term_service_server::TermServiceServer,
             version_service_server::VersionServiceServer,
         },
@@ -89,6 +94,20 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     let router = route(
         router,
         CoursePageServiceServer::new(course_page::CoursePageService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        ExplorePageServiceServer::new(explore_page::ExplorePageService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        SearchPageServiceServer::new(search_page::SearchPageService {
             state: state.clone(),
         })
         .max_decoding_message_size(MAX_REQUEST_BYTES),
@@ -293,6 +312,8 @@ mod tests {
     /// Whether `method` is a page service's, which only the site key may call.
     fn is_page(method: &str) -> bool {
         method.starts_with("madgrades.v2.CoursePageService/")
+            || method.starts_with("madgrades.v2.ExplorePageService/")
+            || method.starts_with("madgrades.v2.SearchPageService/")
     }
 
     fn is_version(method: &str) -> bool {
@@ -305,7 +326,9 @@ mod tests {
     fn empty_request_status(method: &str) -> Option<&'static str> {
         let lists_without_a_parent =
             method.contains("/List") && !method.ends_with("/ListCourseOfferings");
-        if is_version(method) || lists_without_a_parent {
+        // The search page without words or filters lists every course.
+        let search_page = method.ends_with("/ShowSearchPage");
+        if is_version(method) || lists_without_a_parent || search_page {
             None
         } else {
             Some("3")

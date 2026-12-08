@@ -31,7 +31,11 @@ pub const PUBLIC_PREFIXES: &[&str] = &["/madgrades.v2.VersionService/", "/grpc.r
 /// The prefixes of the paths only a site key may call: the page services,
 /// whose messages are a site's view models and change with its pages, while
 /// the resource services are the stable API.
-pub const SITE_ONLY_PREFIXES: &[&str] = &["/madgrades.v2.CoursePageService/"];
+pub const SITE_ONLY_PREFIXES: &[&str] = &[
+    "/madgrades.v2.CoursePageService/",
+    "/madgrades.v2.ExplorePageService/",
+    "/madgrades.v2.SearchPageService/",
+];
 
 /// Whether a request for `path` needs a token: it's under one of the
 /// [`PROTECTED_PREFIXES`] and isn't under one of the [`PUBLIC_PREFIXES`].

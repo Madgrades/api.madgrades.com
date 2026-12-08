@@ -86,6 +86,50 @@ impl ListRequest {
         })
     }
 
+    /// A request a page method builds rather than parses: the page `limit`
+    /// items from `offset`, at most [`page_token::MAX_OFFSET`], in the order
+    /// `order_by` says, unfiltered until [`ListRequest::any_of`] and
+    /// [`ListRequest::at_least`] add restrictions. They aren't limited to
+    /// [`MAX_RESTRICTIONS`], since the server writes them.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if the offset is past the most a
+    /// list pages to, or the order isn't valid.
+    pub(crate) fn built(offset: usize, limit: usize, order_by: &str) -> Result<Self> {
+        let skip = i32::try_from(offset).map_err(|_| invalid("The page is too deep."))?;
+        let limit = i32::try_from(limit).map_err(|_| invalid("The page is too large."))?;
+        let key = RequestKey::of(&["built", order_by]);
+        let paging = Paging::new(limit, "", skip, DEFAULT_PAGE_SIZE, key)?;
+        Self::with_paging(paging, order_by, "")
+    }
+
+    /// The request, restricted to items whose `field` has any of `values`,
+    /// resource names such as `subjects/266`; without values, unchanged.
+    pub(crate) fn any_of(mut self, field: &str, values: &[String]) -> Self {
+        if !values.is_empty() {
+            self.filter.push(Restriction {
+                field: field.to_owned(),
+                op: Op::Has,
+                values: values.to_vec(),
+            });
+        }
+        self
+    }
+
+    /// The request, restricted to items whose `field` is at least `value`;
+    /// for 0, unchanged.
+    pub(crate) fn at_least(mut self, field: &str, value: u32) -> Self {
+        if value > 0 {
+            self.filter.push(Restriction {
+                field: field.to_owned(),
+                op: Op::AtLeast,
+                values: vec![value.to_string()],
+            });
+        }
+        self
+    }
+
     /// Whether the request has a `filter`.
     pub(crate) fn is_filtered(&self) -> bool {
         !self.filter.is_empty()
@@ -412,8 +456,13 @@ impl Plan {
     }
 
     /// Adds a condition with one `?` where `value` is bound.
-    pub fn and(mut self, condition: &'static str, value: impl Into<Value>) -> Self {
-        self.conditions.push((condition, vec![value.into()]));
+    pub fn and(self, condition: &'static str, value: impl Into<Value>) -> Self {
+        self.and_any(condition, vec![value.into()])
+    }
+
+    /// Adds a condition with one `?`, met when it is for any of `values`.
+    pub fn and_any(mut self, condition: &'static str, values: Vec<Value>) -> Self {
+        self.conditions.push((condition, values));
         self
     }
 

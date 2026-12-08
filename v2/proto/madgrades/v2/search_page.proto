@@ -1,0 +1,131 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "madgrades/v2/explore_page.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "SearchPageProto";
+option java_package = "com.madgrades.v2";
+
+// madgrades.com's course search page, in one call: the search page's view
+// model. Only the site key may call it, and its messages change with the
+// site's page; the resource services are the stable API.
+service SearchPageService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Returns a page of the courses that match a search's words and filters,
+  // with what the page's filters and banners show. Without words, it lists
+  // the courses that match the filters, the most graded first.
+  //
+  // Request to `madgrades.v2.SearchPageService/ShowSearchPage`:
+  //
+  // ```textproto
+  // query: "theatrre 100"
+  // ```
+  //
+  // Response, a `madgrades.v2.ShowSearchPageResponse`:
+  //
+  // ```textproto
+  // courses { course: "courses/1d1bd3f6-4bba-3bf2-8f0f-5f3b6d3d0ea9" title: "Experiencing Theatre" codes: "THEATRE 100" }
+  // total_count: 1311
+  // page_count: 53
+  // corrected_query: "theatre 100"
+  // ```
+  rpc ShowSearchPage(ShowSearchPageRequest) returns (ShowSearchPageResponse) {
+    option (google.api.method_signature) = "query";
+  }
+}
+
+// The request message for `ShowSearchPage`.
+message ShowSearchPageRequest {
+  // The words searched for, at most 200 bytes and 10 different words, or
+  // empty for none.
+  string query = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // Subjects' resource names, such as `subjects/266`: courses listed under
+  // any of them.
+  repeated string subjects = 2 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "api.madgrades.com/Subject"
+  ];
+
+  // Instructors' resource names, such as `instructors/0006043085`: courses
+  // any of them taught a section of. Instructors that don't exist are left
+  // out.
+  repeated string instructors = 3 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "api.madgrades.com/Instructor"
+  ];
+
+  // How to sort the courses.
+  SearchPageSort sort = 4 [(google.api.field_behavior) = OPTIONAL];
+
+  // The page to show, of 25 courses, from 1; 0 is the first.
+  int32 page = 5 [(google.api.field_behavior) = OPTIONAL];
+
+  // The resource name of a course the visitor is picking another to compare
+  // with, such as `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`, or empty.
+  string compare_course = 6 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "api.madgrades.com/Course"
+  ];
+}
+
+// Everything madgrades.com's search page shows, shaped as it shows it.
+// It's the site's view model: only the site key may read it, and its shape
+// follows the site's page rather than the API's compatibility rules.
+message ShowSearchPageResponse {
+  // The page's courses, in order.
+  repeated SearchPageCourse courses = 1;
+
+  // How many courses match, on every page.
+  int32 total_count = 2;
+
+  // How many pages of courses there are, at least 1.
+  int32 page_count = 3;
+
+  // The request's subjects that exist, for their filter chips, in the
+  // request's order.
+  repeated FilterChoice subjects = 4;
+
+  // The request's instructors that exist, for their filter chips, in the
+  // request's order.
+  repeated FilterChoice instructors = 5;
+
+  // The course being compared, when the request names one that exists.
+  SearchPageCourse compare_course = 6;
+
+  // The query with its misspelled words replaced by the words searched for
+  // in their place, such as `theatre 100` for `theatrre 100`, or empty when
+  // no word was misspelled.
+  string corrected_query = 7;
+}
+
+// A course as a search result's card shows it.
+message SearchPageCourse {
+  // The course's resource name, with its current ID.
+  string course = 1 [(google.api.resource_reference).type = "api.madgrades.com/Course"];
+
+  // The course's title.
+  string title = 2;
+
+  // The course's codes, one per subject it's listed under, such as
+  // `COMP SCI 577`, by abbreviation.
+  repeated string codes = 3;
+}
+
+// How the search page sorts its courses.
+enum SearchPageSort {
+  // The best match first, or without words, the most graded first.
+  SEARCH_PAGE_SORT_UNSPECIFIED = 0;
+
+  // By course number, smallest first.
+  SEARCH_PAGE_SORT_NUMBER = 1;
+
+  // By course number, largest first.
+  SEARCH_PAGE_SORT_NUMBER_DESCENDING = 2;
+}

@@ -459,7 +459,9 @@ impl<'a> Reader<'a> {
 
     /// The resource a method is about: the resource it returns, the
     /// resource its response lists, or for a custom method, the resource its
-    /// request's `name` refers to.
+    /// request's `name` refers to. A page method without a `name` is about
+    /// the resource the messages its response lists refer to, such as the
+    /// search page's courses, or else the first its request refers to.
     fn method_resource(&self, method: &MethodDescriptor) -> Option<&ResourceInfo> {
         let output = method.output();
         self.resource_info(&output)
@@ -471,13 +473,26 @@ impl<'a> Reader<'a> {
             })
             .or_else(|| {
                 let name = method.input().get_field_by_name("name")?;
-                let reference =
-                    message_extension(&name.options(), &self.extensions.resource_reference)?;
-                let resource_type = string_field(&reference, "type");
-                self.resources
-                    .iter()
-                    .find(|resource| resource.resource_type == resource_type)
+                self.referenced(&name)
             })
+            .or_else(|| {
+                output.fields().find_map(|field| match field.kind() {
+                    Kind::Message(message) if field.is_list() => {
+                        message.fields().find_map(|f| self.referenced(&f))
+                    }
+                    _ => None,
+                })
+            })
+            .or_else(|| method.input().fields().find_map(|f| self.referenced(&f)))
+    }
+
+    /// The resource `field` refers to, by its resource reference.
+    fn referenced(&self, field: &FieldDescriptor) -> Option<&ResourceInfo> {
+        let reference = message_extension(&field.options(), &self.extensions.resource_reference)?;
+        let resource_type = string_field(&reference, "type");
+        self.resources
+            .iter()
+            .find(|resource| resource.resource_type == resource_type)
     }
 }
 
@@ -637,7 +652,9 @@ mod tests {
                 "CourseService",
                 "TermService",
                 "CoursePageService",
+                "ExplorePageService",
                 "InstructorService",
+                "SearchPageService",
                 "SubjectService",
                 "VersionService"
             ]
@@ -670,7 +687,8 @@ mod tests {
                 "GetCourse",
                 "ListCourses",
                 "SearchCourses",
-                "ShowCoursePage"
+                "ShowCoursePage",
+                "ShowSearchPage"
             ]
         );
 
@@ -806,8 +824,16 @@ mod tests {
     fn lists_every_method() {
         let api = api();
         let methods: Vec<_> = api.methods().collect();
-        assert_eq!(methods.len(), 19);
+        assert_eq!(methods.len(), 21);
         assert!(methods.contains(&"madgrades.v2.CourseService/GetCourseOfferingGrades"));
+        // A page method without a `name` is about what its request filters by.
+        let subject = api.resource("subject").unwrap();
+        assert!(
+            subject
+                .methods
+                .iter()
+                .any(|m| m.grpc == "madgrades.v2.ExplorePageService/ShowExplorePage")
+        );
         for service in &api.services {
             for method in &service.methods {
                 assert!(method.resource.is_some(), "{}", method.name);
