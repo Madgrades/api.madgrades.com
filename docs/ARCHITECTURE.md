@@ -73,7 +73,7 @@ course data, owned by course-db and replaced by new releases, and
 | Token | `api_tokens`, the hash and a 4-character hint | `accounts::Token` (a new value), `accounts::ApiToken` (as listed), `accounts::TokenName`, `accounts::TokenId` | none, pages only |
 | Course, offering, subject, instructor, term, grades | course-db's tables | `data::queries` types (`courses::Course`, `offerings::Offering`, `grades::CourseGrades`, ...) | `madgrades.v2.*` messages, converted in `services/` |
 | Resource name | none | `services::names` (`CourseName`, `CourseOfferingName`, `CourseParent`, ...) | the requests' `name`, `parent` and `names` strings |
-| List and search request | none | `data::queries::ListRequest`, `data::search::SearchRequest` | `page_size`, `page_token`, `order_by`, `filter`, `query` |
+| List and search request | none | `data::queries::ListRequest`, `data::search::SearchRequest` | `page_size`, `page_token`, `skip`, `order_by`, `filter`, `query` |
 | Course data's version | `course-db/<tag>.sqlite` | `data::Database::version` | `Version.data_version` |
 
 ## Shared mechanisms

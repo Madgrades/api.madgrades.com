@@ -8,7 +8,7 @@ use crate::data::Result;
 
 /// A request with the given wire fields, which may not parse.
 fn request(page_size: i32, page_token: &str, order_by: &str, filter: &str) -> Result<ListRequest> {
-    ListRequest::parse("", page_size, page_token, order_by, filter)
+    ListRequest::parse("", page_size, page_token, 0, order_by, filter)
 }
 
 const ORDER: &[(&str, &str)] = &[("name", "t.name"), ("gpa", "t.gpa")];
@@ -92,7 +92,7 @@ fn binds_page_tokens_to_the_request() {
         ("", "gpa desc", "graded >= 1"),
         ("courses/x", "gpa desc", "graded >= 10"),
     ] {
-        let other = ListRequest::parse(parent, 5, &token, order_by, filter);
+        let other = ListRequest::parse(parent, 5, &token, 0, order_by, filter);
         expect_that!(
             error(&other),
             eq(
@@ -101,6 +101,40 @@ fn binds_page_tokens_to_the_request() {
             "{parent} {order_by} {filter}"
         );
     }
+}
+
+#[gtest]
+fn skips_from_the_page_token() {
+    let paging = |page_token: &str, skip| {
+        ListRequest::parse("", 10, page_token, skip, "", "").map(|request| request.paging)
+    };
+    expect_that!(paging("", 25).unwrap().offset, eq(25));
+    let token = page_token::encode(30, list_key("", "", "")).unwrap();
+    let skipped = paging(&token, 25).unwrap();
+    expect_that!(skipped.offset, eq(55));
+    // The next page's token is after the page skipped to.
+    let next = skipped.page(vec![0; 11]).next_page_token.unwrap();
+    expect_that!(paging(&next, 0).unwrap().offset, eq(65));
+
+    expect_that!(
+        error(&paging("", -1).map(|paging| ListRequest {
+            paging,
+            ..ListRequest::default()
+        })),
+        eq("skip can't be negative.")
+    );
+    let largest = i32::try_from(page_token::MAX_OFFSET).unwrap();
+    expect_that!(
+        paging("", largest).unwrap().offset,
+        eq(page_token::MAX_OFFSET)
+    );
+    expect_that!(
+        error(&paging(&token, largest).map(|paging| ListRequest {
+            paging,
+            ..ListRequest::default()
+        })),
+        eq("skip can be at most 999970 past the page_token's start.")
+    );
 }
 
 #[gtest]
