@@ -1,18 +1,72 @@
 //! Accounts in `api.sqlite`.
 //!
 //! Rows become the types below here, once: a site account's origin is an
-//! [`Origin`], a limit is two [`NonZeroU32`]s, and the database's checks keep
-//! them valid.
+//! [`Origin`], a limit is two [`NonZeroU32`]s, an ID is an [`AccountId`] from
+//! its 16 bytes, a time is a [`Timestamp`] from its Unix milliseconds, and the
+//! database's checks keep them valid.
 
-use std::num::NonZeroU32;
+use std::{fmt, num::NonZeroU32, str::FromStr};
 
 use sqlx::{SqliteConnection, SqlitePool};
+use uuid::Uuid;
 
 use super::site_key::Origin;
+use crate::time::Timestamp;
 
-/// An account's ID in `api.sqlite`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct AccountId(pub i64);
+/// An account's ID: a UUIDv7, so IDs say nothing about how many accounts
+/// there are, and new ones sort after old ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AccountId(Uuid);
+
+impl AccountId {
+    /// A new account's ID, made from the time now and random bits.
+    pub fn generate() -> Self {
+        Self(Uuid::now_v7())
+    }
+
+    /// The ID stored as `bytes`.
+    pub(crate) const fn from_bytes(bytes: [u8; 16]) -> Self {
+        Self(Uuid::from_bytes(bytes))
+    }
+
+    /// The ID's 16 bytes, as it's stored.
+    pub(crate) const fn to_bytes(self) -> [u8; 16] {
+        self.0.into_bytes()
+    }
+}
+
+impl From<Uuid> for AccountId {
+    fn from(uuid: Uuid) -> Self {
+        Self(uuid)
+    }
+}
+
+/// The hyphenated UUID, such as `0190b4c1-2f3e-7a00-8000-000000000000`.
+impl fmt::Display for AccountId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.hyphenated().fmt(f)
+    }
+}
+
+impl FromStr for AccountId {
+    type Err = uuid::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Uuid::try_parse(s).map(Self)
+    }
+}
+
+/// A stored time, which the table's check keeps at or after 1970.
+fn timestamp(millis: i64) -> sqlx::Result<Timestamp> {
+    Timestamp::from_millis(millis).map_err(|error| sqlx::Error::Decode(error.into()))
+}
+
+/// The time now, as it's stored.
+pub(super) fn now() -> sqlx::Result<i64> {
+    Timestamp::now()
+        .map(Timestamp::as_millis)
+        .map_err(|error| sqlx::Error::Encode(error.into()))
+}
 
 /// A person's account that they've signed in to, without its token's hash.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,9 +82,9 @@ pub struct Account {
     /// The GitHub user's primary email, if it's verified.
     pub email: Option<String>,
     /// When the account's token was created, if it has one.
-    pub token_created_at: Option<String>,
+    pub token_created_at: Option<Timestamp>,
     /// When the account was created.
-    pub created_at: String,
+    pub created_at: Timestamp,
 }
 
 /// The account a token belongs to, as the token check and the rate limits
@@ -127,10 +181,11 @@ pub(crate) async fn upsert(pool: &SqlitePool, user: &GitHubUser) -> sqlx::Result
     let mut transaction = pool.begin().await?;
     let existing = personal_account(&mut transaction, user.id).await?;
     let id = if let Some(id) = existing {
+        let bytes = &id.to_bytes()[..];
         sqlx::query!(
             "UPDATE personal_accounts SET github_login = ?2, name = ?3, email = ?4
              WHERE account_id = ?1",
-            id.0,
+            bytes,
             user.login,
             user.name,
             user.email,
@@ -141,10 +196,11 @@ pub(crate) async fn upsert(pool: &SqlitePool, user: &GitHubUser) -> sqlx::Result
         id
     } else {
         let id = insert_account(&mut transaction, KindColumn::Personal, Limit::PERSONAL).await?;
+        let bytes = &id.to_bytes()[..];
         sqlx::query!(
             "INSERT INTO personal_accounts (account_id, kind, github_id, github_login, name, email)
              VALUES (?1, 'personal', ?2, ?3, ?4, ?5)",
-            id.0,
+            bytes,
             user.id,
             user.login,
             user.name,
@@ -164,41 +220,47 @@ async fn personal_account(
     github_id: i64,
 ) -> sqlx::Result<Option<AccountId>> {
     let id = sqlx::query_scalar!(
-        "SELECT account_id FROM personal_accounts WHERE github_id = ?1",
+        r#"SELECT account_id AS "account_id: [u8; 16]" FROM personal_accounts
+           WHERE github_id = ?1"#,
         github_id
     )
     .fetch_optional(connection)
     .await?;
-    Ok(id.map(AccountId))
+    Ok(id.map(AccountId::from_bytes))
 }
 
-/// Inserts an account of a kind, whose details go in that kind's table.
+/// Inserts an account of a kind, with a new ID, whose details go in that
+/// kind's table.
 async fn insert_account(
     connection: &mut SqliteConnection,
     kind: KindColumn,
     limit: Limit,
 ) -> sqlx::Result<AccountId> {
-    let id = sqlx::query_scalar!(
-        "INSERT INTO accounts (kind, rate_burst, rate_per_second, created_at, updated_at)
-         VALUES (
-             ?1, ?2, ?3,
-             strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-         )
-         RETURNING id",
+    let id = AccountId::generate();
+    let bytes = &id.to_bytes()[..];
+    let now = now()?;
+    sqlx::query!(
+        "INSERT INTO accounts (id, kind, rate_burst, rate_per_second, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+        bytes,
         kind,
         limit.burst,
         limit.per_second,
+        now,
     )
-    .fetch_one(connection)
+    .execute(connection)
     .await?;
-    Ok(AccountId(id))
+    Ok(id)
 }
 
 /// Marks an account as changed now.
 async fn touch(connection: &mut SqliteConnection, id: AccountId) -> sqlx::Result<()> {
+    let bytes = &id.to_bytes()[..];
+    let now = now()?;
     sqlx::query!(
-        "UPDATE accounts SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = ?1",
-        id.0
+        "UPDATE accounts SET updated_at = ?2 WHERE id = ?1",
+        bytes,
+        now
     )
     .execute(connection)
     .await?;
@@ -208,26 +270,30 @@ async fn touch(connection: &mut SqliteConnection, id: AccountId) -> sqlx::Result
 /// The account with an ID, if it's a person's and they've signed in with
 /// GitHub.
 pub(crate) async fn get(pool: &SqlitePool, id: AccountId) -> sqlx::Result<Option<Account>> {
+    let bytes = &id.to_bytes()[..];
     let row = sqlx::query!(
-        r#"SELECT a.id, p.github_id, p.github_login AS "github_login!", p.name, p.email,
+        r#"SELECT p.github_id, p.github_login AS "github_login!", p.name, p.email,
                t.created_at AS "token_created_at?", a.created_at
            FROM accounts a
            JOIN personal_accounts p ON p.account_id = a.id
            LEFT JOIN tokens t ON t.account_id = a.id
            WHERE a.id = ?1 AND p.github_login IS NOT NULL"#,
-        id.0
+        bytes
     )
     .fetch_optional(pool)
     .await?;
-    Ok(row.map(|row| Account {
-        id: AccountId(row.id),
-        github_id: row.github_id,
-        github_login: row.github_login,
-        name: row.name,
-        email: row.email,
-        token_created_at: row.token_created_at,
-        created_at: row.created_at,
-    }))
+    row.map(|row| {
+        Ok(Account {
+            id,
+            github_id: row.github_id,
+            github_login: row.github_login,
+            name: row.name,
+            email: row.email,
+            token_created_at: row.token_created_at.map(timestamp).transpose()?,
+            created_at: timestamp(row.created_at)?,
+        })
+    })
+    .transpose()
 }
 
 /// Gives an account a new token made on v2, replacing its old one. Returns
@@ -238,13 +304,16 @@ pub(crate) async fn replace_token(
     hash: &[u8; 32],
 ) -> sqlx::Result<bool> {
     let hash = &hash[..];
+    let bytes = &id.to_bytes()[..];
+    let now = now()?;
     let result = sqlx::query!(
         "INSERT INTO tokens (account_id, hash, source, created_at)
-         SELECT id, ?2, 'v2', strftime('%Y-%m-%dT%H:%M:%SZ', 'now') FROM accounts WHERE id = ?1
+         SELECT id, ?2, 'v2', ?3 FROM accounts WHERE id = ?1
          ON CONFLICT (account_id) DO UPDATE SET
              hash = excluded.hash, source = excluded.source, created_at = excluded.created_at",
-        id.0,
+        bytes,
         hash,
+        now,
     )
     .execute(connection)
     .await?;
@@ -260,7 +329,7 @@ pub(crate) async fn find_by_hash(
     // The lookup is by the token's hash, so its timing says nothing useful
     // about the token.
     let Some(row) = sqlx::query!(
-        r#"SELECT a.id, a.kind AS "kind: KindColumn", s.allowed_origin AS "origin?: Origin",
+        r#"SELECT a.id AS "id: [u8; 16]", a.kind AS "kind: KindColumn", s.allowed_origin AS "origin?: Origin",
                a.rate_burst AS "rate_burst: NonZeroU32",
                a.rate_per_second AS "rate_per_second: NonZeroU32"
            FROM tokens t
@@ -274,18 +343,19 @@ pub(crate) async fn find_by_hash(
     else {
         return Ok(None);
     };
+    let account = AccountId::from_bytes(row.id);
     let kind = match (row.kind, row.origin) {
         (KindColumn::Personal, _) => Kind::Personal,
         (KindColumn::Site, Some(origin)) => Kind::Site { origin },
         // Treating it as personal would let the key work from anywhere.
         (KindColumn::Site, None) => {
             return Err(sqlx::Error::Decode(
-                format!("site account {} has no origin", row.id).into(),
+                format!("site account {account} has no origin").into(),
             ));
         }
     };
     Ok(Some(Caller {
-        account: AccountId(row.id),
+        account,
         kind,
         limit: Limit {
             burst: row.rate_burst,
@@ -305,20 +375,22 @@ pub(crate) async fn upsert_site(
     let origin = origin.as_str();
     let mut transaction = pool.begin().await?;
     let existing = sqlx::query_scalar!(
-        "SELECT account_id FROM site_accounts WHERE allowed_origin = ?1",
+        r#"SELECT account_id AS "account_id: [u8; 16]" FROM site_accounts
+           WHERE allowed_origin = ?1"#,
         origin
     )
     .fetch_optional(&mut *transaction)
     .await?;
     let id = if let Some(id) = existing {
-        let id = AccountId(id);
+        let id = AccountId::from_bytes(id);
         touch(&mut transaction, id).await?;
         id
     } else {
         let id = insert_account(&mut transaction, KindColumn::Site, Limit::SITE).await?;
+        let bytes = &id.to_bytes()[..];
         sqlx::query!(
             "INSERT INTO site_accounts (account_id, kind, allowed_origin) VALUES (?1, 'site', ?2)",
-            id.0,
+            bytes,
             origin,
         )
         .execute(&mut *transaction)
@@ -333,6 +405,8 @@ pub(crate) async fn upsert_site(
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    use googletest::prelude::*;
 
     use super::*;
     use crate::{
@@ -397,7 +471,7 @@ mod tests {
         assert_eq!(account.name, None);
         assert_eq!(account.email, None);
 
-        assert_eq!(get(pool, AccountId(999)).await.unwrap(), None);
+        assert_eq!(get(pool, AccountId::generate()).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -421,7 +495,7 @@ mod tests {
         assert_eq!(find_by_token(&db, first.as_str()).await, None);
         assert_eq!(find_by_token(&db, second.as_str()).await, Some(id));
 
-        assert!(!replace(&db, AccountId(999), &first).await);
+        assert!(!replace(&db, AccountId::generate(), &first).await);
         assert_eq!(find_by_token(&db, "mg_nothing").await, None);
     }
 
@@ -481,7 +555,8 @@ mod tests {
         let site = upsert_site(db.pool(), &origin(), &token.hash())
             .await
             .unwrap();
-        sqlx::query!("DELETE FROM site_accounts WHERE account_id = ?1", site.0)
+        let bytes = &site.to_bytes()[..];
+        sqlx::query!("DELETE FROM site_accounts WHERE account_id = ?1", bytes)
             .execute(db.pool())
             .await
             .unwrap();
@@ -503,5 +578,73 @@ mod tests {
             .unwrap();
         let error = find_by_hash(db.pool(), &token.hash()).await.unwrap_err();
         assert!(error.to_string().contains("isn't an origin"), "{error}");
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn refuses_short_ids_and_negative_times() {
+        let db = db().await;
+        let insert = async |id: &[u8], created_at: i64, updated_at: i64| {
+            sqlx::query!(
+                "INSERT INTO accounts (id, kind, rate_burst, rate_per_second, created_at, updated_at)
+                 VALUES (?1, 'personal', 1, 1, ?2, ?3)",
+                id,
+                created_at,
+                updated_at,
+            )
+            .execute(db.pool())
+            .await
+            .map(|result| result.rows_affected())
+            .map_err(|error| error.to_string())
+        };
+        let checked = |column: &str| {
+            err(contains_substring(format!(
+                "CHECK constraint failed: {column}"
+            )))
+        };
+        expect_that!(insert(&[0; 15], 0, 0).await, checked("length(id) = 16"));
+        expect_that!(insert(&[0; 17], 0, 0).await, checked("length(id) = 16"));
+        expect_that!(insert(&[1; 16], -1, 0).await, checked("created_at >= 0"));
+        expect_that!(insert(&[1; 16], 0, -1).await, checked("updated_at >= 0"));
+        expect_that!(insert(&[1; 16], 0, 0).await, ok(eq(&1)));
+
+        let short = &[2; 15][..];
+        let now = now().unwrap();
+        expect_that!(
+            sqlx::query!(
+                "INSERT INTO tokens (account_id, hash, source, created_at) VALUES (?1, ?2, 'v2', ?3)",
+                short,
+                short,
+                now,
+            )
+            .execute(db.pool())
+            .await
+            .map_err(|error| error.to_string()),
+            err(contains_substring("CHECK constraint failed"))
+        );
+        let id = &[1; 16][..];
+        let hash = &[3; 32][..];
+        expect_that!(
+            sqlx::query!(
+                "INSERT INTO tokens (account_id, hash, source, created_at) VALUES (?1, ?2, 'v2', -1)",
+                id,
+                hash,
+            )
+            .execute(db.pool())
+            .await
+            .map_err(|error| error.to_string()),
+            err(contains_substring("CHECK constraint failed: created_at >= 0"))
+        );
+    }
+
+    #[gtest]
+    fn parses_and_shows_ids() {
+        let id = AccountId::generate();
+        expect_that!(id.to_string().parse::<AccountId>(), ok(eq(&id)));
+        expect_that!(AccountId::from_bytes(id.to_bytes()), eq(id));
+        expect_that!(id.0.get_version_num(), eq(7));
+        // A later ID sorts after an earlier one.
+        expect_that!(AccountId::generate(), gt(id));
+        expect_that!("1".parse::<AccountId>(), err(anything()));
     }
 }

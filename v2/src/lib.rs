@@ -14,6 +14,7 @@ mod docs;
 pub mod limits;
 pub mod proto;
 mod services;
+pub mod time;
 pub mod v1;
 
 use std::{error::Error, future::Future, io, net::SocketAddr, sync::Arc};

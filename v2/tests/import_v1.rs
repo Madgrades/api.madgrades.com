@@ -123,9 +123,9 @@ async fn imports_github_users_and_their_tokens() {
         .unwrap();
     assert_eq!(id, caller.account);
     let account = state.accounts().get(id).await.unwrap().unwrap();
-    assert_eq!(account.created_at, "2017-09-01T12:34:56Z");
+    assert_eq!(account.created_at.to_string(), "2017-09-01T12:34:56Z");
     assert_eq!(
-        account.token_created_at.as_deref(),
+        account.token_created_at.map(|at| at.to_string()).as_deref(),
         Some("2017-09-01T12:34:56Z")
     );
     assert_eq!(account.name.as_deref(), Some("Ada L."));
@@ -181,7 +181,7 @@ async fn keeps_tokens_made_on_v2_and_names_from_github() {
     assert_eq!(account.name.as_deref(), Some("Ada L."));
     assert_eq!(account.email.as_deref(), Some("ada@example.org"));
     assert_ne!(
-        account.token_created_at.as_deref(),
+        account.token_created_at.map(|at| at.to_string()).as_deref(),
         Some("2017-09-01T12:34:56Z")
     );
 }

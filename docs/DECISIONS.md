@@ -76,6 +76,25 @@ a new entry, not an edit.
   [prost-reflect](https://docs.rs/prost-reflect/0.16.5/prost_reflect/struct.DynamicMessage.html#method.parse_text_format).
   #126.
 
+- **Account IDs are UUIDv7 in a 16-byte `BLOB`; times are Unix
+  milliseconds in an `INTEGER`** (2026-12-07). `api.sqlite`'s account IDs
+  are UUIDv7s made by the server with `Uuid::now_v7()`, stored as their 16
+  bytes with `CHECK (length(id) = 16)` on `accounts.id` and every column that
+  refers to it. A rowid would reveal how many accounts exist and invite
+  guessing once shown anywhere, and would overlap v1's integer user IDs
+  during the import; v7 is time-ordered, so inserts stay at the end of the
+  index, and 16 bytes is less than half the 36-character text form. Times
+  (`created_at`, `updated_at`) are `INTEGER` Unix milliseconds with
+  `CHECK (... >= 0)`, since SQLite has no date type and a check on a text
+  time can test only its shape, not that it's a real date; an integer
+  compares and sorts as a number. In Rust, `AccountId` wraps `uuid::Uuid` and `time::Timestamp`
+  wraps `jiff::Timestamp`, converted to and from the columns only in the
+  persistence code. Sources:
+  [RFC 9562, UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#section-5.7),
+  [SQLite datatypes](https://sqlite.org/datatype3.html),
+  [STRICT tables](https://sqlite.org/stricttables.html),
+  [jiff](https://docs.rs/jiff/1.0.3/jiff/struct.Timestamp.html). #142, #143.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's

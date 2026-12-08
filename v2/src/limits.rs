@@ -60,12 +60,12 @@ enum Key {
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Account(account) => write!(f, "account {}", account.0),
+            Self::Account(account) => write!(f, "account {account}"),
             Self::Address(account, IpAddr::V6(address)) => {
-                write!(f, "{address}/64 with site key {}", account.0)
+                write!(f, "{address}/64 with site key {account}")
             }
             Self::Address(account, address) => {
-                write!(f, "{address} with site key {}", account.0)
+                write!(f, "{address} with site key {account}")
             }
         }
     }
@@ -334,9 +334,9 @@ mod tests {
     use super::*;
     use crate::accounts::site_key::Origin;
 
-    fn personal(id: i64, burst: u32, per_second: u32) -> Caller {
+    fn personal(id: u128, burst: u32, per_second: u32) -> Caller {
         Caller {
-            account: AccountId(id),
+            account: account(id),
             kind: Kind::Personal,
             limit: Limit {
                 burst: NonZeroU32::new(burst).unwrap(),
@@ -345,14 +345,19 @@ mod tests {
         }
     }
 
-    fn site(id: i64) -> Caller {
+    fn site(id: u128) -> Caller {
         Caller {
-            account: AccountId(id),
+            account: account(id),
             kind: Kind::Site {
                 origin: Origin::parse("https://madgrades.com").unwrap(),
             },
             limit: Limit::SITE,
         }
+    }
+
+    /// A made-up ID that's easy to read in a test.
+    fn account(id: u128) -> AccountId {
+        AccountId::from(uuid::Uuid::from_u128(id))
     }
 
     fn ip(address: &str) -> IpAddr {
@@ -459,7 +464,7 @@ mod tests {
         {
             let calls = limits.calls.lock().unwrap();
             assert_eq!(
-                calls[&Key::Account(AccountId(1))],
+                calls[&Key::Account(account(1))],
                 Calls {
                     allowed: 1,
                     rejected: 1,
@@ -483,14 +488,17 @@ mod tests {
 
     #[test]
     fn shows_keys() {
-        assert_eq!(Key::Account(AccountId(4)).to_string(), "account 4");
         assert_eq!(
-            Key::Address(AccountId(1), ip("192.0.2.1")).to_string(),
-            "192.0.2.1 with site key 1"
+            Key::Account(account(4)).to_string(),
+            "account 00000000-0000-0000-0000-000000000004"
         );
         assert_eq!(
-            Key::Address(AccountId(1), ip("2001:db8::")).to_string(),
-            "2001:db8::/64 with site key 1"
+            Key::Address(account(1), ip("192.0.2.1")).to_string(),
+            "192.0.2.1 with site key 00000000-0000-0000-0000-000000000001"
+        );
+        assert_eq!(
+            Key::Address(account(1), ip("2001:db8::")).to_string(),
+            "2001:db8::/64 with site key 00000000-0000-0000-0000-000000000001"
         );
     }
 

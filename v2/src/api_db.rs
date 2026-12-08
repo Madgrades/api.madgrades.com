@@ -248,41 +248,54 @@ mod tests {
     #[tokio::test]
     async fn checks_accounts_in_the_schema() {
         let db = ApiDb::open(Path::new(":memory:"), None).await.unwrap();
-        let now = "'2026-01-01T00:00:00Z'";
+        // 2026-01-01 in Unix milliseconds, and IDs as 16-byte blobs.
+        let now = "1767225600000";
+        let id = |n: u8| format!("x'{n:032x}'");
+        let (one, two, three, nine) = (id(1), id(2), id(3), id(9));
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-            "INSERT INTO accounts VALUES (1, 'personal', 1000, 20, {now}, {now}),
-                                          (2, 'site', 200, 5, {now}, {now});
-             INSERT INTO personal_accounts VALUES (1, 'personal', 7, 'bucky', NULL, NULL);
-             INSERT INTO site_accounts VALUES (2, 'site', 'https://madgrades.com');
-             INSERT INTO tokens VALUES (1, zeroblob(32), 'v2', {now});"
+            "INSERT INTO accounts VALUES ({one}, 'personal', 1000, 20, {now}, {now}),
+                                          ({two}, 'site', 200, 5, {now}, {now});
+             INSERT INTO personal_accounts VALUES ({one}, 'personal', 7, 'bucky', NULL, NULL);
+             INSERT INTO site_accounts VALUES ({two}, 'site', 'https://madgrades.com');
+             INSERT INTO tokens VALUES ({one}, zeroblob(32), 'v2', {now});"
         )))
         .execute(db.pool())
         .await
         .unwrap();
         for invalid in [
-            // An unknown kind, a limit of 0 or one past a u32, and a time in
-            // another form.
-            format!("INSERT INTO accounts VALUES (3, 'robot', 1, 1, {now}, {now})"),
-            format!("INSERT INTO accounts VALUES (3, 'site', 0, 1, {now}, {now})"),
-            format!("INSERT INTO accounts VALUES (3, 'site', 1, 4294967296, {now}, {now})"),
-            "INSERT INTO accounts VALUES (3, 'site', 1, 1, '2026-01-01', '2026-01-01')".to_owned(),
+            // An unknown kind, a limit of 0 or one past a u32, a time in
+            // another form or before 1970, and an ID that isn't 16 bytes.
+            format!("INSERT INTO accounts VALUES ({three}, 'robot', 1, 1, {now}, {now})"),
+            format!("INSERT INTO accounts VALUES ({three}, 'site', 0, 1, {now}, {now})"),
+            format!("INSERT INTO accounts VALUES ({three}, 'site', 1, 4294967296, {now}, {now})"),
+            format!("INSERT INTO accounts VALUES ({three}, 'site', 1, 1, '2026-01-01', {now})"),
+            format!("INSERT INTO accounts VALUES ({three}, 'site', 1, 1, -1, {now})"),
+            format!("INSERT INTO accounts VALUES ({three}, 'site', 1, 1, {now}, -1)"),
+            format!("INSERT INTO accounts VALUES (zeroblob(15), 'site', 1, 1, {now}, {now})"),
+            format!("INSERT INTO accounts VALUES (3, 'site', 1, 1, {now}, {now})"),
+            format!("INSERT INTO accounts VALUES (NULL, 'site', 1, 1, {now}, {now})"),
             // A site account's details for a personal account, and the
             // reverse.
-            "INSERT INTO site_accounts VALUES (1, 'site', 'https://example.com')".to_owned(),
-            "INSERT INTO site_accounts VALUES (1, 'personal', 'https://example.com')".to_owned(),
-            "INSERT INTO personal_accounts VALUES (2, 'personal', 8, 'x', NULL, NULL)".to_owned(),
+            format!("INSERT INTO site_accounts VALUES ({one}, 'site', 'https://example.com')"),
+            format!("INSERT INTO site_accounts VALUES ({one}, 'personal', 'https://example.com')"),
+            format!("INSERT INTO personal_accounts VALUES ({two}, 'personal', 8, 'x', NULL, NULL)"),
             // Details for no account, an origin that isn't one, an empty
             // login, a second account for a GitHub user.
-            "INSERT INTO personal_accounts VALUES (9, 'personal', 8, 'x', NULL, NULL)".to_owned(),
+            format!(
+                "INSERT INTO personal_accounts VALUES ({nine}, 'personal', 8, 'x', NULL, NULL)"
+            ),
             "UPDATE site_accounts SET allowed_origin = 'madgrades.com'".to_owned(),
             "UPDATE personal_accounts SET github_login = ''".to_owned(),
-            "INSERT INTO personal_accounts VALUES (2, 'personal', 7, NULL, NULL, NULL)".to_owned(),
+            format!(
+                "INSERT INTO personal_accounts VALUES ({two}, 'personal', 7, NULL, NULL, NULL)"
+            ),
             // A hash of the wrong length, the same hash twice, an unknown
-            // source, a token for no account.
-            format!("INSERT INTO tokens VALUES (2, zeroblob(31), 'v2', {now})"),
-            format!("INSERT INTO tokens VALUES (2, zeroblob(32), 'v2', {now})"),
-            format!("INSERT INTO tokens VALUES (2, randomblob(32), 'v3', {now})"),
-            format!("INSERT INTO tokens VALUES (9, randomblob(32), 'v2', {now})"),
+            // source, a token for no account, a token made before 1970.
+            format!("INSERT INTO tokens VALUES ({two}, zeroblob(31), 'v2', {now})"),
+            format!("INSERT INTO tokens VALUES ({two}, zeroblob(32), 'v2', {now})"),
+            format!("INSERT INTO tokens VALUES ({two}, randomblob(32), 'v3', {now})"),
+            format!("INSERT INTO tokens VALUES ({nine}, randomblob(32), 'v2', {now})"),
+            format!("INSERT INTO tokens VALUES ({two}, randomblob(32), 'v2', -1)"),
         ] {
             let result = sqlx::raw_sql(sqlx::AssertSqlSafe(invalid.clone()))
                 .execute(db.pool())
@@ -290,10 +303,12 @@ mod tests {
             assert!(result.is_err(), "{invalid}");
         }
         // Deleting an account deletes its details and token.
-        sqlx::query!("DELETE FROM accounts WHERE id = 1")
-            .execute(db.pool())
-            .await
-            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "DELETE FROM accounts WHERE id = {one}"
+        )))
+        .execute(db.pool())
+        .await
+        .unwrap();
         let left = sqlx::query_scalar!(
             r#"SELECT (SELECT count(*) FROM personal_accounts)
                     + (SELECT count(*) FROM tokens) AS "n!: i64""#
