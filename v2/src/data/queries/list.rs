@@ -1,7 +1,7 @@
 //! What List methods share: paging with `page_size` and `page_token`, sorting
 //! with `order_by` ([AIP-132](https://aip.dev/132)), and a `filter` in a small
 //! subset of [AIP-160](https://aip.dev/160): restrictions joined by `AND`, each
-//! a field, `=` or `:` (has), and a value.
+//! a field, `=`, `:` (has) or `>=`, and a value.
 
 use sqlx::{FromRow, QueryBuilder, Sqlite, sqlite::SqliteRow};
 
@@ -109,13 +109,16 @@ pub(crate) enum Op {
     Equals,
     /// `:`, has, for repeated fields.
     Has,
+    /// `>=`, at least, for counts.
+    AtLeast,
 }
 
 impl Op {
-    fn symbol(self) -> char {
+    fn symbol(self) -> &'static str {
         match self {
-            Self::Equals => '=',
-            Self::Has => ':',
+            Self::Equals => "=",
+            Self::Has => ":",
+            Self::AtLeast => ">=",
         }
     }
 }
@@ -174,6 +177,34 @@ pub(crate) fn term(value: &str) -> Option<Value> {
         .and_then(|code| code.parse().ok())
         .map(Value::Integer)
 }
+
+/// A filter value that's a count: a whole number, 0 or more, that fits a
+/// `u32`, since no count of grades comes near one.
+pub(crate) fn count(value: &str) -> Option<Value> {
+    value.parse::<u32>().ok().map(|n| Value::Integer(n.into()))
+}
+
+/// The `graded` filter, at least this many A to F grades in all, for a list
+/// whose query joins its resource's grade totals as `g`.
+pub(crate) const GRADED: FilterField = FilterField {
+    name: "graded",
+    op: Op::AtLeast,
+    condition: "coalesce(g.graded, 0) >= ?",
+    parse: count,
+};
+
+/// The `average_graded` filter, at least this many A to F grades per grade
+/// report on average, for a list whose query joins its resource's grade
+/// totals as `g`. course-db has no average, so it's the totals' quotient:
+/// integer division rounds down, which for a whole-number bound keeps the
+/// same rows as the exact average, and dividing by no reports is `NULL`, so
+/// the resource counts as 0.
+pub(crate) const AVERAGE_GRADED: FilterField = FilterField {
+    name: "average_graded",
+    op: Op::AtLeast,
+    condition: "coalesce(g.graded / g.grade_reports, 0) >= ?",
+    parse: count,
+};
 
 /// A filter value as text.
 #[allow(clippy::unnecessary_wraps)] // It's a `FilterField::parse`.
@@ -405,7 +436,7 @@ fn parse_filter(filter: &str) -> Result<Vec<Restriction>> {
                 .trim_start();
         }
         let end = rest
-            .find(|c: char| c == '=' || c == ':' || c.is_whitespace())
+            .find(|c: char| matches!(c, '=' | ':' | '>') || c.is_whitespace())
             .unwrap_or(rest.len());
         let (name, after) = rest.split_at(end);
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
@@ -414,13 +445,12 @@ fn parse_filter(filter: &str) -> Result<Vec<Restriction>> {
             )));
         }
         let after = after.trim_start();
-        let (op, after) = if let Some(after) = after.strip_prefix('=') {
-            (Op::Equals, after)
-        } else if let Some(after) = after.strip_prefix(':') {
-            (Op::Has, after)
-        } else {
+        let Some((op, after)) = [Op::Equals, Op::Has, Op::AtLeast]
+            .into_iter()
+            .find_map(|op| after.strip_prefix(op.symbol()).map(|after| (op, after)))
+        else {
             return Err(invalid(format!(
-                "filter's {name} needs = or : and a value."
+                "filter's {name} needs =, : or >= and a value."
             )));
         };
         let after = after.trim_start();

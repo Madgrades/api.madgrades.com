@@ -4,7 +4,7 @@ use sqlx::FromRow;
 
 use super::{
     GradeTotals, Kind, current_id, legacy_ids,
-    list::{FilterField, ListRequest, Op, Page, Plan, subject, text},
+    list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, subject, text},
 };
 use crate::data::{Database, Error, Result};
 
@@ -63,6 +63,8 @@ const FILTERS: &[FilterField] = &[
             JOIN course_offerings co USING (course_offering_id) WHERE o.subject_code = ?)",
         parse: subject,
     },
+    GRADED,
+    AVERAGE_GRADED,
 ];
 
 /// The course in `row`, with what it has several of from their own tables.
@@ -137,8 +139,9 @@ pub async fn get(db: &Database, id: &str) -> Result<Course> {
 }
 
 /// Lists courses, by ID unless `request` sorts them by `name` (their ID),
-/// `gpa` or `graded`. They can be filtered by `number`, and by `subjects`
-/// they're listed under, such as `subjects:"subjects/266" AND number = "300"`.
+/// `gpa` or `graded`. They can be filtered by `number`, by `subjects`
+/// they're listed under, and by at least so many `graded` or
+/// `average_graded`, such as `subjects:"subjects/266" AND graded >= 100`.
 ///
 /// # Errors
 ///
@@ -160,6 +163,8 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Course>> 
 
 #[cfg(test)]
 mod tests {
+    use googletest::prelude::*;
+
     use super::*;
     use crate::data::testing::database;
 
@@ -213,5 +218,31 @@ mod tests {
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].subjects, ["266", "320"]);
         assert_eq!(page.total_size, Some(1));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn lists_courses_with_at_least_so_many_grades() {
+        let request = |filter| ListRequest::parse(0, "", "graded desc", filter).unwrap();
+        // 300 averages 194.4 grades a report, so it's in at 194 and out at 195.
+        expect_that!(
+            numbers(&request("graded >= 1500 AND average_graded >= 194")).await,
+            elements_are![eq("222"), eq("221"), eq("300")]
+        );
+        expect_that!(
+            numbers(&request("graded >= 1500 AND average_graded >= 195")).await,
+            elements_are![eq("222"), eq("221")]
+        );
+        expect_that!(
+            numbers(&request("graded >= 1000")).await,
+            elements_are![
+                eq("222"),
+                eq("221"),
+                eq("300"),
+                eq("340"),
+                eq("400"),
+                eq("252")
+            ]
+        );
     }
 }

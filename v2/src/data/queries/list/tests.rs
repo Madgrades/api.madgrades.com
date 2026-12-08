@@ -1,6 +1,10 @@
 //! Parsing and planning List requests, and paging rows.
 
+use googletest::prelude::*;
+
 use super::*;
+// googletest's prelude has a `Result` too.
+use crate::data::Result;
 
 /// A request with the given wire fields, which may not parse.
 fn request(page_size: i32, page_token: &str, order_by: &str, filter: &str) -> Result<ListRequest> {
@@ -28,6 +32,7 @@ const FILTERS: &[FilterField] = &[
         condition: "t.term = ?",
         parse: term,
     },
+    GRADED,
 ];
 
 fn plan(request: &Result<ListRequest>) -> Result<Plan> {
@@ -126,6 +131,31 @@ fn plans_filters() {
     );
 }
 
+#[gtest]
+fn plans_at_least() {
+    let plan = plan(&request(0, "", "", "graded>=100 AND graded >= \"0\"")).unwrap();
+    expect_that!(
+        plan.conditions,
+        eq(&[
+            ("coalesce(g.graded, 0) >= ?", Value::Integer(100)),
+            ("coalesce(g.graded, 0) >= ?", Value::Integer(0)),
+        ])
+    );
+    for (filter, message) in [
+        ("graded >= 1.5", "filter's graded can't be \"1.5\"."),
+        ("graded >= -1", "filter's graded can't be \"-1\"."),
+        ("graded >= many", "filter's graded can't be \"many\"."),
+        (
+            "graded >= 4294967296",
+            "filter's graded can't be \"4294967296\".",
+        ),
+        ("graded = 100", "filter's graded takes >=, not =."),
+        ("number >= 300", "filter's number takes =, not >=."),
+    ] {
+        expect_that!(error(&request(0, "", "", filter)), eq(message), "{filter}");
+    }
+}
+
 #[test]
 fn unquotes_values() {
     assert_eq!(
@@ -143,7 +173,7 @@ fn rejects_invalid_filters() {
     for (filter, message) in [
         (
             "title = x",
-            "filter can't have \"title\"; it can have subjects, number, term.",
+            "filter can't have \"title\"; it can have subjects, number, term, graded.",
         ),
         ("subjects:266", "filter's subjects can't be \"266\"."),
         (
@@ -167,7 +197,11 @@ fn rejects_invalid_filters() {
             "Number = 1",
             "filter has \"Number = 1\" where a field should be.",
         ),
-        ("number 1", "filter's number needs = or : and a value."),
+        ("number 1", "filter's number needs =, : or >= and a value."),
+        (
+            "graded > 1",
+            "filter's graded needs =, : or >= and a value.",
+        ),
         ("number = \"\"", "filter's number needs a value."),
         (
             "number = \"1",
