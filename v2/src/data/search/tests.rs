@@ -479,11 +479,7 @@ async fn searches_the_fixture() {
 async fn pages_results() {
     let db = crate::data::testing::database().await;
     let search = async |page_size, page_token: &str| {
-        let request = SearchRequest {
-            query: "math".into(),
-            page_size,
-            page_token: page_token.into(),
-        };
+        let request = SearchRequest::parse("math", page_size, page_token).unwrap();
         page(&request, async |q, n| courses(&db, q, n).await)
             .await
             .unwrap()
@@ -499,14 +495,16 @@ async fn pages_results() {
     assert_eq!(second.items, all.items[2..]);
     assert_eq!(second.next_page_token, None);
 
-    let bad = SearchRequest {
-        page_token: "x".into(),
-        ..SearchRequest::default()
-    };
-    let error = page(&bad, async |q, n| courses(&db, q, n).await)
-        .await
-        .unwrap_err();
-    assert!(matches!(error, crate::data::Error::InvalidArgument(_)));
+    for (query, page_token, message) in [
+        ("math", "x", "page_token isn't a token this API returned."),
+        (" ", "", "query is required."),
+    ] {
+        let error = SearchRequest::parse(query, 0, page_token).unwrap_err();
+        assert!(
+            matches!(&error, crate::data::Error::InvalidArgument(m) if m == message),
+            "{error}"
+        );
+    }
 }
 
 #[test]

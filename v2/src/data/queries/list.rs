@@ -13,17 +13,71 @@ pub const DEFAULT_PAGE_SIZE: usize = 50;
 /// The largest page size. Larger requests get pages this size.
 pub const MAX_PAGE_SIZE: usize = 100;
 
-/// A List method's request.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A List method's request, parsed from its wire fields by
+/// [`ListRequest::parse`]. Its filter's and order's field names are checked
+/// against the resource's when it's planned, since only the resource knows
+/// them.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListRequest {
-    /// How many items to return at most, or 0 for [`DEFAULT_PAGE_SIZE`].
-    pub page_size: i32,
-    /// The `next_page_token` of the previous page, or empty for the first.
-    pub page_token: String,
-    /// Fields to sort by, such as `gpa desc, name`, or empty for the default.
-    pub order_by: String,
-    /// Restrictions joined by `AND`, such as `subjects:"subjects/266"`.
-    pub filter: String,
+    paging: Paging,
+    order_by: Vec<OrderTerm>,
+    filter: Vec<Restriction>,
+}
+
+impl Default for ListRequest {
+    /// The first page of [`DEFAULT_PAGE_SIZE`] items, in the default order,
+    /// unfiltered.
+    fn default() -> Self {
+        Self {
+            paging: Paging {
+                limit: DEFAULT_PAGE_SIZE,
+                offset: 0,
+            },
+            order_by: Vec::new(),
+            filter: Vec::new(),
+        }
+    }
+}
+
+impl ListRequest {
+    /// Parses a List method's `page_size`, with 0 for [`DEFAULT_PAGE_SIZE`]
+    /// and at most [`MAX_PAGE_SIZE`], its `page_token`, the previous page's
+    /// `next_page_token` or empty for the first, its `order_by`, fields to sort
+    /// by such as `gpa desc, name`, or empty for the default, and its
+    /// `filter`, restrictions joined by `AND` such as `subjects:"subjects/266"`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if any of them isn't valid.
+    pub fn parse(page_size: i32, page_token: &str, order_by: &str, filter: &str) -> Result<Self> {
+        Ok(Self {
+            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE)?,
+            order_by: parse_order_by(order_by)?,
+            filter: parse_filter(filter)?,
+        })
+    }
+}
+
+/// A field to sort by, and which way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OrderTerm {
+    field: String,
+    direction: Direction,
+}
+
+/// Which way an `order_by` field sorts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Direction {
+    Ascending,
+    Descending,
+}
+
+/// One of a filter's restrictions: a field, an operator and a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Restriction {
+    field: String,
+    op: Op,
+    value: String,
 }
 
 /// A page of a List or Search method's items.
@@ -187,31 +241,32 @@ impl Plan {
         default_order: &str,
         id: &str,
     ) -> Result<Self> {
-        let order_by = if request.order_by.trim().is_empty() {
-            default_order
+        let order_by = if request.order_by.is_empty() {
+            &parse_order_by(default_order)?
         } else {
             &request.order_by
         };
         let mut plan = Self {
             conditions: Vec::new(),
             order: order_sql(order_by, order, id)?,
-            paging: Paging::new(request.page_size, &request.page_token, DEFAULT_PAGE_SIZE)?,
+            paging: request.paging,
         };
-        for (name, op, value) in parse_filter(&request.filter)? {
+        for Restriction { field, op, value } in &request.filter {
+            let name = field;
             let field = filters.iter().find(|f| f.name == name).ok_or_else(|| {
                 invalid(format!(
                     "filter can't have {name:?}; it can have {}.",
                     names(filters.iter().map(|f| f.name))
                 ))
             })?;
-            if field.op != op {
+            if field.op != *op {
                 return Err(invalid(format!(
                     "filter's {name} takes {}, not {}.",
                     field.op.symbol(),
                     op.symbol()
                 )));
             }
-            let value = (field.parse)(&value)
+            let value = (field.parse)(value)
                 .ok_or_else(|| invalid(format!("filter's {name} can't be {value:?}.")))?;
             plan = plan.and(field.condition, value);
         }
@@ -289,36 +344,56 @@ fn names<'a>(names: impl Iterator<Item = &'a str>) -> String {
     }
 }
 
-/// An `order_by` as SQL: comma-separated fields, each optionally followed by
-/// `desc`, and then `id`.
-fn order_sql(order_by: &str, fields: &[(&str, &str)], id: &str) -> Result<String> {
-    let mut terms = Vec::new();
-    if !order_by.trim().is_empty() {
-        for field in order_by.split(',').map(str::trim) {
-            let mut words = field.split_whitespace();
-            let (Some(name), direction, None) = (words.next(), words.next(), words.next()) else {
-                return Err(invalid(format!("order_by can't have {field:?}.")));
+/// An `order_by`'s fields: comma-separated, each optionally followed by
+/// `desc`.
+fn parse_order_by(order_by: &str) -> Result<Vec<OrderTerm>> {
+    if order_by.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    order_by
+        .split(',')
+        .map(str::trim)
+        .map(|term| {
+            let mut words = term.split_whitespace();
+            let (Some(field), direction, None) = (words.next(), words.next(), words.next()) else {
+                return Err(invalid(format!("order_by can't have {term:?}.")));
             };
             let direction = match direction {
-                None => "ASC",
-                Some("desc") => "DESC",
-                Some(_) => return Err(invalid(format!("order_by can't have {field:?}."))),
+                None => Direction::Ascending,
+                Some("desc") => Direction::Descending,
+                Some(_) => return Err(invalid(format!("order_by can't have {term:?}."))),
             };
-            let (_, sql) = fields.iter().find(|(n, _)| *n == name).ok_or_else(|| {
-                invalid(format!(
-                    "order_by can't have {name:?}; it can have {}.",
-                    names(fields.iter().map(|(n, _)| *n))
-                ))
-            })?;
-            terms.push(format!("{sql} {direction} NULLS LAST"));
-        }
+            Ok(OrderTerm {
+                field: field.to_owned(),
+                direction,
+            })
+        })
+        .collect()
+}
+
+/// An `order_by`'s fields as SQL, from `fields`' names and SQL, and then
+/// `id`.
+fn order_sql(order_by: &[OrderTerm], fields: &[(&str, &str)], id: &str) -> Result<String> {
+    let mut terms = Vec::with_capacity(order_by.len() + 1);
+    for OrderTerm { field, direction } in order_by {
+        let (_, sql) = fields.iter().find(|(n, _)| n == field).ok_or_else(|| {
+            invalid(format!(
+                "order_by can't have {field:?}; it can have {}.",
+                names(fields.iter().map(|(n, _)| *n))
+            ))
+        })?;
+        let direction = match direction {
+            Direction::Ascending => "ASC",
+            Direction::Descending => "DESC",
+        };
+        terms.push(format!("{sql} {direction} NULLS LAST"));
     }
     terms.push(id.to_owned());
     Ok(terms.join(", "))
 }
 
-/// A filter's restrictions, as field names, operators and values.
-fn parse_filter(filter: &str) -> Result<Vec<(String, Op, String)>> {
+/// A filter's restrictions.
+fn parse_filter(filter: &str) -> Result<Vec<Restriction>> {
     let mut restrictions = Vec::new();
     let mut rest = filter.trim();
     while !rest.is_empty() {
@@ -358,7 +433,11 @@ fn parse_filter(filter: &str) -> Result<Vec<(String, Op, String)>> {
         if value.is_empty() {
             return Err(invalid(format!("filter's {name} needs a value.")));
         }
-        restrictions.push((name.to_owned(), op, value));
+        restrictions.push(Restriction {
+            field: name.to_owned(),
+            op,
+            value,
+        });
         rest = after.trim_start();
     }
     Ok(restrictions)
@@ -382,239 +461,4 @@ fn unquote(quoted: &str) -> Result<(String, &str)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn request(page_size: i32, page_token: &str, order_by: &str, filter: &str) -> ListRequest {
-        ListRequest {
-            page_size,
-            page_token: page_token.to_owned(),
-            order_by: order_by.to_owned(),
-            filter: filter.to_owned(),
-        }
-    }
-
-    const ORDER: &[(&str, &str)] = &[("name", "t.name"), ("gpa", "t.gpa")];
-
-    const FILTERS: &[FilterField] = &[
-        FilterField {
-            name: "subjects",
-            op: Op::Has,
-            condition: "t.subject = ?",
-            parse: subject,
-        },
-        FilterField {
-            name: "number",
-            op: Op::Equals,
-            condition: "t.number = ?",
-            parse: text,
-        },
-        FilterField {
-            name: "term",
-            op: Op::Equals,
-            condition: "t.term = ?",
-            parse: term,
-        },
-    ];
-
-    fn plan(request: &ListRequest) -> Result<Plan> {
-        Plan::new(request, ORDER, FILTERS, "name desc", "t.id")
-    }
-
-    fn error(request: &ListRequest) -> String {
-        match plan(request) {
-            Err(Error::InvalidArgument(message)) => message,
-            Err(other) => panic!("unexpected error {other}"),
-            Ok(_) => panic!("planned {request:?}"),
-        }
-    }
-
-    #[test]
-    fn plans_defaults() {
-        let plan = plan(&ListRequest::default()).unwrap();
-        assert_eq!(
-            plan.paging,
-            Paging {
-                limit: DEFAULT_PAGE_SIZE,
-                offset: 0
-            }
-        );
-        assert_eq!(plan.order, "t.name DESC NULLS LAST, t.id");
-        assert_eq!(plan.conditions, []);
-    }
-
-    #[test]
-    fn plans_pages() {
-        let paged = plan(&request(10, "30", "", "")).unwrap();
-        assert_eq!(
-            paged.paging,
-            Paging {
-                limit: 10,
-                offset: 30
-            }
-        );
-        let large = plan(&request(5000, "", "", "")).unwrap();
-        assert_eq!(large.paging.limit, MAX_PAGE_SIZE);
-        assert_eq!(
-            error(&request(-1, "", "", "")),
-            "page_size can't be negative."
-        );
-        assert_eq!(
-            error(&request(0, "abc", "", "")),
-            "page_token isn't a token this API returned."
-        );
-    }
-
-    #[test]
-    fn plans_order() {
-        let plan = plan(&request(0, "", " gpa desc,name ", "")).unwrap();
-        assert_eq!(
-            plan.order,
-            "t.gpa DESC NULLS LAST, t.name ASC NULLS LAST, t.id"
-        );
-        assert_eq!(
-            error(&request(0, "", "title", "")),
-            "order_by can't have \"title\"; it can have name, gpa."
-        );
-        assert_eq!(
-            error(&request(0, "", "gpa asc", "")),
-            "order_by can't have \"gpa asc\"."
-        );
-        assert_eq!(
-            error(&request(0, "", "gpa desc x", "")),
-            "order_by can't have \"gpa desc x\"."
-        );
-        assert_eq!(
-            error(&request(0, "", "gpa,", "")),
-            "order_by can't have \"\"."
-        );
-    }
-
-    #[test]
-    fn plans_filters() {
-        let plan = plan(&request(
-            0,
-            "",
-            "",
-            r#"subjects:"subjects/266" AND number=300 AND term = terms/1252"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            plan.conditions,
-            [
-                ("t.subject = ?", Value::Text("266".into())),
-                ("t.number = ?", Value::Text("300".into())),
-                ("t.term = ?", Value::Integer(1252)),
-            ]
-        );
-    }
-
-    #[test]
-    fn unquotes_values() {
-        assert_eq!(
-            parse_filter(r#"name = "a \"b\" \\ c""#).unwrap(),
-            [("name".to_owned(), Op::Equals, r#"a "b" \ c"#.to_owned())]
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_filters() {
-        for (filter, message) in [
-            (
-                "title = x",
-                "filter can't have \"title\"; it can have subjects, number, term.",
-            ),
-            ("subjects:266", "filter's subjects can't be \"266\"."),
-            (
-                "term = terms/fall",
-                "filter's term can't be \"terms/fall\".",
-            ),
-            (
-                "subjects = subjects/266",
-                "filter's subjects takes :, not =.",
-            ),
-            ("number:300", "filter's number takes =, not :."),
-            (
-                "number = 1 OR number = 2",
-                "filter's restrictions must be joined by AND.",
-            ),
-            (
-                "number = 1 ANDnumber = 2",
-                "filter's restrictions must be joined by AND.",
-            ),
-            (
-                "Number = 1",
-                "filter has \"Number = 1\" where a field should be.",
-            ),
-            ("number 1", "filter's number needs = or : and a value."),
-            ("number = \"\"", "filter's number needs a value."),
-            (
-                "number = \"1",
-                "filter has a string without its closing quote.",
-            ),
-            (
-                "number = \"1\\",
-                "filter has a string without its closing quote.",
-            ),
-        ] {
-            assert_eq!(error(&request(0, "", "", filter)), message, "{filter}");
-        }
-    }
-
-    #[test]
-    fn names_no_fields() {
-        let plan = Plan::new(&request(0, "", "", "x = 1"), &[], &[], "", "id");
-        assert!(
-            matches!(plan, Err(Error::InvalidArgument(m)) if m == "filter can't have \"x\"; it can have no fields.")
-        );
-    }
-
-    #[test]
-    fn reads_resource_ids() {
-        assert_eq!(resource_id("terms", "terms/1252"), Some("1252".into()));
-        assert_eq!(resource_id("terms", "terms/"), None);
-        assert_eq!(resource_id("terms", "terms/1/2"), None);
-        assert_eq!(resource_id("terms", "termsx/1"), None);
-        assert_eq!(resource_id("terms", "1252"), None);
-    }
-
-    #[derive(FromRow)]
-    struct Id {
-        id: i64,
-    }
-
-    async fn ids(db: &Database, plan: Plan) -> Page<i64> {
-        let page = plan.page::<Id>(db, "SELECT id FROM t").await.unwrap();
-        page.map(|row| row.id)
-    }
-
-    #[tokio::test]
-    async fn pages_rows() {
-        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
-        sqlx::raw_sql(
-            "CREATE TABLE t (id INTEGER, name TEXT, gpa REAL, number TEXT, subject TEXT, term INT);
-             INSERT INTO t VALUES (1, 'a', 3.0, '1', '266', 1), (2, 'b', NULL, '2', '266', 1),
-               (3, 'c', 4.0, '3', '600', 1);",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        let db = Database::with_pool("t.sqlite".into(), "v", pool);
-        let first = ids(&db, plan(&request(2, "", "gpa desc", "")).unwrap()).await;
-        assert_eq!(first.items, [3, 1]);
-        assert_eq!(first.next_page_token.as_deref(), Some("2"));
-        assert_eq!(first.total_size, Some(3));
-        let second = ids(&db, plan(&request(2, "2", "gpa desc", "")).unwrap()).await;
-        assert_eq!(second.items, [2]);
-        assert_eq!(second.next_page_token, None);
-        let filtered = plan(&request(0, "", "", r#"subjects:"subjects/266""#))
-            .unwrap()
-            .and("t.id > ?", 1);
-        let filtered = ids(&db, filtered).await;
-        assert_eq!(filtered.items, [2]);
-        assert_eq!(filtered.total_size, Some(1));
-        // A value is bound, never spliced into the SQL.
-        let quoted = plan(&request(0, "", "", r#"number = "1' OR '1' = '1""#)).unwrap();
-        assert_eq!(ids(&db, quoted).await.items, Vec::<i64>::new());
-    }
-}
+mod tests;

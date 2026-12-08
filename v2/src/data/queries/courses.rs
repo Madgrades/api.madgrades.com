@@ -204,16 +204,10 @@ mod tests {
     async fn lists_courses() {
         let all = ListRequest::default();
         assert_eq!(numbers(&all).await.len(), 10);
-        let math = ListRequest {
-            filter: r#"subjects:"subjects/600""#.into(),
-            order_by: "gpa desc".into(),
-            ..ListRequest::default()
-        };
+        let math = ListRequest::parse(0, "", "gpa desc", r#"subjects:"subjects/600""#).unwrap();
         assert_eq!(numbers(&math).await, ["340", "221", "222"]);
-        let cross_listed = ListRequest {
-            filter: r#"subjects:"subjects/320" AND number = "252""#.into(),
-            ..ListRequest::default()
-        };
+        let cross_listed =
+            ListRequest::parse(0, "", "", r#"subjects:"subjects/320" AND number = "252""#).unwrap();
         let db = database().await;
         let page = list(&db, &cross_listed).await.unwrap();
         assert_eq!(page.items.len(), 1);

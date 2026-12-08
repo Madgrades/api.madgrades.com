@@ -15,9 +15,6 @@ use super::{
 };
 use crate::data::{Database, Error, Result};
 
-/// The parent that lists every course's offerings.
-pub const ALL_COURSES: &str = "-";
-
 /// A course in one term.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offering {
@@ -350,7 +347,7 @@ pub async fn get(db: &Database, course: &str, id: &str) -> Result<Offering> {
 }
 
 /// Lists the offerings of the course with `course`, which may be a legacy
-/// ID, or of every course for [`ALL_COURSES`]. They're newest first unless
+/// ID, or of every course for `None`. They're newest first unless
 /// `request` sorts them by `term` or `name` (their ID), and can be filtered by
 /// `term`, `number` and `subjects`, such as
 /// `term = "terms/1252" AND subjects:"subjects/266"`.
@@ -359,7 +356,11 @@ pub async fn get(db: &Database, course: &str, id: &str) -> Result<Offering> {
 ///
 /// Returns [`Error::NotFound`] if there's no such course, or
 /// [`Error::InvalidArgument`] if `request` isn't valid.
-pub async fn list(db: &Database, course: &str, request: &ListRequest) -> Result<Page<Offering>> {
+pub async fn list(
+    db: &Database,
+    course: Option<&str>,
+    request: &ListRequest,
+) -> Result<Page<Offering>> {
     let mut plan = Plan::new(
         request,
         ORDER,
@@ -367,7 +368,7 @@ pub async fn list(db: &Database, course: &str, request: &ListRequest) -> Result<
         "term desc, name",
         "co.course_offering_id",
     )?;
-    if course != ALL_COURSES {
+    if let Some(course) = course {
         plan = plan.and("co.course_id = ?", courses::resolve(db, course).await?);
     }
     let page = plan.page::<Row>(db, SELECT).await?;
@@ -474,7 +475,7 @@ mod tests {
         assert!(matches!(error, Error::NotFound(m) if m == "courses/nope doesn't exist."));
     }
 
-    async fn list_ids(course: &str, request: &ListRequest) -> Vec<(i64, String)> {
+    async fn list_ids(course: Option<&str>, request: &ListRequest) -> Vec<(i64, String)> {
         let db = database().await;
         let page = list(&db, course, request).await.unwrap();
         page.items
@@ -485,24 +486,21 @@ mod tests {
 
     #[tokio::test]
     async fn lists_a_courses_offerings() {
-        let terms: Vec<_> = list_ids(INTL_BUS_365, &ListRequest::default())
+        let terms: Vec<_> = list_ids(Some(INTL_BUS_365), &ListRequest::default())
             .await
             .into_iter()
             .map(|(term, _)| term)
             .collect();
         assert_eq!(terms, [1252, 1244, 1244]);
 
-        let request = ListRequest {
-            filter: "term = terms/1252".into(),
-            ..ListRequest::default()
-        };
+        let request = ListRequest::parse(0, "", "", "term = terms/1252").unwrap();
         assert_eq!(
-            list_ids(CS_252, &request).await,
+            list_ids(Some(CS_252), &request).await,
             [(1252, CS_252_1252.to_owned())]
         );
 
         let db = database().await;
-        let error = list(&db, "nope", &ListRequest::default())
+        let error = list(&db, Some("nope"), &ListRequest::default())
             .await
             .unwrap_err();
         assert!(matches!(error, Error::NotFound(_)));
@@ -510,20 +508,19 @@ mod tests {
 
     #[tokio::test]
     async fn lists_every_courses_offerings() {
-        let request = ListRequest {
-            filter: r#"term = "terms/1252" AND subjects:"subjects/320""#.into(),
-            ..ListRequest::default()
-        };
+        let request = ListRequest::parse(
+            0,
+            "",
+            "",
+            r#"term = "terms/1252" AND subjects:"subjects/320""#,
+        )
+        .unwrap();
         assert_eq!(
-            list_ids(ALL_COURSES, &request).await,
+            list_ids(None, &request).await,
             [(1252, CS_252_1252.to_owned())]
         );
-        let request = ListRequest {
-            filter: r#"number = "300""#.into(),
-            order_by: "term".into(),
-            ..ListRequest::default()
-        };
-        let terms: Vec<_> = list_ids(ALL_COURSES, &request)
+        let request = ListRequest::parse(0, "", "term", r#"number = "300""#).unwrap();
+        let terms: Vec<_> = list_ids(None, &request)
             .await
             .into_iter()
             .map(|(term, _)| term)
