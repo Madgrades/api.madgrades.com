@@ -164,7 +164,7 @@ impl instructor_service_server::InstructorService for InstructorService {
 }
 
 /// An instructor as their wire message.
-fn instructor(instructor: instructors::Instructor) -> Result<Instructor, Status> {
+pub(super) fn instructor(instructor: instructors::Instructor) -> Result<Instructor, Status> {
     Ok(Instructor {
         name: names::instructor(&instructor.id),
         display_name: instructor.display_name,

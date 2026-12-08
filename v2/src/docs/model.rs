@@ -654,6 +654,7 @@ mod tests {
                 "CoursePageService",
                 "ExplorePageService",
                 "InstructorService",
+                "InstructorPageService",
                 "SearchPageService",
                 "SubjectService",
                 "VersionService"
@@ -824,7 +825,7 @@ mod tests {
     fn lists_every_method() {
         let api = api();
         let methods: Vec<_> = api.methods().collect();
-        assert_eq!(methods.len(), 21);
+        assert_eq!(methods.len(), 22);
         assert!(methods.contains(&"madgrades.v2.CourseService/GetCourseOfferingGrades"));
         // A page method without a `name` is about what its request filters by.
         let subject = api.resource("subject").unwrap();
@@ -833,6 +834,13 @@ mod tests {
                 .methods
                 .iter()
                 .any(|m| m.grpc == "madgrades.v2.ExplorePageService/ShowExplorePage")
+        );
+        let instructor = api.resource("instructor").unwrap();
+        assert!(
+            instructor
+                .methods
+                .iter()
+                .any(|m| m.grpc == "madgrades.v2.InstructorPageService/ShowInstructorPage")
         );
         for service in &api.services {
             for method in &service.methods {

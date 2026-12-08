@@ -228,7 +228,7 @@ fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCou
 /// the whole course, a fall or spring term it was offered in without grades
 /// (such as the current term) is a gap; summers never have grade reports, so
 /// they're left out unless graded. Leading gaps say nothing and are dropped.
-fn gpa_series(
+pub(super) fn gpa_series(
     course_terms: &[TermCounts],
     instructor_terms: Option<&[TermCounts]>,
 ) -> Result<Vec<GpaPoint>, Status> {
@@ -251,12 +251,12 @@ fn gpa_series(
     Ok(points.split_off(first_graded))
 }
 
-fn page_term(code: i64) -> Result<crate::proto::madgrades::v2::Term, Status> {
+pub(super) fn page_term(code: i64) -> Result<crate::proto::madgrades::v2::Term, Status> {
     wire_term(Term::new(code))
 }
 
 /// Counts as their wire message, or `None` without any A to F grades.
-fn wire_counts(counts: GpaCounts) -> Option<GpaGradeCounts> {
+pub(super) fn wire_counts(counts: GpaCounts) -> Option<GpaGradeCounts> {
     (counts.graded() > 0).then_some(GpaGradeCounts {
         a: counts.a,
         ab: counts.ab,
