@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT term_code AS \"term_code!\" FROM offerings WHERE term_code = ?1 LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "term_code!",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "offerings",
+            "name": "term_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "18168b24e6c7f942044aeac6f6a3844b198efc7abb95d573c931db3974ffe6db"
+}

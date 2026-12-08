@@ -1,0 +1,7 @@
+[env]
+# libsqlite3-sys's bundled SQLite leaves out SQL's math functions, which
+# search ranks with (`ln`), unless they're compiled in.
+LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_MATH_FUNCTIONS"
+
+[alias]
+xtask = "run --package xtask --"

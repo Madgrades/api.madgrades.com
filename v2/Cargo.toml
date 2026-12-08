@@ -1,0 +1,93 @@
+[package]
+name = "madgrades-api"
+version = "0.1.0"
+edition = "2024"
+description = "The Madgrades API's server"
+license = "MIT"
+repository = "https://github.com/Madgrades/api.madgrades.com"
+publish = false
+
+[dependencies]
+arc-swap = "1.9.5"
+askama = "0.16.1"
+axum = "0.8.9"
+axum-extra = { version = "0.12.6", features = ["cookie-signed", "cookie-private"], default-features = false }
+base64 = "0.22.1"
+clap = { version = "4.6.10", features = ["derive"] }
+cookie = { version = "0.18.3", default-features = false }
+csv = "1.4.0"
+flate2 = "1.1.11"
+getrandom = "0.4.4"
+governor = { version = "0.10.4", default-features = false, features = ["std", "dashmap"] }
+jiff = { version = "1.0.3", default-features = false, features = ["std"] }
+moka = { version = "0.12.16", features = ["future"] }
+oauth2 = { version = "5.0.0", default-features = false }
+prost = "0.14.6"
+prost-reflect = { version = "0.16.5", features = ["text-format"] }
+prost-types = "0.14.6"
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls", "stream"] }
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.10.9"
+sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite-bundled"] }
+subtle = "2.6.1"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tonic = "0.14.9"
+tonic-prost = "0.14.9"
+tonic-reflection = "0.14.9"
+tonic-web = "0.14.9"
+tower = { version = "0.5.3", default-features = false }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v7"] }
+
+[build-dependencies]
+prost = "0.14.6"
+prost-types = "0.14.6"
+tonic-prost-build = "0.14.9"
+
+[dev-dependencies]
+googletest = "0.14.4"
+serde_json = "1.0.157"
+tokio = { version = "1.54.1", features = ["io-util", "test-util"] }
+tokio-stream = "0.1.19"
+tower = { version = "0.5.3", features = ["util"] }
+
+[lints]
+workspace = true
+
+[workspace]
+# Repo tooling, run with `cargo xtask`.
+members = ["xtask"]
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# Pedantic lints that are mostly noise in an internal crate.
+doc_markdown = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+module_name_repetitions = "allow"
+# Restriction lints worth having in request paths.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+exit = "warn"
+mem_forget = "warn"
+unwrap_in_result = "warn"
+unused_result_ok = "warn"
+# A module with children is foo.rs next to foo/, never foo/mod.rs.
+mod_module_files = "deny"

@@ -1,0 +1,126 @@
+# Design
+
+The Madgrades API's second version: a Rust server that serves [madgrades-course-db](https://github.com/Madgrades/madgrades-course-db)'s database as the v2 API, over gRPC, and the site at the root of api.madgrades.com where people get API tokens. It's one small binary with no database server or search server to run.
+
+## Data
+
+The server reads two SQLite files, kept apart because they have different owners and lifecycles:
+
+- **`course-db.sqlite`**, the course data, from course-db's latest release. It's public and reproducible, so it's never backed up, and the server opens it read-only and never writes to it.
+- **`api.sqlite`**, the API's own state: accounts and their tokens today, and anything else the API writes later. It's private, written by the server, backed up with `VACUUM INTO` a temporary file that's then renamed, when the server starts and every day after, and changed only through numbered migrations the server applies at startup. Its tables are `STRICT`, with foreign keys on: `accounts` has what every account has, its kind and rate limit, and each kind's details are in its own table, `personal_accounts` or `site_accounts`, which can only refer to an account of that kind. An account's token is a row of `tokens`. An account's ID is a UUIDv7 the server makes, stored as its 16 bytes, so IDs don't reveal how many accounts there are and new rows go at the end of the index, and times are `INTEGER` Unix milliseconds. Check constraints keep IDs at 16 bytes and times at or after 1970, and the server reads them into its own ID and timestamp types.
+
+No query joins the two. A request checks its token against `api.sqlite`, then reads from `course-db.sqlite`.
+
+### Updates
+
+The server keeps course-db's releases in its data directory, the configuration's `course_data.dir`, as `course-db/<tag>.sqlite`. When it starts, it serves the newest release there, or downloads the latest if there's none, and then checks course-db's releases every hour, or as often as `course_data.update_interval` says, with a GitHub token for a higher rate limit if `MADGRADES_GITHUB_TOKEN` is set. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned by `VersionService.GetVersion`.
+
+The server takes calls as soon as it starts, before it has a release, such as while a fresh server downloads its first. Until one opens, every method that reads the data, `GetVersion` included, returns `UNAVAILABLE` with a message to try again in a minute, and the server retries the download every minute. A request that doesn't parse is still `INVALID_ARGUMENT`, since that doesn't depend on the data.
+
+Responses only change when the data does, so the server caches each method's responses in memory, keyed on the method, the encoded request and the version of the release that answered it, up to a fixed size, and clears the cache when the version changes. Errors aren't cached.
+
+## API
+
+The API is defined in Protocol Buffers, in `v2/proto/`, following Google's [API Improvement Proposals](https://aip.dev). The `.proto` files are the API's reference: their comments become the [docs](#docs), madgrades.com generates its client from them, and CI checks them with `buf lint`, Google's `api-linter` and `buf breaking`, so a change that would break clients fails before it merges.
+
+It's served with [gRPC](https://grpc.io), and [gRPC-Web](https://github.com/grpc/grpc-web) for browsers, on the same port as the pages. madgrades.com calls it with a client generated from the `.proto` files by [protobuf-es](https://github.com/bufbuild/protobuf-es) and [connect-es](https://github.com/connectrpc/connect-es)'s gRPC-Web transport. Other clients use any gRPC library, or [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/) and `grpcurl` from a terminal; the server supports gRPC reflection so those need no `.proto` files. Each method still has a `google.api.http` annotation, as the AIPs require, which the docs show as the method's REST equivalent. Errors follow [AIP-193](https://aip.dev/193): a gRPC status with the canonical code and a message:
+
+- `INVALID_ARGUMENT` for a request that doesn't parse: a missing or malformed resource name, a `filter` or `order_by` the method doesn't take, a `page_token` the server didn't return, a negative `page_size`, an empty search `query`, or a BatchGet with no names or more than 100.
+- `NOT_FOUND` for a resource that doesn't exist, with its name in the message, such as `courses/x doesn't exist.`
+- `UNAVAILABLE` before the server has any course data.
+- `INTERNAL` when reading the data fails. The server logs the error, and the message says only that the request failed.
+- `UNAUTHENTICATED`, `PERMISSION_DENIED` and `RESOURCE_EXHAUSTED` from the token check and the rate limits, below.
+
+A request is parsed once, as it arrives: its names into the IDs they name, and a List's `page_size`, `page_token`, `order_by` and `filter` into typed values, whose fields the resource then checks against the ones it has.
+
+### Resources
+
+- `subjects/{subject}`: a subject by its code, e.g. `subjects/266`.
+- `instructors/{instructor}`: an instructor by their ID.
+- `courses/{course}`: a course across terms, with its subjects, number, titles and legacy IDs.
+- `courses/{course}/offerings/{offering}`: a course in one term, with its sections, meetings and instructors. The parent `courses/-` lists every course's offerings.
+- `terms/{term}`: a term by its code, e.g. `terms/1252`.
+
+Each has the standard Get and List methods, and instructors also have BatchGet, so a page can get a course offering's instructors in one request, up to 100 at a time, in the order asked for; if any doesn't exist, the whole call is `NOT_FOUND`. Resources refer to each other by resource name, such as a course's `subjects`. List methods page with `page_size`, 50 by default and at most 100, and `page_token`, and return the `total_size` of the items that match, sort with `order_by` (such as `gpa desc` or `graded desc` for the explore pages, which courses, subjects and instructors carry as `gpa`, `graded` and `grade_reports`), and take a `filter` in a small subset of [AIP-160](https://aip.dev/160), restrictions joined by `AND`: equality on a resource's fields, `:` on its repeated ones, such as `subjects:"subjects/266"`, and, for courses, subjects and instructors, `>=` on `graded` and `average_graded`, so the explore pages can leave out those with few grades. `average_graded` is A to F grades per grade report, as v1's `min_count_avg` was; course-db doesn't store it, so it's `graded` divided by `grade_reports`.
+
+Grades are singletons under the resource they describe: `courses/{course}/grades`, `courses/{course}/offerings/{offering}/grades` and `instructors/{instructor}/grades`. Each has the totals and the distribution by term, section and instructor, with offerings newest term first and instructors most graded first. Their names have the current IDs, even when the request used legacy ones. Counts are `int32`, which holds the largest totals many times over.
+
+### Search
+
+`courses:search`, `subjects:search` and `instructors:search` take a `query` and return results best match first, 20 a page by default and at most 100, from course-db's FTS5 tables. The query rules are course-db's, ported to Rust: word starts match, whole words rank higher, numbers split from words, popular results rank higher, and queries with fewer than 5 results retry with one-typo corrections. The server's search tests are course-db's search tests, ported case by case, so the two rank the same rows the same way.
+
+### Legacy IDs
+
+Every Get accepts a legacy ID in place of a current one and returns the current resource, whose `name` has the current ID. A resource lists its legacy IDs in `legacy_ids`, so madgrades.com can redirect old links.
+
+## Accounts and tokens
+
+Every call to the API's services needs an API token, sent as `authorization: Bearer <token>` metadata, which gRPC-Web sends as a header. `VersionService` and reflection are open. A token identifies who uses the API, and lets one be revoked without affecting anyone else.
+
+People sign in with GitHub at the root of api.madgrades.com to create a token. The server keeps an account's GitHub user ID, login, name and primary verified email, and a SHA-256 hash of its token, never the token itself, so a token is shown once when it's created. Creating a new one replaces it. A token is `mg_` and 256 random bits, so it's recognizable in a leak and can't be guessed.
+
+Sign-in is GitHub's OAuth authorization code flow with PKCE. Who's signed in is kept in a signed, `HttpOnly`, `Secure`, `SameSite=Lax` cookie, which also holds a random CSRF token that the forms to create a token and to sign out must send back.
+
+The token check is a layer over the server's whole router. Everything under `/madgrades.v2.*` needs a token except the paths it lists as public, `VersionService`'s and gRPC reflection's, so a new service needs one without doing anything. It rejects a call with the gRPC status `UNAUTHENTICATED`.
+
+### The site key
+
+madgrades.com calls the API from the browser, so whatever key it sends is public, and no check can prove a call came from the site: a script can copy the key and the `Origin` header. Instead, the site's key is worth no more than a visitor's own access:
+
+- The site key is a token like any other, marked as the site's and allowed only from `https://madgrades.com`. The server rejects it with `PERMISSION_DENIED` when a call's `Origin` is anything else, or missing, so other websites can't use it from their visitors' browsers.
+- It's rate-limited per IP address, at a level that's plenty for one person browsing the site. Someone who copies it into a script gets one visitor's worth of calls.
+
+### Rate limits
+
+Every call counts against a limit, and a call over it is rejected with `RESOURCE_EXHAUSTED` and a `retry-after` saying when to try again:
+
+- The site key is limited per IP address.
+- A personal token is limited per token, from any address, with much more room than the site key. That's what a personal token is for: anyone who wants real volume signs in and gets one, so the API knows who its heavy users are, and one abused token is revoked without affecting anyone else.
+
+Limits are token buckets kept in memory, which is enough for one server. An account's limit is stored with it, so one can be raised without a release. A bucket that has refilled is the same as a new one, so it's dropped, and memory holds only the callers of the last minute or so.
+
+A client's address is its connection's, or, when the server is configured to trust the reverse proxy in front of it, the last address in `X-Forwarded-For`, which the proxy appends; the ones before it are whatever the client sent. An IPv6 client is limited by its `/64`, since one host can usually use any address in it.
+
+The site key's limit is sized for a network, not a person, since a dorm or campus network can put many students behind one address. A page on madgrades.com makes a few calls, and searches wait for typing to pause, so someone browsing all hour makes a few thousand. The site key's bucket holds 200 calls and refills at 5 a second, about 18,000 an hour per address: room for a building of people browsing, while copying the whole dataset through it would take hours. The server logs each address's call rate, so the limit can be set from real traffic.
+
+When madgrades.com is rate-limited, it shows a "Slow down" message that says when it'll try again, from `retry-after`, and retries on its own then, rather than failing the page.
+
+### Accounts from v1
+
+v1's accounts are imported into `api.sqlite`, so nobody has to sign up again. v1 also signs in with GitHub, so each account keeps its GitHub user ID and is the same account when its owner signs in to v2. Its v1 token is imported as a hash, like any other token, so existing keys work on v2 unchanged until their owners create new ones. The `import-v1` command reads an export of v1's `users` and `identities` tables and can run again without creating duplicates, so the last import can happen right before v1 is turned off. A rerun never replaces a token made on v2, or the name and email of someone who has signed in to v2.
+
+The pages at the root, the sign-in page and the API's docs, are rendered on the server from templates.
+
+## Docs
+
+The API's docs are generated from the `.proto` files, so they can't disagree with the API:
+
+- `buf build` writes the protos and their imports as a descriptor set with their source info, which keeps every comment. It's committed, and CI checks it matches the protos. The server embeds it in its binary and generates its Rust types from it.
+- The docs pages walk the descriptor set with [prost-reflect](https://github.com/andrewhickman/prost-reflect): an index at `/docs` of the services and resources, and a page per resource at `/docs/{resource}`, by its singular name such as `/docs/courseOffering`, with its fields, and for each method its full gRPC name, its request fields and its response, each with its comment, a `buf curl` command that calls it, and its REST equivalent from its `google.api.http` annotation. Field behaviors such as `OUTPUT_ONLY` and `IDENTIFIER` are shown next to the fields they mark.
+- Comments are Markdown, as AIP-192 asks, rendered with [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark). An example request and response in a method's comment appears on its page as written.
+
+`api-linter` requires every message, field and method to have a comment, so nothing reaches the docs undocumented.
+
+## Configuration
+
+The server's configuration is a textproto file, a `madgrades.config.v1.Config` message from `v2/proto/madgrades/config/v1/config.proto`, which the `MADGRADES_CONFIG` environment variable names. The server parses it once, when it starts, into one typed configuration: a field the message doesn't have, or a value that isn't valid, stops it with an error that names the field and what it should be. Optional sections are messages, present or absent, such as `backups` with its directory and how many to keep, and the course data's updates are a oneof of an interval or none. Every field has a default for local development, so the server runs with no file at all.
+
+Secrets aren't in the file, so it can be committed and reviewed like code: the GitHub OAuth app's client secret, the cookie key and the GitHub token come from environment variables. Over `https`, the server is in production and refuses to start without sign-in and the cookie key. It also refuses to start while one of the variables the file replaced is set, naming the field that replaced it, rather than run on the defaults.
+
+The configuration's package isn't part of the API: `build.rs` leaves it out of the descriptor set that reflection serves and the docs read.
+
+## Routing
+
+The server owns api.madgrades.com's port, and takes HTTP/1.1 and HTTP/2 on it, including HTTP/2 without TLS as gRPC clients send it locally. It serves the gRPC services under their package path, `/madgrades.v2.*`, and reflection under `/grpc.reflection.*`, each taking gRPC and gRPC-Web, the docs at `/docs`, the pages at the root and `/auth`, and forwards `/v1` unchanged to the Rails app, so both versions run behind one address with no separate proxy. Turning `/v1` off removes the forwarding rule.
+
+## Code
+
+Rust, in `v2/`:
+
+- [tonic](https://github.com/hyperium/tonic) for gRPC, with `tonic-web` for gRPC-Web and `tonic-reflection`, mounted in an [axum](https://github.com/tokio-rs/axum) router that also serves the pages, and [askama](https://github.com/askama-rs/askama) for the pages, checked at compile time.
+- [sqlx](https://github.com/launchbadge/sqlx) with its bundled SQLite, which has FTS5, and its math functions compiled in for search's ranking: a small pool of read-only connections for each `course-db.sqlite` release, and one read-write connection for `api.sqlite`, whose queries are small. Static queries are checked against both schemas when they're compiled, with the offline cache in `.sqlx/`; a List's filters and order, and search, build their SQL from fixed strings with the request's values as bound parameters.
+- [prost](https://github.com/tokio-rs/prost) generates the API's messages from the `.proto` files, and tonic's build step their services.
+- [oauth2](https://github.com/ramosbugs/oauth2-rs) for GitHub sign-in, with [reqwest](https://github.com/seanmonstar/reqwest) on rustls to call GitHub, and axum-extra's signed and encrypted cookies.
+- [governor](https://github.com/boinkor-net/governor) for the rate limits' token buckets, [clap](https://github.com/clap-rs/clap) for the binary's commands, and [csv](https://github.com/BurntSushi/rust-csv) to read v1's exports.
+
+`cargo fmt`, `cargo clippy` with warnings as errors, and a 90% line coverage floor with `cargo llvm-cov`, as course-db has with Kotlin. Tests run against a small slice of a course-db release, `tests/fixtures/course-db.sql`, which `tests/fixtures/make-course-db.py` cuts from a release's `course-db.sqlite`. The server builds into a small Docker image from `v2/`, with a dev container in `.devcontainer/v2/`.

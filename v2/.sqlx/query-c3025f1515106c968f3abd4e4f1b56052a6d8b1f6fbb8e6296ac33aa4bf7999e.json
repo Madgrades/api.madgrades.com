@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "PRAGMA query_only = true",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "c3025f1515106c968f3abd4e4f1b56052a6d8b1f6fbb8e6296ac33aa4bf7999e"
+}

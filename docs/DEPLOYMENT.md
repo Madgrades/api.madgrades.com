@@ -1,0 +1,65 @@
+# Deploying api.madgrades.com
+
+## Environments
+
+- Local: `cd v2 && cargo run`.
+- Production: one VPS behind Cloudflare. It runs
+  the stack with Docker Compose from the Madgrades/dockerfiles repo: v1's
+  Rails app with MariaDB and Elasticsearch. v2 isn't deployed yet.
+
+No staging.
+
+## Secrets
+
+Production's secrets live in the `.env` file next to the Compose file on
+the server, readable only by its user. Never commit them, paste them into
+chats or logs, or keep the only copy in a file.
+
+| Secret | Read by |
+| --- | --- |
+| `GITHUB_KEY`, `GITHUB_SECRET` | v1, GitHub sign-in (v2 reuses the same OAuth app) |
+| `SECRET_KEY_BASE` | v1, Rails sessions |
+| `MYSQL_*` | v1 and MariaDB |
+| `MADGRADES_GITHUB_CLIENT_SECRET` | v2, GitHub sign-in: the same value as `GITHUB_SECRET` (to add with v2) |
+| `MADGRADES_COOKIE_KEY` | v2, its cookies (to add with v2) |
+| `MADGRADES_GITHUB_TOKEN` | v2, checking course-db's releases with a higher rate limit (optional, to add with v2) |
+
+## Configuration
+
+v2 reads its configuration from a textproto file, which the Compose stack
+mounts into its container and names with `MADGRADES_CONFIG`. It holds no
+secrets, so it lives in the Madgrades/dockerfiles repo;
+[v2/config/example.textproto](../v2/config/example.textproto) is a starting
+point, and [v2/CONTRIBUTING.md](../v2/CONTRIBUTING.md#configuration) lists
+the fields. Only the secrets above go in `.env`; v2 refuses to start while one of the `MADGRADES_*` variables the file replaced is set. Without a mounted file, the
+image runs with `v2/config/docker.textproto`: no sign-in, backups or `/v1`.
+
+## Deploying
+
+A GitHub Action in Madgrades/dockerfiles deploys over SSH when its main
+changes. The owner wants deploys to be pulled by the server instead, so
+GitHub has no access to it: #132. Deploying v2 is #131.
+
+- Deploy the server before client code that depends on it.
+- `api.sqlite`'s migrations run when v2 starts.
+- After a deploy, verify on the live system.
+
+## Rolling back
+
+Point the Compose file back at the previous image and `docker compose up -d`.
+
+## Database backups
+
+v2 backs `api.sqlite` up when it starts and daily, to its configuration's `backups.dir`.
+`course-db.sqlite` needs none: it's a public release. v1's MariaDB backups are
+not documented yet.
+
+## Versions
+
+v2's image is `ghcr.io/madgrades/api-v2`, published from `main` as `latest`
+and `sha-<commit>`; the Compose stack pins it by digest. The data's version
+is course-db's release tag, returned by `VersionService.GetVersion`.
+
+## Monitoring and alerts
+
+Logs go to Docker's logs on the server. Monitoring and alerts are not set up yet.

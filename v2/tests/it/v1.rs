@@ -1,0 +1,192 @@
+//! Tests forwarding `/v1` to the v1 server.
+
+use std::net::SocketAddr;
+
+use axum::{
+    Router,
+    extract::Request,
+    http::{HeaderMap, StatusCode, Uri},
+    routing::any,
+};
+use madgrades_api::{AppState, Config};
+use oauth2::url::Url;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+/// Starts a stand-in for v1 that echoes what it received.
+async fn v1() -> SocketAddr {
+    async fn echo(
+        uri: Uri,
+        headers: HeaderMap,
+        request: Request,
+    ) -> (StatusCode, HeaderMap, String) {
+        let body = axum::body::to_bytes(request.into_body(), 1024)
+            .await
+            .unwrap();
+        let mut response = HeaderMap::new();
+        response.insert("x-v1", "yes".parse().unwrap());
+        response.insert("connection", "close".parse().unwrap());
+        let header = |name: &str| {
+            headers
+                .get(name)
+                .map_or("-", |value| value.to_str().unwrap())
+                .to_owned()
+        };
+        (
+            if uri.path() == "/v1/missing" {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            },
+            response,
+            format!(
+                "{} auth={} for={} host={} body={}",
+                uri,
+                header("authorization"),
+                header("x-forwarded-for"),
+                header("x-forwarded-host"),
+                String::from_utf8_lossy(&body)
+            ),
+        )
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(listener, Router::new().fallback(any(echo)))
+            .await
+            .unwrap();
+    });
+    addr
+}
+
+/// Serves the API forwarding to `v1_url`, and returns its address.
+async fn server(v1_url: Option<String>) -> SocketAddr {
+    let config = Config {
+        api_db: ":memory:".into(),
+        v1_url: v1_url.map(|url| Url::parse(&url).unwrap()),
+        ..Config::default()
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let state = AppState::new(&config).await.unwrap();
+    tokio::spawn(madgrades_api::serve(
+        listener,
+        state,
+        std::future::pending(),
+    ));
+    addr
+}
+
+async fn send(addr: SocketAddr, request: &str) -> String {
+    let mut stream = TcpStream::connect(addr).await.unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).await.unwrap();
+    response
+}
+
+#[tokio::test]
+async fn forwards_v1_with_its_path_query_and_headers() {
+    let addr = server(Some(format!("http://{}", v1().await))).await;
+    let response = send(
+        addr,
+        "GET /v1/courses?query=calc&page=2 HTTP/1.1\r\nHost: api.madgrades.com\r\n\
+         Authorization: Token token=abc\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert!(response.contains("x-v1: yes\r\n"), "{response}");
+    assert!(
+        response.ends_with(
+            "/v1/courses?query=calc&page=2 auth=Token token=abc for=127.0.0.1 \
+             host=api.madgrades.com body="
+        ),
+        "{response}"
+    );
+}
+
+#[tokio::test]
+async fn forwards_v1_root_assets_bodies_and_statuses() {
+    let addr = server(Some(format!("http://{}", v1().await))).await;
+    let root = send(
+        addr,
+        "GET /v1 HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(root.contains("\r\n\r\n/v1 auth=-"), "{root}");
+    let asset = send(
+        addr,
+        "GET /assets/app.css HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(asset.contains("/assets/app.css auth=-"), "{asset}");
+    let missing = send(
+        addr,
+        "GET /v1/missing HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        missing.starts_with("HTTP/1.1 404 Not Found\r\n"),
+        "{missing}"
+    );
+    let posted = send(
+        addr,
+        "POST /v1/x HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 10.0.0.1\r\n\
+         Content-Length: 5\r\nConnection: close\r\n\r\nhello",
+    )
+    .await;
+    assert!(
+        posted.ends_with("for=10.0.0.1, 127.0.0.1 host=a body=hello"),
+        "{posted}"
+    );
+}
+
+#[tokio::test]
+async fn v1_unavailable_is_bad_gateway() {
+    // Nothing listens on a port that was just freed.
+    let unused = TcpListener::bind("127.0.0.1:0")
+        .await
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let addr = server(Some(format!("http://{unused}"))).await;
+    let response = send(
+        addr,
+        "GET /v1/terms HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        response.starts_with("HTTP/1.1 502 Bad Gateway\r\n"),
+        "{response}"
+    );
+}
+
+#[tokio::test]
+async fn v1_without_a_url_is_not_served() {
+    let addr = server(None).await;
+    let response = send(
+        addr,
+        "GET /v1/terms HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        response.starts_with("HTTP/1.1 404 Not Found\r\n"),
+        "{response}"
+    );
+}
+
+#[tokio::test]
+async fn too_large_a_body_is_refused() {
+    let addr = server(Some(format!("http://{}", v1().await))).await;
+    let response = send(
+        addr,
+        "POST /v1/x HTTP/1.1\r\nHost: a\r\nContent-Length: 2000000\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"),
+        "{response}"
+    );
+}

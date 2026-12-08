@@ -1,0 +1,86 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.github_id, p.github_login AS \"github_login!\", p.name, p.email,\n               t.created_at AS \"token_created_at?\", a.created_at\n           FROM accounts a\n           JOIN personal_accounts p ON p.account_id = a.id\n           LEFT JOIN tokens t ON t.account_id = a.id\n           WHERE a.id = ?1 AND p.github_login IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "github_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "github_id"
+          }
+        }
+      },
+      {
+        "name": "github_login!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "github_login"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "token_created_at?",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "tokens",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "6fcd7f943c33f5cb01d5a295d45b32ef1e2b841d28e7baefd9c549e9c1602512"
+}

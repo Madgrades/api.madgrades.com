@@ -1,0 +1,105 @@
+# Decisions
+
+Technical and product calls, newest last. Each entry: the decision, the
+reasons, the sources, who made it and when, and the issue. Reverting one is
+a new entry, not an edit.
+
+## Stack
+
+- **v2 in Rust, in this repo next to v1** (owner, 2026-12-07). Why: the
+  bootstrap default for a backend; one small binary that replaces v1's Rails,
+  MariaDB and Elasticsearch. v1 stays in `v1/` until v2 replaces it.
+- **gRPC and gRPC-Web with tonic, not REST/JSON** (owner, 2026-12-07). Why:
+  the bootstrap default contract, one typed contract for madgrades.com and
+  other clients, docs generated from the protos. Alternatives considered:
+  REST with OpenAPI, rejected by the owner.
+- **SQLite, not Postgres** (owner, 2026-12-07). Why: the course data is a
+  read-only file course-db publishes as a release, and accounts are a few
+  small tables, so a database server is cost and upkeep with no benefit. One
+  server process owns both files. Bootstrap allows SQLite for this shape.
+- **sqlx for SQL** (owner, 2026-12-07). Why: the bootstrap default; queries
+  are checked against the schema at compile time, with the offline cache
+  committed.
+- **One VPS with Docker Compose, not Cloud Run** (2026-12-07). Why: the
+  server keeps `api.sqlite` on local disk and holds rate-limit buckets in
+  memory, so it runs as one long-lived instance; the VPS already runs v1.
+  The deployment design is in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Engineering
+
+- **Configuration from environment variables, for now** (2026-12-07). The
+  owner's rule is textproto for configuration; v2 reads a handful of
+  variables today; moving to a textproto file is #126.
+
+- **Queries checked against one dev database with both schemas**
+  (2026-12-07). sqlx's macros check a query against one `DATABASE_URL`, and
+  the server reads two databases, so `cargo xtask dev-db` makes one with
+  `api.sqlite`'s migrations and the course-db fixture's tables, whose names
+  don't collide. CI checks the committed `.sqlx/` cache against it. Source:
+  [sqlx's query macros](https://docs.rs/sqlx/0.9.1/sqlx/macro.query.html).
+  #123.
+- **`VACUUM INTO` for backups, and SQLite's math functions compiled in**
+  (2026-12-07). sqlx has no online backup API; `VACUUM INTO` writes a
+  consistent copy from a live connection. Search ranks with `ln`, which the
+  bundled SQLite has only with `SQLITE_ENABLE_MATH_FUNCTIONS`, set through
+  `LIBSQLITE3_FLAGS` in `v2/.cargo/config.toml`. Sources:
+  [VACUUM INTO](https://sqlite.org/lang_vacuum.html#vacuuminto),
+  [math functions](https://sqlite.org/lang_mathfunc.html). #123.
+- **Account kinds as their own tables** (2026-12-07). `accounts` holds what
+  every account has, and `personal_accounts` and `site_accounts` each refer
+  to it by `(id, kind)`, so a column that applies to one kind can't sit empty
+  on the other; tokens are their own table. #124.
+
+- **The server starts before it has course data** (2026-12-07). On a fresh
+  start it takes calls while it downloads the first course-db release, and
+  the data's methods return `UNAVAILABLE` until the release opens, retrying
+  the download every minute, rather than refusing to start when GitHub is
+  down. The data's version is the release tag in use, so
+  `MADGRADES_DATA_VERSION` is gone. Source:
+  [AIP-193](https://google.aip.dev/193). #130.
+
+- **Configuration from a textproto file, secrets from the environment**
+  (2026-12-07). Replaces "Configuration from environment variables, for
+  now". v2 reads a `madgrades.config.v1.Config` message as textproto from the
+  file `MADGRADES_CONFIG` names, as the owner's rule asks, and parses it once,
+  at startup, into the typed `Config`; unknown fields are errors. The file is
+  found through an environment variable rather than a `--config` flag
+  because every command reads the configuration and `docker compose exec`
+  passes the container's environment but not its entrypoint's arguments, so
+  `site-key create` and `import-v1` find the same file as the server. The
+  GitHub client secret, the cookie key and the GitHub token stay in
+  environment variables, so the file has no secrets and can be committed.
+  The message is in its own package, left out of the API's reflection and
+  docs, and parsed with prost-reflect's `text-format` feature, since
+  prost-reflect was already a dependency. Sources:
+  [text format spec](https://protobuf.dev/reference/protobuf/textformat-spec/),
+  [prost-reflect](https://docs.rs/prost-reflect/0.16.5/prost_reflect/struct.DynamicMessage.html#method.parse_text_format).
+  #126.
+
+- **Account IDs are UUIDv7 in a 16-byte `BLOB`; times are Unix
+  milliseconds in an `INTEGER`** (2026-12-07). `api.sqlite`'s account IDs
+  are UUIDv7s made by the server with `Uuid::now_v7()`, stored as their 16
+  bytes with `CHECK (length(id) = 16)` on `accounts.id` and every column that
+  refers to it. A rowid would reveal how many accounts exist and invite
+  guessing once shown anywhere, and would overlap v1's integer user IDs
+  during the import; v7 is time-ordered, so inserts stay at the end of the
+  index, and 16 bytes is less than half the 36-character text form. Times
+  (`created_at`, `updated_at`) are `INTEGER` Unix milliseconds with
+  `CHECK (... >= 0)`, since SQLite has no date type and a check on a text
+  time can test only its shape, not that it's a real date; an integer
+  compares and sorts as a number. In Rust, `AccountId` wraps `uuid::Uuid` and `time::Timestamp`
+  wraps `jiff::Timestamp`, converted to and from the columns only in the
+  persistence code. Sources:
+  [RFC 9562, UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#section-5.7),
+  [SQLite datatypes](https://sqlite.org/datatype3.html),
+  [STRICT tables](https://sqlite.org/stricttables.html),
+  [jiff](https://docs.rs/jiff/1.0.3/jiff/struct.Timestamp.html). #142, #143.
+
+## Product
+
+- **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's
+  key is public, allowed only from its origin and limited per client
+  address, generously for campus networks; the site shows "Slow down" and
+  retries. Details in [v2/docs/design.md](../v2/docs/design.md#the-site-key).
+- **v1 accounts and tokens are imported** (owner, 2026-12-07), so existing
+  keys keep working on v2.

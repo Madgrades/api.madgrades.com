@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT title AS \"title!\" FROM course_offerings WHERE course_id = ?1 AND title != ''\n           GROUP BY title ORDER BY max(term_code) DESC, title",
+  "describe": {
+    "columns": [
+      {
+        "name": "title!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "title"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "5a36812e12ca5f564d344ea36487dbcd31afef7c403c7b8e5af2cd39ddf87139"
+}

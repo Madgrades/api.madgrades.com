@@ -1,0 +1,84 @@
+syntax = "proto3";
+
+package madgrades.config.v1;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "ConfigProto";
+option java_package = "com.madgrades.config.v1";
+
+// The server's configuration, read as textproto from the file
+// `MADGRADES_CONFIG` names. Every field is optional: one that isn't set takes
+// the default for local development, and with no file at all the server runs
+// on `localhost`. Secrets aren't here: the GitHub OAuth app's client secret,
+// the cookie key and the GitHub token come from the environment.
+message Config {
+  // The address to listen on, such as `0.0.0.0:8080`, the default.
+  optional string listen_address = 1;
+
+  // The URL people reach the server at, `http://localhost:8080` by default.
+  // GitHub sends people back to it after they sign in. When it's `https`, the
+  // server is in production and refuses to start without `github_app` and
+  // the cookie key.
+  optional string base_uri = 2;
+
+  // The path to `api.sqlite`, `api.sqlite` by default, or `:memory:` for a
+  // database that's gone when the server stops.
+  optional string api_db_path = 3;
+
+  // Where to back `api.sqlite` up to. Without it, there are no backups.
+  Backups backups = 4;
+
+  // The GitHub OAuth app people sign in with. Without it, sign-in is off.
+  GitHubApp github_app = 5;
+
+  // Whether the server is behind a reverse proxy that appends the client's
+  // address to `X-Forwarded-For`, `false` by default. When it is, the rate
+  // limits take a client's address from that header's last entry rather than
+  // the connection's.
+  bool trusted_proxy = 6;
+
+  // The URL of the v1 server, such as `http://api-v1:80`, which `/v1` and v1's
+  // assets are forwarded to. Without it, `/v1` isn't served.
+  optional string v1_uri = 7;
+
+  // Where the server keeps course-db's releases, and how often it checks for
+  // new ones.
+  CourseData course_data = 8;
+}
+
+// Backups of `api.sqlite`, taken when the server starts and every day after.
+message Backups {
+  // The directory the backups are in. Required.
+  string dir = 1;
+
+  // How many of the most recent backups to keep, 7 by default. When set, it's
+  // positive.
+  optional int32 kept = 2;
+}
+
+// The GitHub OAuth app people sign in with. Its client secret comes from the
+// `MADGRADES_GITHUB_CLIENT_SECRET` environment variable.
+message GitHubApp {
+  // The app's client ID. Required.
+  string client_id = 1;
+}
+
+// Where the server keeps course-db's releases, and how it checks for new
+// ones. Without `update_interval` or `no_updates`, it checks every hour.
+message CourseData {
+  // The directory the releases are kept in, in its `course-db/` folder,
+  // `data` by default.
+  optional string dir = 1;
+
+  // How the server checks for a new release.
+  oneof updates {
+    // How often to check for a new release. When set, it's positive.
+    google.protobuf.Duration update_interval = 2;
+
+    // Stop checking once the server has a release, as when working offline.
+    google.protobuf.Empty no_updates = 3;
+  }
+}

@@ -1,0 +1,192 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/annotations.proto";
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "SubjectProto";
+option java_package = "com.madgrades.v2";
+
+// Lists and searches the subjects that courses are listed under.
+service SubjectService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Gets a subject by its code.
+  //
+  // ```http
+  // GET /v2/subjects/266
+  // ```
+  //
+  // ```json
+  // {
+  //   "name": "subjects/266",
+  //   "displayName": "COMPUTER SCIENCES",
+  //   "abbreviation": "COMP SCI",
+  //   "graded": 238780,
+  //   "gradeReports": 5049,
+  //   "gpa": 3.266272300862719
+  // }
+  // ```
+  rpc GetSubject(GetSubjectRequest) returns (Subject) {
+    option (google.api.http) = {get: "/v2/{name=subjects/*}"};
+    option (google.api.method_signature) = "name";
+  }
+
+  // Lists the subjects, by code unless `order_by` says otherwise.
+  //
+  // ```http
+  // GET /v2/subjects?orderBy=graded%20desc&pageSize=1
+  // ```
+  //
+  // ```json
+  // {
+  //   "subjects": [
+  //     {
+  //       "name": "subjects/600",
+  //       "displayName": "MATHEMATICS",
+  //       "abbreviation": "MATH",
+  //       "graded": 405078,
+  //       "gradeReports": 8324,
+  //       "gpa": 2.8978838643421763
+  //     }
+  //   ],
+  //   "nextPageToken": "CAE",
+  //   "totalSize": 212
+  // }
+  // ```
+  rpc ListSubjects(ListSubjectsRequest) returns (ListSubjectsResponse) {
+    option (google.api.http) = {get: "/v2/subjects"};
+  }
+
+  // Searches the subjects by their names and abbreviations, best match
+  // first. A subject matches when every word of the query starts a word of
+  // its name or abbreviation.
+  //
+  // ```http
+  // GET /v2/subjects:search?query=comp%20sci
+  // ```
+  //
+  // ```json
+  // {
+  //   "subjects": [
+  //     {
+  //       "name": "subjects/266",
+  //       "displayName": "COMPUTER SCIENCES",
+  //       "abbreviation": "COMP SCI",
+  //       "graded": 238780,
+  //       "gradeReports": 5049,
+  //       "gpa": 3.266272300862719
+  //     }
+  //   ]
+  // }
+  // ```
+  rpc SearchSubjects(SearchSubjectsRequest) returns (SearchSubjectsResponse) {
+    option (google.api.http) = {get: "/v2/subjects:search"};
+  }
+}
+
+// A subject that courses are listed under, such as Computer Sciences. Its ID
+// is the registrar's subject code, such as `266`.
+message Subject {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/Subject"
+    pattern: "subjects/{subject}"
+    singular: "subject"
+    plural: "subjects"
+  };
+
+  // The subject's resource name, such as `subjects/266`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The subject's current name, such as `COMPUTER SCIENCES`.
+  string display_name = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The subject's current abbreviation, such as `COMP SCI`, which course
+  // listings show before the course's number.
+  string abbreviation = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many A to F grades were given in the subject's courses, the grades
+  // that count toward a GPA.
+  int32 graded = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many grade reports with grades the subject has, one per section
+  // number of each course offering. `graded / grade_reports` is the average
+  // class size.
+  int32 grade_reports = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The average of the A to F grades given in the subject's courses, on
+  // UW–Madison's 4-point scale, or unset if none were given.
+  optional double gpa = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The request message for `GetSubject`.
+message GetSubjectRequest {
+  // The resource name of the subject to get, such as `subjects/266`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Subject"}
+  ];
+}
+
+// The request message for `ListSubjects`.
+message ListSubjectsRequest {
+  // The most subjects to return. The server returns at most 100, and 50 if
+  // this is unset or 0.
+  int32 page_size = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // A `next_page_token` from an earlier `ListSubjects` call, to get the page
+  // after it. All other parameters must match the earlier call's.
+  string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Which subjects to return, in the [AIP-160](https://aip.dev/160) syntax
+  // with restrictions joined by `AND`: equality on `abbreviation`, and `>=`
+  // on `graded`, at least that many A to F grades in all, and on
+  // `average_graded`, at least that many per grade report on average.
+  // For example, `abbreviation = "COMP SCI"`, or
+  // `graded >= 1000 AND average_graded >= 20` for the explore page.
+  string filter = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // How to sort the subjects, as a comma-separated list of `name`, `gpa` and
+  // `graded`, each followed by `desc` to sort it descending. For example,
+  // `gpa desc`. The default is `name`, by code.
+  string order_by = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The response message for `ListSubjects`.
+message ListSubjectsResponse {
+  // The page of subjects.
+  repeated Subject subjects = 1;
+
+  // A token to get the next page with, or empty on the last page.
+  string next_page_token = 2;
+
+  // How many subjects match the filter, across all pages.
+  int32 total_size = 3;
+}
+
+// The request message for `SearchSubjects`.
+message SearchSubjectsRequest {
+  // The words to search for, such as `comp sci`.
+  string query = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // The most subjects to return. The server returns at most 100, and 20 if
+  // this is unset or 0.
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // A `next_page_token` from an earlier `SearchSubjects` call, to get the page
+  // after it. All other parameters must match the earlier call's.
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The response message for `SearchSubjects`.
+message SearchSubjectsResponse {
+  // The page of subjects that match the query, best match first.
+  repeated Subject subjects = 1;
+
+  // A token to get the next page with, or empty on the last page.
+  string next_page_token = 2;
+}

@@ -1,0 +1,15 @@
+version: v2
+deps:
+  - buf.build/googleapis/googleapis
+lint:
+  use:
+    - STANDARD
+  except:
+    # AIP-131 has Get methods return the resource itself, and AIP-136 lets
+    # methods share request and response types, so these naming rules from
+    # buf's own style don't apply.
+    - RPC_REQUEST_RESPONSE_UNIQUE
+    - RPC_RESPONSE_STANDARD_NAME
+breaking:
+  use:
+    - FILE

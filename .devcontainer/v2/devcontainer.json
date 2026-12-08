@@ -1,0 +1,20 @@
+{
+  "name": "Madgrades API v2",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace/v2",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "bufbuild.vscode-buf",
+        "rust-lang.rust-analyzer"
+      ]
+    }
+  },
+  "forwardPorts": [
+    8080
+  ],
+  "postCreateCommand": "rustup toolchain install"
+}

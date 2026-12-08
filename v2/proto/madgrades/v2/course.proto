@@ -1,0 +1,550 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/annotations.proto";
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/type/dayofweek.proto";
+import "google/type/timeofday.proto";
+import "madgrades/v2/grades.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "CourseProto";
+option java_package = "com.madgrades.v2";
+
+// Lists and searches courses, their offerings in each term, and their grades.
+service CourseService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Gets a course by its ID. The ID may be a legacy ID, and the course
+  // returned has its current one.
+  //
+  // ```http
+  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a
+  // ```
+  //
+  // ```json
+  // {
+  //   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a",
+  //   "number": "577",
+  //   "subjects": ["subjects/266"],
+  //   "title": "Introduction to Algorithms",
+  //   "titles": ["Introduction to Algorithms"],
+  //   "legacyIds": ["1f36cc02-0eee-3fcf-be09-1ad17aecf83c"],
+  //   "graded": 11070,
+  //   "gradeReports": 105,
+  //   "gpa": 3.094308943089431
+  // }
+  // ```
+  rpc GetCourse(GetCourseRequest) returns (Course) {
+    option (google.api.http) = {get: "/v2/{name=courses/*}"};
+    option (google.api.method_signature) = "name";
+  }
+
+  // Lists the courses, by ID unless `order_by` says otherwise.
+  //
+  // ```http
+  // GET /v2/courses?filter=subjects:%22subjects/266%22&orderBy=gpa%20desc&pageSize=1
+  // ```
+  //
+  // ```json
+  // {
+  //   "courses": [
+  //     {
+  //       "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a",
+  //       "number": "577",
+  //       "subjects": ["subjects/266"],
+  //       "title": "Introduction to Algorithms",
+  //       "titles": ["Introduction to Algorithms"],
+  //       "legacyIds": ["1f36cc02-0eee-3fcf-be09-1ad17aecf83c"],
+  //       "graded": 11070,
+  //       "gradeReports": 105,
+  //       "gpa": 3.094308943089431
+  //     }
+  //   ],
+  //   "nextPageToken": "CAE",
+  //   "totalSize": 177
+  // }
+  // ```
+  rpc ListCourses(ListCoursesRequest) returns (ListCoursesResponse) {
+    option (google.api.http) = {get: "/v2/courses"};
+  }
+
+  // Searches the courses by their numbers, subjects and titles, best match
+  // first. A course matches when any word of the query starts a word of its
+  // number, its subjects' names or abbreviations, or its titles. Its number
+  // counts most, then its subjects, then its titles, and among similar
+  // matches, courses that gave more grades rank higher.
+  //
+  // ```http
+  // GET /v2/courses:search?query=cs%20577
+  // ```
+  //
+  // ```json
+  // {
+  //   "courses": [
+  //     {
+  //       "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a",
+  //       "number": "577",
+  //       "subjects": ["subjects/266"],
+  //       "title": "Introduction to Algorithms",
+  //       "titles": ["Introduction to Algorithms"],
+  //       "legacyIds": ["1f36cc02-0eee-3fcf-be09-1ad17aecf83c"],
+  //       "graded": 11070,
+  //       "gradeReports": 105,
+  //       "gpa": 3.094308943089431
+  //     }
+  //   ],
+  //   "nextPageToken": "CAE"
+  // }
+  // ```
+  rpc SearchCourses(SearchCoursesRequest) returns (SearchCoursesResponse) {
+    option (google.api.http) = {get: "/v2/courses:search"};
+  }
+
+  // Gets the grades given in a course, in total, in each of its offerings
+  // and by each of its instructors.
+  //
+  // ```http
+  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades
+  // ```
+  //
+  // ```json
+  // {
+  //   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades",
+  //   "distribution": {"aCount": 3409, "abCount": 1683, "bCount": 2825, "bcCount": 1423, "cCount": 1129, "dCount": 437, "fCount": 164, "sCount": 77, "uCount": 10, "iCount": 44, "nwCount": 7, "nrCount": 14, "otherCount": 2, "graded": 11070, "gpa": 3.094308943089431},
+  //   "courseOfferings": [
+  //     {
+  //       "courseOffering": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
+  //       "term": "terms/1252",
+  //       "distribution": {"aCount": 127, "abCount": 76, "bCount": 108, "bcCount": 63, "cCount": 103, "dCount": 53, "fCount": 7, "iCount": 4, "nrCount": 1, "graded": 537, "gpa": 2.8203},
+  //       "sections": [
+  //         {
+  //           "section": "001",
+  //           "instructors": ["instructors/0006043085"],
+  //           "distribution": {"aCount": 41, "abCount": 38, "bCount": 51, "bcCount": 25, "cCount": 45, "dCount": 31, "fCount": 1, "iCount": 1, "nrCount": 1, "graded": 232, "gpa": 2.7306}
+  //         }
+  //       ]
+  //     }
+  //   ],
+  //   "instructors": [
+  //     {
+  //       "instructor": "instructors/0006043085",
+  //       "distribution": {"aCount": 967, "abCount": 614, "bCount": 938, "bcCount": 544, "cCount": 453, "dCount": 299, "fCount": 70, "sCount": 2, "uCount": 5, "iCount": 35, "nrCount": 5, "graded": 3885, "gpa": 2.9333}
+  //     }
+  //   ]
+  // }
+  // ```
+  rpc GetCourseGrades(GetCourseGradesRequest) returns (CourseGrades) {
+    option (google.api.http) = {get: "/v2/{name=courses/*/grades}"};
+    option (google.api.method_signature) = "name";
+  }
+
+  // Gets a course offering by its ID. Either ID may be a legacy ID, and the
+  // course offering returned has its current ones.
+  //
+  // ```http
+  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94
+  // ```
+  //
+  // ```json
+  // {
+  //   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
+  //   "term": "terms/1252",
+  //   "number": "577",
+  //   "subjects": ["subjects/266"],
+  //   "title": "Introduction to Algorithms",
+  //   "sections": [
+  //     {
+  //       "component": "LEC",
+  //       "number": "001",
+  //       "session": "A1",
+  //       "enrollment": 240,
+  //       "meetings": [
+  //         {
+  //           "startTime": {"hours": 9, "minutes": 30},
+  //           "endTime": {"hours": 10, "minutes": 45},
+  //           "days": ["TUESDAY", "THURSDAY"],
+  //           "facility": "0060 1220"
+  //         }
+  //       ],
+  //       "instructors": ["instructors/0006043085"]
+  //     }
+  //   ]
+  // }
+  // ```
+  rpc GetCourseOffering(GetCourseOfferingRequest) returns (CourseOffering) {
+    option (google.api.http) = {get: "/v2/{name=courses/*/offerings/*}"};
+    option (google.api.method_signature) = "name";
+  }
+
+  // Lists a course's offerings, newest term first unless `order_by` says
+  // otherwise. The parent `courses/-` lists every course's offerings, such as
+  // with the filter `term = "terms/1252"` for every course offered in a term.
+  //
+  // ```http
+  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings?pageSize=1
+  // ```
+  //
+  // ```json
+  // {
+  //   "courseOfferings": [
+  //     {
+  //       "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
+  //       "term": "terms/1252",
+  //       "number": "577",
+  //       "subjects": ["subjects/266"],
+  //       "title": "Introduction to Algorithms",
+  //       "sections": [
+  //         {
+  //           "component": "DIS",
+  //           "number": "311",
+  //           "session": "A1",
+  //           "enrollment": 32,
+  //           "meetings": [
+  //             {
+  //               "startTime": {"hours": 8, "minutes": 50},
+  //               "endTime": {"hours": 9, "minutes": 40},
+  //               "days": ["WEDNESDAY"],
+  //               "facility": "0402 0119"
+  //             }
+  //           ],
+  //           "instructors": ["instructors/0006043085", "instructors/0006263901"]
+  //         }
+  //       ]
+  //     }
+  //   ],
+  //   "nextPageToken": "CAE",
+  //   "totalSize": 66
+  // }
+  // ```
+  rpc ListCourseOfferings(ListCourseOfferingsRequest) returns (ListCourseOfferingsResponse) {
+    option (google.api.http) = {get: "/v2/{parent=courses/*}/offerings"};
+    option (google.api.method_signature) = "parent";
+  }
+
+  // Gets the grades given in a course offering, in total, in each of its
+  // sections and by each of its instructors.
+  //
+  // ```http
+  // GET /v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades
+  // ```
+  //
+  // ```json
+  // {
+  //   "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades",
+  //   "distribution": {"aCount": 127, "abCount": 76, "bCount": 108, "bcCount": 63, "cCount": 103, "dCount": 53, "fCount": 7, "iCount": 4, "nrCount": 1, "graded": 537, "gpa": 2.8203},
+  //   "sections": [
+  //     {
+  //       "section": "001",
+  //       "instructors": ["instructors/0006043085"],
+  //       "distribution": {"aCount": 41, "abCount": 38, "bCount": 51, "bcCount": 25, "cCount": 45, "dCount": 31, "fCount": 1, "iCount": 1, "nrCount": 1, "graded": 232, "gpa": 2.7306}
+  //     }
+  //   ],
+  //   "instructors": [
+  //     {
+  //       "instructor": "instructors/0006043085",
+  //       "distribution": {"aCount": 101, "abCount": 68, "bCount": 95, "bcCount": 56, "cCount": 95, "dCount": 45, "fCount": 4, "iCount": 4, "nrCount": 1, "graded": 464, "gpa": 2.806}
+  //     }
+  //   ]
+  // }
+  // ```
+  rpc GetCourseOfferingGrades(GetCourseOfferingGradesRequest) returns (CourseOfferingGrades) {
+    option (google.api.http) = {get: "/v2/{name=courses/*/offerings/*/grades}"};
+    option (google.api.method_signature) = "name";
+  }
+}
+
+// A course across the terms it was offered in: the course offerings that
+// share a subject and number. Cross-listed courses are one course, listed
+// under each of their subjects. Its ID is a UUID computed from the data.
+message Course {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/Course"
+    pattern: "courses/{course}"
+    singular: "course"
+    plural: "courses"
+  };
+
+  // The course's resource name, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The course's number, such as `577`, the same under each of its subjects.
+  string number = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The resource names of the subjects the course is listed under, such as
+  // `subjects/266`, by code.
+  repeated string subjects = 3 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Subject"}
+  ];
+
+  // The course's title in its latest offering with one, such as
+  // `Introduction to Algorithms`.
+  string title = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Every title the course has had, newest first, each once.
+  repeated string titles = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // IDs the course had before, which the API still accepts in its place.
+  // A link to `courses/{legacy_id}` can redirect to this course.
+  repeated string legacy_ids = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many A to F grades were given in the course, the grades that count
+  // toward a GPA.
+  int32 graded = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many grade reports with grades the course has, one per section number
+  // of each offering. `graded / grade_reports` is the average class size.
+  int32 grade_reports = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The average of the A to F grades given in the course, on UW–Madison's
+  // 4-point scale, or unset if none were given.
+  optional double gpa = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A course in one term, under all of its cross-listed subjects. Its ID is a
+// UUID computed from its term, number and subjects.
+message CourseOffering {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/CourseOffering"
+    pattern: "courses/{course}/offerings/{offering}"
+    singular: "courseOffering"
+    plural: "courseOfferings"
+  };
+
+  // A section of a course offering: a lecture, lab, discussion or other
+  // component, at its own times.
+  message Section {
+    // The section's component, such as `LEC` for a lecture, `LAB` for a lab
+    // or `DIS` for a discussion.
+    string component = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // The section's number, such as `001`.
+    string number = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // The session the section runs in, such as `A1` for the whole term.
+    string session = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // How many students enrolled in the section, or unset if the registrar
+    // didn't report it.
+    optional int32 enrollment = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // When and where the section meets.
+    repeated Meeting meetings = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // The resource names of the section's instructors, such as
+    // `instructors/0006043085`.
+    repeated string instructors = 6 [
+      (google.api.field_behavior) = OUTPUT_ONLY,
+      (google.api.resource_reference) = {type: "api.madgrades.com/Instructor"}
+    ];
+  }
+
+  // A time and place a section meets every week.
+  message Meeting {
+    // When a meeting starts and ends, in Madison's time zone.
+    message Times {
+      // The time the meeting starts.
+      google.type.TimeOfDay start_time = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+      // The time the meeting ends.
+      google.type.TimeOfDay end_time = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+    }
+
+    // When the meeting starts and ends, or unset if it has no set times. A
+    // meeting has both times or neither.
+    Times times = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // The days of the week the meeting is on, Monday first.
+    repeated google.type.DayOfWeek days = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // The registrar's code for where the meeting is, its building's number
+    // and room, such as `0060 1220`, or empty if it has no set place.
+    string facility = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    reserved 1, 2;
+    reserved "start_time", "end_time";
+  }
+
+  // The course offering's resource name, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The resource name of the term the course was offered in, such as
+  // `terms/1252`.
+  string term = 2 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Term"}
+  ];
+
+  // The course's number in the term, such as `577`.
+  string number = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The resource names of the subjects the course was listed under in the
+  // term, such as `subjects/266`, by code.
+  repeated string subjects = 4 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Subject"}
+  ];
+
+  // The course's title in the term, such as `Introduction to Algorithms`, or
+  // empty if the registrar didn't report one.
+  string title = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The course offering's sections, by component and number.
+  repeated Section sections = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // IDs the course offering had before, which the API still accepts in its
+  // place. A link to `courses/{course}/offerings/{legacy_id}` can redirect to
+  // this course offering.
+  repeated string legacy_ids = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The request message for `GetCourse`.
+message GetCourseRequest {
+  // The resource name of the course to get, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`. The ID may be a legacy
+  // ID.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Course"}
+  ];
+}
+
+// The request message for `ListCourses`.
+message ListCoursesRequest {
+  // The most courses to return. The server returns at most 100, and 50 if
+  // this is unset or 0.
+  int32 page_size = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // A `next_page_token` from an earlier `ListCourses` call, to get the page
+  // after it. All other parameters must match the earlier call's.
+  string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Which courses to return, in the [AIP-160](https://aip.dev/160) syntax
+  // with restrictions joined by `AND`: equality on `number`, `:` (has) on
+  // `subjects`, and `>=` on `graded`, at least that many A to F grades in
+  // all, and on `average_graded`, at least that many per grade report on
+  // average. For example, `subjects:"subjects/266" AND number = "577"`, or
+  // `graded >= 1000 AND average_graded >= 20` for the explore page.
+  string filter = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // How to sort the courses, as a comma-separated list of `name`, `gpa` and
+  // `graded`, each followed by `desc` to sort it descending. For example,
+  // `gpa desc`. The default is `name`, by ID.
+  string order_by = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The response message for `ListCourses`.
+message ListCoursesResponse {
+  // The page of courses.
+  repeated Course courses = 1;
+
+  // A token to get the next page with, or empty on the last page.
+  string next_page_token = 2;
+
+  // How many courses match the filter, across all pages.
+  int32 total_size = 3;
+}
+
+// The request message for `SearchCourses`.
+message SearchCoursesRequest {
+  // The words to search for, such as `cs 577` or `algorithms`.
+  string query = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // The most courses to return. The server returns at most 100, and 20 if
+  // this is unset or 0.
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // A `next_page_token` from an earlier `SearchCourses` call, to get the page
+  // after it. All other parameters must match the earlier call's.
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The response message for `SearchCourses`.
+message SearchCoursesResponse {
+  // The page of courses that match the query, best match first.
+  repeated Course courses = 1;
+
+  // A token to get the next page with, or empty on the last page.
+  string next_page_token = 2;
+}
+
+// The request message for `GetCourseGrades`.
+message GetCourseGradesRequest {
+  // The resource name of the course's grades, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades`. The course's ID
+  // may be a legacy ID.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/CourseGrades"}
+  ];
+}
+
+// The request message for `GetCourseOffering`.
+message GetCourseOfferingRequest {
+  // The resource name of the course offering to get, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94`.
+  // Either ID may be a legacy ID.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/CourseOffering"}
+  ];
+}
+
+// The request message for `ListCourseOfferings`.
+message ListCourseOfferingsRequest {
+  // The resource name of the course whose offerings to list, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`, or `courses/-` for every
+  // course's.
+  string parent = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Course"}
+  ];
+
+  // The most course offerings to return. The server returns at most 100, and
+  // 50 if this is unset or 0.
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // A `next_page_token` from an earlier `ListCourseOfferings` call, to get the
+  // page after it. All other parameters must match the earlier call's.
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // Which course offerings to return, in the [AIP-160](https://aip.dev/160)
+  // syntax with restrictions joined by `AND`: equality on `term` and `number`,
+  // and `:` (has) on `subjects`. For example,
+  // `term = "terms/1252" AND subjects:"subjects/266"`.
+  string filter = 4 [(google.api.field_behavior) = OPTIONAL];
+
+  // How to sort the course offerings, as a comma-separated list of `term` and
+  // `name`, each followed by `desc` to sort it descending. The default is
+  // `term desc, name`, newest first.
+  string order_by = 5 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The response message for `ListCourseOfferings`.
+message ListCourseOfferingsResponse {
+  // The page of course offerings.
+  repeated CourseOffering course_offerings = 1;
+
+  // A token to get the next page with, or empty on the last page.
+  string next_page_token = 2;
+
+  // How many course offerings match the filter, across all pages.
+  int32 total_size = 3;
+}
+
+// The request message for `GetCourseOfferingGrades`.
+message GetCourseOfferingGradesRequest {
+  // The resource name of the course offering's grades, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94/grades`.
+  // Either ID may be a legacy ID.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/CourseOfferingGrades"}
+  ];
+}

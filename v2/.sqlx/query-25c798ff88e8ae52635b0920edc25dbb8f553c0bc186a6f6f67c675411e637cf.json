@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE site_accounts SET allowed_origin = 'https://madgrades.com/x'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "25c798ff88e8ae52635b0920edc25dbb8f553c0bc186a6f6f67c675411e637cf"
+}
