@@ -25,6 +25,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header, uri::Authority},
     middleware::{self, Next},
     response::{IntoResponse, Response},
+    serve::ListenerExt as _,
 };
 use tokio::net::TcpListener;
 
@@ -195,6 +196,14 @@ pub async fn serve(
     let limits = tokio::spawn(Arc::clone(&state.limits).run());
     let last_used = tokio::spawn(state.accounts.clone().run_last_used());
     let accounts = state.accounts.clone();
+    // Without TCP_NODELAY, a response's last small write waits for the
+    // client's delayed ACK, about 40 ms, which made some calls 20 times
+    // slower than their work.
+    let listener = listener.tap_io(|stream| {
+        if let Err(error) = stream.set_nodelay(true) {
+            tracing::warn!(%error, "failed to set TCP_NODELAY on a connection");
+        }
+    });
     let served = axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<SocketAddr>(),
