@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use sqlx::FromRow;
 
 use super::{
-    GradeTotals, ids_json, in_order,
+    GradeTotals, ids_json, in_order, is_code,
     list::{
         AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
         Value, subject, text,
@@ -22,6 +22,8 @@ pub struct Instructor {
     pub display_name: String,
     /// The totals of the grades of the sections they taught.
     pub grades: GradeTotals,
+    /// The instructor's short code, which their URL uses.
+    pub code: String,
 }
 
 /// A row of [`SELECT`].
@@ -32,6 +34,7 @@ struct Row {
     graded: i64,
     grade_reports: i64,
     gpa: Option<f64>,
+    code: String,
 }
 
 impl From<Row> for Instructor {
@@ -39,6 +42,7 @@ impl From<Row> for Instructor {
         Self {
             id: row.id,
             display_name: row.display_name,
+            code: row.code,
             grades: GradeTotals {
                 graded: row.graded,
                 grade_reports: row.grade_reports,
@@ -54,7 +58,8 @@ impl From<Row> for Instructor {
 /// `i` until it reads the page's rows, and [`COUNT`] counts the same rows.
 const SELECT: &str = "SELECT g.instructor_id AS id, coalesce(i.name, '') AS display_name, \
     g.graded AS graded, g.grade_reports AS grade_reports, \
-    g.gpa AS gpa FROM instructor_grades g LEFT JOIN instructors i USING (instructor_id)";
+    g.gpa AS gpa, coalesce(i.code, '') AS code \
+    FROM instructor_grades g LEFT JOIN instructors i USING (instructor_id)";
 
 /// [`SELECT`]'s rows, to count.
 const COUNT: &str = "SELECT 1 FROM instructor_grades g";
@@ -89,18 +94,40 @@ const FILTERS: &[FilterField] = &[
     AVERAGE_GRADED,
 ];
 
-/// Gets the instructor with `id`.
+/// The ID of the instructor with `id`, which may be their code. An ID is
+/// returned as it is, and found or not by the read that uses it.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if `id` is a code no instructor has.
+pub(crate) async fn resolve(db: &Database, id: &str) -> Result<String> {
+    if !is_code(id) {
+        return Ok(id.to_owned());
+    }
+    sqlx::query_scalar!(
+        r#"SELECT instructor_id AS "instructor_id!" FROM instructors WHERE code = ?1"#,
+        id
+    )
+    .fetch_optional(db.pool())
+    .await?
+    .ok_or_else(|| Error::NotFound(format!("instructors/{id} doesn't exist.")))
+}
+
+/// Gets the instructor with `id`, which may be their code.
 ///
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such instructor.
 pub async fn get(db: &Database, id: &str) -> Result<Instructor> {
+    let asked = id;
+    let id = &resolve(db, asked).await?;
     // [`SELECT`] with the macros' type overrides.
     let row = sqlx::query_as!(
         Row,
         r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
                coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
+               coalesce(i.code, '') AS "code!: String"
            FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)
            WHERE i.instructor_id = ?1"#,
         id
@@ -108,7 +135,7 @@ pub async fn get(db: &Database, id: &str) -> Result<Instructor> {
     .fetch_optional(db.pool())
     .await?;
     row.map(Instructor::from)
-        .ok_or_else(|| Error::NotFound(format!("instructors/{id} doesn't exist.")))
+        .ok_or_else(|| Error::NotFound(format!("instructors/{asked} doesn't exist.")))
 }
 
 /// Gets the instructors with `ids`, in their order.
@@ -142,7 +169,8 @@ async fn found(db: &Database, ids: &[impl AsRef<str>]) -> Result<HashMap<String,
         Row,
         r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
                coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
+               coalesce(i.code, '') AS "code!: String"
            FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)
            WHERE i.instructor_id IN (SELECT value FROM json_each(?1))"#,
         json
@@ -275,5 +303,15 @@ mod tests {
         assert!(
             matches!(error, Error::InvalidArgument(m) if m == r#"filter's subjects can't be "courses/1"."#)
         );
+    }
+
+    #[tokio::test]
+    async fn gets_an_instructor_by_their_code() {
+        let db = database().await;
+        let instructor = get(&db, "ovaq").await.unwrap();
+        assert_eq!(instructor.id, "0003467904");
+        assert_eq!(instructor.code, "ovaq");
+        let error = get(&db, "zzzz").await.unwrap_err();
+        assert!(matches!(error, Error::NotFound(m) if m == "instructors/zzzz doesn't exist."));
     }
 }

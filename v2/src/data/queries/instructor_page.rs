@@ -65,13 +65,15 @@ struct CourseRow {
     last_term_code: i64,
 }
 
-/// Reads the instructor with `id` for their page. The reads run at once,
-/// and then the courses they name are read in one batch.
+/// Reads the instructor with `id`, which may be their code, for their page.
+/// The reads run at once, and then the courses they name are read in one
+/// batch.
 ///
 /// # Errors
 ///
 /// Returns [`crate::data::Error::NotFound`] if there's no such instructor.
 pub async fn read(db: &Database, id: &str) -> Result<InstructorPageRows> {
+    let id = &instructors::resolve(db, id).await?;
     let (instructor, total, terms, course_rows) = tokio::try_join!(
         instructors::get(db, id),
         total(db, id),

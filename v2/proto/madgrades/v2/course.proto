@@ -17,8 +17,9 @@ option java_package = "com.madgrades.v2";
 service CourseService {
   option (google.api.default_host) = "api.madgrades.com";
 
-  // Gets a course by its ID. The ID may be a legacy ID, and the course
-  // returned has its current one.
+  // Gets a course by its ID. The ID may be a legacy ID or the course's
+  // code, current or retired, and the course returned has its current ID
+  // and code.
   //
   // Request to `madgrades.v2.CourseService/GetCourse`:
   //
@@ -71,6 +72,35 @@ service CourseService {
   // total_size: 177
   // ```
   rpc ListCourses(ListCoursesRequest) returns (ListCoursesResponse) {}
+
+  // Resolves a listing, a subject and number such as `PSYCH 202`, to the
+  // course listed that way. A listing is a course's under any of its
+  // subjects, in any term; when the number was reused, it's the course
+  // listed that way most recently.
+  //
+  // Request to `madgrades.v2.CourseService/ResolveCourseListing`:
+  //
+  // ```textproto
+  // listing: "comp sci 577"
+  // ```
+  //
+  // Response, a `madgrades.v2.ResolveCourseListingResponse`:
+  //
+  // ```textproto
+  // course {
+  //   name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"
+  //   number: "577"
+  //   subjects: "subjects/266"
+  //   title: "Introduction to Algorithms"
+  //   titles: "Introduction to Algorithms"
+  //   legacy_ids: "1f36cc02-0eee-3fcf-be09-1ad17aecf83c"
+  //   graded: 11070
+  //   grade_reports: 105
+  //   gpa: 3.094308943089431
+  //   code: "gxsj"
+  // }
+  // ```
+  rpc ResolveCourseListing(ResolveCourseListingRequest) returns (ResolveCourseListingResponse) {}
 
   // Searches the courses by their numbers, subjects and titles, best match
   // first unless sorted by number, within a filter like `ListCourses`'. A
@@ -261,7 +291,8 @@ message Course {
   };
 
   // The course's resource name, such as
-  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`.
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`. Its code, current or
+  // retired, works in place of its ID too, as in `courses/gxsj`.
   string name = 1 [(google.api.field_behavior) = IDENTIFIER];
 
   // The course's number, such as `577`, the same under each of its subjects.
@@ -299,6 +330,12 @@ message Course {
   // The average of the A to F grades given in the course, on UW–Madison's
   // 4-point scale, or unset if none were given.
   optional double gpa = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The course's short code, such as `gxsj`: 4 or more lowercase
+  // letters, given once and never changed or reused, which madgrades.com's
+  // course URLs use. A course whose ID was replaced keeps its code, and a
+  // retired code still leads to its course.
+  string code = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // A course in one term, under all of its cross-listed subjects. Its ID is a
@@ -405,11 +442,25 @@ message CourseOffering {
 message GetCourseRequest {
   // The resource name of the course to get, such as
   // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`. The ID may be a legacy
-  // ID.
+  // ID or a code, current or retired, as in `courses/gxsj`.
   string name = 1 [
     (google.api.field_behavior) = REQUIRED,
     (google.api.resource_reference) = {type: "api.madgrades.com/Course"}
   ];
+}
+
+// The request message for `ResolveCourseListing`.
+message ResolveCourseListingRequest {
+  // A subject's abbreviation and a course number, such as `COMP SCI 577`.
+  // Case, spaces, dashes and `&` don't matter, so `comp-sci-577` and
+  // `compsci577` are the same listing.
+  string listing = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// The response message for `ResolveCourseListing`.
+message ResolveCourseListingResponse {
+  // The course listed that way most recently, with its current ID and code.
+  Course course = 1;
 }
 
 // The request message for `ListCourses`.

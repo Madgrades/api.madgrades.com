@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT course_id AS \"course_id!\" FROM course_codes WHERE code = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_codes",
+            "name": "course_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b4161a33204e727ebf30a44021543bfe4c55aee5386ef8bcc359d12159782854"
+}

@@ -131,6 +131,10 @@ message ExploreRow {
 
   // The GPA, unset without A to F grades.
   optional double gpa = 6;
+
+  // A course's or instructor's short code, such as `gxsj`, which their
+  // pages' URLs use; empty for subjects.
+  string code = 7;
 }
 
 // A picked filter's choice, as its chip shows it.

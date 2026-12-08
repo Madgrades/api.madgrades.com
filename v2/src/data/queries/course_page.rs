@@ -95,6 +95,9 @@ pub struct CoursePageRows {
     /// The instructors credited in the asked-for term, by ID: none when no
     /// term was asked for.
     pub term_instructors: Vec<String>,
+    /// The subject codes of the course's listings in its latest term, the
+    /// one most students took first.
+    pub latest_subjects: Vec<String>,
 }
 
 /// A row of counts in a term, as the `*_terms` views hold them.
@@ -126,9 +129,9 @@ impl From<CountsRow> for TermCounts {
     }
 }
 
-/// Reads the course with `id`, which may be a legacy ID, for its page, with
-/// `instructor`'s terms and `term`'s instructors when they're given. After
-/// the ID resolves, the reads run at once.
+/// Reads the course with `id`, which may be a legacy ID or a code, for its
+/// page, with `instructor`'s terms and `term`'s instructors when they're
+/// given. After the ID resolves, the reads run at once.
 ///
 /// # Errors
 ///
@@ -141,14 +144,16 @@ pub async fn read(
 ) -> Result<CoursePageRows> {
     let current = courses::resolve(db, id).await?;
     let current = current.as_str();
-    let (course, total, terms, instructors, instructor_terms, term_instructors) = tokio::try_join!(
-        courses::get(db, current),
-        total(db, current),
-        terms(db, current),
-        instructors(db, current),
-        instructor_terms(db, current, instructor),
-        term_instructors(db, current, term),
-    )?;
+    let (course, total, terms, instructors, instructor_terms, term_instructors, latest_subjects) =
+        tokio::try_join!(
+            courses::get(db, current),
+            total(db, current),
+            terms(db, current),
+            instructors(db, current),
+            instructor_terms(db, current, instructor),
+            term_instructors(db, current, term),
+            latest_subjects(db, current),
+        )?;
     Ok(CoursePageRows {
         course,
         total,
@@ -156,7 +161,18 @@ pub async fn read(
         instructors,
         instructor_terms,
         term_instructors,
+        latest_subjects,
     })
+}
+
+async fn latest_subjects(db: &Database, course: &str) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar!(
+        r#"SELECT subject_code AS "subject_code!" FROM course_listings
+           WHERE course_id = ?1 ORDER BY position"#,
+        course
+    )
+    .fetch_all(db.pool())
+    .await?)
 }
 
 async fn total(db: &Database, course: &str) -> Result<GpaCounts> {

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use sqlx::FromRow;
 
 use super::{
-    GradeTotals, Kind, current_id, grouped, ids_json, in_order, legacy_ids_of,
+    GradeTotals, Kind, current_id, grouped, ids_json, in_order, is_code, legacy_ids_of,
     list::{
         AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
         instructor, subject, text,
@@ -35,6 +35,8 @@ pub struct Course {
     pub legacy_ids: Vec<String>,
     /// The totals of the course's grades.
     pub grades: GradeTotals,
+    /// The course's short code, which its URL uses.
+    pub code: String,
 }
 
 /// A row of [`SELECT`].
@@ -46,6 +48,7 @@ struct Row {
     graded: i64,
     grade_reports: i64,
     gpa: Option<f64>,
+    code: String,
 }
 
 /// A course's row, from its grade totals, which course-db keeps for every
@@ -54,7 +57,7 @@ struct Row {
 /// reads the page's rows, and [`COUNT`] counts the same rows.
 const SELECT: &str = "SELECT g.course_id AS id, coalesce(c.course_number, '') AS number, \
     coalesce(c.full_title, c.title, '') AS title, g.graded AS graded, \
-    g.grade_reports AS grade_reports, g.gpa AS gpa \
+    g.grade_reports AS grade_reports, g.gpa AS gpa, coalesce(c.code, '') AS code \
     FROM course_grades g LEFT JOIN courses c USING (course_id)";
 
 /// [`SELECT`]'s rows, to count.
@@ -63,7 +66,7 @@ const COUNT: &str = "SELECT 1 FROM course_grades g";
 /// [`SELECT`] for a search, from its matches in `course_search`.
 const SEARCH_SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
     coalesce(c.full_title, c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
-    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa \
+    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa, c.code AS code \
     FROM course_search s JOIN courses c ON c.course_id = s.course_id \
     LEFT JOIN course_grades g ON g.course_id = s.course_id";
 
@@ -156,6 +159,7 @@ async fn with_details(db: &Database, rows: Vec<Row>) -> Result<Vec<Course>> {
             id: row.id,
             number: row.number,
             title: row.title,
+            code: row.code,
             grades: GradeTotals {
                 graded: row.graded,
                 grade_reports: row.grade_reports,
@@ -165,19 +169,89 @@ async fn with_details(db: &Database, rows: Vec<Row>) -> Result<Vec<Course>> {
         .collect())
 }
 
-/// The current ID of the course with `id`, which may be a legacy ID.
+/// The current ID of the course with `id`, which may be a legacy ID or a
+/// code, current or retired.
 ///
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such course.
 pub(crate) async fn resolve(db: &Database, id: &str) -> Result<String> {
-    let current = current_id(db, Kind::Course, id).await?;
-    let found = sqlx::query_scalar!("SELECT 1 AS x FROM courses WHERE course_id = ?1", current)
+    let found = if is_code(id) {
+        sqlx::query_scalar!(
+            r#"SELECT course_id AS "course_id!" FROM course_codes WHERE code = ?1"#,
+            id
+        )
         .fetch_optional(db.pool())
-        .await?;
-    found
-        .map(|_| current)
-        .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
+        .await?
+    } else {
+        let current = current_id(db, Kind::Course, id).await?;
+        sqlx::query_scalar!("SELECT 1 AS x FROM courses WHERE course_id = ?1", current)
+            .fetch_optional(db.pool())
+            .await?
+            .map(|_| current)
+    };
+    found.ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
+}
+
+/// A listing as a link names it, such as `psych-202` for PSYCH 202: its
+/// subject's abbreviation in lowercase without spaces, dashes or `&`, and
+/// its number.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListingKey {
+    abbreviation: String,
+    number: String,
+}
+
+impl ListingKey {
+    /// Parses `text`, such as `COMP SCI 577`, `comp-sci-577` or
+    /// `compsci577`: letters, then a number, with spaces, dashes and `&`
+    /// anywhere. Case doesn't matter, and the number's leading zeros don't.
+    pub fn parse(text: &str) -> Option<Self> {
+        let kept: String = text
+            .chars()
+            .filter(|c| !matches!(c, ' ' | '-' | '&'))
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        let digits = kept.find(|c: char| c.is_ascii_digit())?;
+        let (abbreviation, number) = kept.split_at(digits);
+        if abbreviation.is_empty()
+            || !abbreviation.chars().all(|c| c.is_ascii_lowercase())
+            || !number.chars().all(|c| c.is_ascii_digit())
+        {
+            return None;
+        }
+        let number = number.parse::<u32>().ok()?.to_string();
+        Some(Self {
+            abbreviation: abbreviation.to_owned(),
+            number,
+        })
+    }
+}
+
+/// Looks up the course listed as `listing` most recently.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if no course was ever listed that way.
+pub async fn lookup(db: &Database, listing: &ListingKey) -> Result<Course> {
+    let id = sqlx::query_scalar!(
+        r#"SELECT co.course_id AS "course_id!" FROM subjects s
+           JOIN offerings o ON o.subject_code = s.subject_code AND o.course_number = ?2
+           JOIN course_offerings co USING (course_offering_id)
+           WHERE lower(replace(replace(replace(s.abbreviation, ' ', ''), '-', ''), '&', '')) = ?1
+           ORDER BY o.term_code DESC LIMIT 1"#,
+        listing.abbreviation,
+        listing.number
+    )
+    .fetch_optional(db.pool())
+    .await?
+    .ok_or_else(|| {
+        Error::NotFound(format!(
+            "No course was listed as {} {}.",
+            listing.abbreviation, listing.number
+        ))
+    })?;
+    get(db, &id).await
 }
 
 /// Gets the course with `id`, which may be a legacy ID.
@@ -193,7 +267,8 @@ pub async fn get(db: &Database, id: &str) -> Result<Course> {
         r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
                coalesce(c.full_title, c.title, '') AS "title!: String",
                coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
+               c.code AS "code!"
            FROM courses c LEFT JOIN course_grades g USING (course_id)
            WHERE c.course_id = ?1"#,
         current
@@ -220,7 +295,8 @@ pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Cou
         r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
                coalesce(c.full_title, c.title, '') AS "title!: String",
                coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
+               c.code AS "code!"
            FROM courses c LEFT JOIN course_grades g USING (course_id)
            WHERE c.course_id IN (SELECT value FROM json_each(?1))"#,
         json
@@ -275,8 +351,10 @@ pub async fn search(db: &Database, request: &CourseSearchRequest) -> Result<Page
 mod tests {
     use googletest::prelude::*;
 
+    use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
+
     use super::*;
-    use crate::data::testing::database;
+    use crate::data::testing::{Fixture, database};
 
     const CS_252: &str = "cac576c6-784e-3f56-8a53-6000c77c9a70";
     const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
@@ -499,5 +577,74 @@ mod tests {
                 eq("252")
             ]
         );
+    }
+
+    const CS_252_CODE: &str = "ixjw";
+    const MATH_221_CODE: &str = "eyxc";
+
+    #[tokio::test]
+    async fn gets_a_course_by_its_code() {
+        let db = database().await;
+        let course = get(&db, CS_252_CODE).await.unwrap();
+        assert_eq!(course.id, CS_252);
+        assert_eq!(course.code, CS_252_CODE);
+        assert_eq!(get(&db, CS_252).await.unwrap().code, CS_252_CODE);
+    }
+
+    #[tokio::test]
+    async fn gets_a_course_by_a_retired_code_with_its_own() {
+        let fixture = Fixture::new().await;
+        let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(fixture.path()))
+            .await
+            .unwrap();
+        // Given to MATH 221's legacy ID, which leads to MATH 221.
+        sqlx::raw_sql(
+            "INSERT INTO course_codes VALUES \
+             ('qqqq', 99999, 'ba5e501e-ce8d-30f5-afc5-974a94abb3b4', \
+              '2c825f2f-8ffd-32eb-b4a5-5ae0b15642db')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        let db = fixture.database().await;
+
+        let course = get(&db, "qqqq").await.unwrap();
+        assert_eq!(course.id, MATH_221);
+        assert_eq!(course.code, MATH_221_CODE);
+    }
+
+    #[test]
+    fn parses_listings() {
+        let key = |abbreviation: &str, number: &str| {
+            Some(ListingKey {
+                abbreviation: abbreviation.to_owned(),
+                number: number.to_owned(),
+            })
+        };
+        assert_eq!(ListingKey::parse("COMP SCI 577"), key("compsci", "577"));
+        assert_eq!(ListingKey::parse("comp-sci-577"), key("compsci", "577"));
+        assert_eq!(ListingKey::parse("compsci0577"), key("compsci", "577"));
+        assert_eq!(ListingKey::parse("F&W ECOL 100"), key("fwecol", "100"));
+        assert_eq!(ListingKey::parse("psych"), None);
+        assert_eq!(ListingKey::parse("202"), None);
+        assert_eq!(ListingKey::parse("psych-202x"), None);
+        assert_eq!(ListingKey::parse("ps1ch-202"), None);
+        assert_eq!(ListingKey::parse(""), None);
+    }
+
+    #[tokio::test]
+    async fn looks_up_a_course_by_any_of_its_listings() {
+        let db = database().await;
+        for listing in ["comp sci 252", "COMP-SCI-252", "ece-252", "E C E 252"] {
+            let course = lookup(&db, &ListingKey::parse(listing).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(course.id, CS_252, "{listing}");
+        }
+        let error = lookup(&db, &ListingKey::parse("math 999").unwrap())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::NotFound(m) if m == "No course was listed as math 999."));
     }
 }

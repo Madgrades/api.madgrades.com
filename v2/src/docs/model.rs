@@ -463,6 +463,7 @@ impl<'a> Reader<'a> {
     /// over the courses its page lists. A page method without a `name` is
     /// about the resource the messages its response lists refer to, such as
     /// the search page's courses, or else the first its request refers to.
+    /// Last, it's the resource its response holds, as a lookup's does.
     fn method_resource(&self, method: &MethodDescriptor) -> Option<&ResourceInfo> {
         let output = method.output();
         self.resource_info(&output)
@@ -485,6 +486,12 @@ impl<'a> Reader<'a> {
                 })
             })
             .or_else(|| method.input().fields().find_map(|f| self.referenced(&f)))
+            .or_else(|| {
+                output.fields().find_map(|field| match field.kind() {
+                    Kind::Message(message) => self.resource_info(&message),
+                    _ => None,
+                })
+            })
     }
 
     /// The resource `field` refers to, by its resource reference.
@@ -689,6 +696,7 @@ mod tests {
             [
                 "GetCourse",
                 "ListCourses",
+                "ResolveCourseListing",
                 "SearchCourses",
                 "ShowCoursePage",
                 "ShowSearchPage"
@@ -827,7 +835,7 @@ mod tests {
     fn lists_every_method() {
         let api = api();
         let methods: Vec<_> = api.methods().collect();
-        assert_eq!(methods.len(), 23);
+        assert_eq!(methods.len(), 24);
         assert!(methods.contains(&"madgrades.v2.CourseService/GetCourseOfferingGrades"));
         // A page method without a `name` is about what its request filters by.
         let subject = api.resource("subject").unwrap();

@@ -8,7 +8,8 @@ use crate::{
         google::r#type::DayOfWeek,
         madgrades::v2::{
             GetCourseGradesRequest, GetCourseOfferingGradesRequest, GetCourseOfferingRequest,
-            GetCourseRequest, ListCourseOfferingsRequest, ListCoursesRequest, SearchCoursesRequest,
+            GetCourseRequest, ListCourseOfferingsRequest, ListCoursesRequest,
+            ResolveCourseListingRequest, SearchCoursesRequest,
             course_service_client::CourseServiceClient,
         },
     },
@@ -532,4 +533,65 @@ async fn gets_a_course_offerings_grades() {
         .await
         .unwrap_err();
     expect_that!(status.code(), eq(Code::NotFound));
+}
+
+#[gtest]
+#[tokio::test]
+async fn gets_a_course_by_its_code() {
+    let server = Server::start().await;
+    let mut client = client(&server).await;
+    let course = client
+        .get_course(server.request(GetCourseRequest {
+            name: "courses/ixjw".to_owned(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    expect_that!(course.name, eq(&format!("courses/{CS_252}")));
+    expect_that!(course.code, eq("ixjw"));
+}
+
+#[gtest]
+#[tokio::test]
+async fn resolves_a_listing_to_its_course() {
+    let server = Server::start().await;
+    let mut client = client(&server).await;
+    let resolve = |listing: &str| {
+        server.request(ResolveCourseListingRequest {
+            listing: listing.to_owned(),
+        })
+    };
+
+    for listing in ["COMP SCI 252", "e-c-e-252", "compsci252"] {
+        let course = client
+            .resolve_course_listing(resolve(listing))
+            .await
+            .unwrap()
+            .into_inner()
+            .course
+            .unwrap();
+        expect_that!(course.name, eq(&format!("courses/{CS_252}")), "{listing}");
+        expect_that!(course.code, eq("ixjw"));
+    }
+
+    let status = client
+        .resolve_course_listing(resolve("history 999"))
+        .await
+        .unwrap_err();
+    expect_that!(
+        code_and_message(&status),
+        eq((Code::NotFound, "No course was listed as history 999."))
+    );
+    let status = client
+        .resolve_course_listing(resolve("history"))
+        .await
+        .unwrap_err();
+    expect_that!(
+        code_and_message(&status),
+        eq((
+            Code::InvalidArgument,
+            "listing must be a subject's abbreviation and a course number, like `COMP SCI 577`, \
+             not \"history\"."
+        ))
+    );
 }
