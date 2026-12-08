@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,\n             d_count AS d, f_count AS f FROM mv_subject_terms\n         WHERE subject_code = ?1 ORDER BY term_code",
+  "describe": {
+    "columns": [
+      {
+        "name": "term_code",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_subject_terms",
+            "name": "term_code"
+          }
+        }
+      },
+      {
+        "name": "a",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_subject_terms",
+            "name": "a_count"
+          }
+        }
+      },
+      {
+        "name": "ab",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_subject_terms",
+            "name": "ab_count"
+          }
+        }
+      },
+      {
+        "name": "b",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_subject_terms",
+            "name": "b_count"
+          }
+        }
+      },
+      {
+        "name": "bc",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_subject_terms",
+            "name": "bc_count"
+          }
+        }
+      },
+      {
+        "name": "c",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_subject_terms",
+            "name": "c_count"
+          }
+        }
+      },
+      {
+        "name": "d",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_subject_terms",
+            "name": "d_count"
+          }
+        }
+      },
+      {
+        "name": "f",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_subject_terms",
+            "name": "f_count"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5da3983be9c597425433cdc9cf426b9f01b8b896007feb8a01396d893b5d17ac"
+}

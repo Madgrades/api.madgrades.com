@@ -106,7 +106,7 @@ impl subject_service_server::SubjectService for SubjectService {
 }
 
 /// A subject as its wire message.
-fn subject(subject: subjects::Subject) -> Result<Subject, Status> {
+pub(super) fn subject(subject: subjects::Subject) -> Result<Subject, Status> {
     Ok(Subject {
         name: names::subject(&subject.code),
         display_name: subject.display_name,
