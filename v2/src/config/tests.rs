@@ -47,6 +47,7 @@ fn defaults_without_a_file() {
             cookie_key: none(),
             trusted_proxy: eq(&false),
             v1_url: none(),
+            site_url: eq(&Url::parse("https://madgrades.com").unwrap()),
         })
     );
 }
@@ -63,6 +64,7 @@ fn reads_every_field() {
             github_app { client_id: "client-id" }
             trusted_proxy: true
             v1_uri: "http://api-v1:80"
+            site_uri: "https://staging.madgrades.com"
             course_data {
               dir: "/var/lib/madgrades"
               update_interval { seconds: 60 }
@@ -97,6 +99,7 @@ fn reads_every_field() {
             cookie_key: Some(Secret::new(key)),
             trusted_proxy: true,
             v1_url: Some(Url::parse("http://api-v1:80").unwrap()),
+            site_url: Url::parse("https://staging.madgrades.com").unwrap(),
         })
     );
 }
@@ -246,6 +249,10 @@ fn rejects_invalid_values() {
         (
             r#"v1_uri: "api-v1:80""#,
             r#"v1_uri is "api-v1:80", but should be an http or https URL such as http://api-v1:80"#,
+        ),
+        (
+            r#"site_uri: "madgrades.com""#,
+            r#"site_uri is "madgrades.com", but should be an http or https URL such as https://madgrades.com"#,
         ),
         (
             r#"api_db_path: """#,
