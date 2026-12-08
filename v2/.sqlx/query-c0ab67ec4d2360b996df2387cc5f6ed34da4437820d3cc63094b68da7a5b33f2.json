@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id AS \"id: [u8; 16]\",\n               a.rate_burst AS \"rate_burst: NonZeroU32\",\n               a.rate_per_second AS \"rate_per_second: NonZeroU32\"\n           FROM site_accounts s\n           JOIN accounts a ON a.id = s.account_id\n           WHERE s.allowed_origin = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: [u8; 16]",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "rate_burst: NonZeroU32",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "rate_burst"
+          }
+        }
+      },
+      {
+        "name": "rate_per_second: NonZeroU32",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "rate_per_second"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "c0ab67ec4d2360b996df2387cc5f6ed34da4437820d3cc63094b68da7a5b33f2"
+}

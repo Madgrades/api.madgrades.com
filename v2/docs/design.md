@@ -82,7 +82,7 @@ madgrades.com calls the API from the browser, so whatever key it sends is public
 
 Every request counts against a limit, and one over it is rejected with a `retry-after` saying when to try again: a gRPC call with `RESOURCE_EXHAUSTED`, anything else with `429 Too Many Requests`.
 
-- The site key is limited per IP address.
+- The site key is limited per IP address, and counts pages rather than calls (below).
 - A personal account is limited per account, from any address, with much more room than the site key; its tokens share the limit, so making more tokens doesn't make more room. That's what a personal token is for: anyone who wants real volume signs in and gets one, so the API knows who its heavy users are, and one abused token is revoked without affecting anyone else.
 - Everything without a token, `VersionService`, reflection, the pages, the docs and `/v1`, is limited per IP address, to a bucket of 100 that refills at 10 a second: far more than a person browsing, and only there so one address can't flood the server. Signing in has its own bucket of 10 that refills at 1 a second, since each callback makes the server call GitHub.
 
@@ -90,9 +90,11 @@ Limits are token buckets kept in memory, which is enough for one server. An acco
 
 A client's address is its connection's, or, when the server is configured to trust the reverse proxy in front of it, the last address in `X-Forwarded-For`, which the proxy appends; the ones before it are whatever the client sent. An IPv6 client is limited by its `/56`, since an ISP usually gives one subscriber a whole `/56`.
 
-The site key's limit is sized for a network, not a person, since a dorm or campus network can put many students behind one address. A page on madgrades.com makes a few calls, and searches wait for typing to pause, so someone browsing all hour makes a few thousand. The site key's bucket holds 200 calls and refills at 5 a second, about 18,000 an hour per address: room for a building of people browsing, while copying the whole dataset through it would take hours. The server logs each address's call rate, so the limit can be set from real traffic.
+The site key counts pages, since a page on madgrades.com makes anywhere from 1 to about 12 calls, depending on the page and on what the site has cached, and the limit should mean the same whatever a page's calls are. The site renders pages on its server and sends a new UUID in the `madgrades-page` header on every call it makes for one page. A page is charged as 16 calls on its first call, which covers its first 16 calls within 10 seconds; a 17th call, or a call after that, is charged as another page. A call without the header is a page of its own. So a script that copies the key pays a page per call, or reuses an ID and pays a call per call, the same as before pages were counted; and a person pays a page per page, however many calls it makes. The open pages are kept in memory for their 10 seconds, at most 100,000 at once; past that, every call is its own page.
 
-When madgrades.com is rate-limited, it shows a "Slow down" message that says when it'll try again, from `retry-after`, and retries on its own then, rather than failing the page.
+The site key's limit is stored in calls, and sized in pages: its bucket holds 960 calls, 60 pages, and refills at 16 calls a second, a page a second. Someone clicking through a page a second, or opening 10 pages at once from a search and then a page a second, never empties it, while a script going faster is stopped within a minute or two, and copying the whole dataset through it takes hours. A page a second is 3,600 pages an hour per address, room for a dorm or campus network of people browsing behind one address. The server logs each address's call rate, so the limit can be set from real traffic. A site key's limit is changed with `site-key set-limit`, and takes effect on its next call ([CONTRIBUTING.md](../CONTRIBUTING.md#the-site-key)).
+
+When madgrades.com is rate-limited, it answers the page with `429 Too Many Requests` and the API's `retry-after` as its `Retry-After`, and a page that says to slow down and try again shortly, rather than failing the page.
 
 ### Accounts from v1
 

@@ -161,6 +161,18 @@ a new entry, not an edit.
   right-hand sides see the old row), [SQLite triggers](https://sqlite.org/lang_createtrigger.html),
   [RFC 9562, UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7). #165.
 
+- **The site key counts pages, not calls** (2026-12-08). A site page made 4
+  to 12 calls, so a limit in calls meant a different number of pages for
+  each page and cache state, and normal browsing on staging hit it. The site
+  now sends one `madgrades-page` ID per page it renders, and a page is
+  charged as 16 calls covering up to 16 of its calls; a call without an ID
+  is a page of its own. Charging a fixed 16 rather than counting each page as
+  1 keeps a reused ID from buying more calls than counting calls did, and
+  works the same when the course page becomes one call. The site key's
+  default is 60 pages that refill at a page a second (960 calls, 16 a
+  second); `site-key set-limit` changes a key's limit. Sources:
+  [governor's GCRA](https://docs.rs/governor/0.10.4/governor/_guide/index.html). #192.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's
