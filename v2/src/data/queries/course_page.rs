@@ -97,15 +97,16 @@ pub struct CoursePageRows {
     pub term_instructors: Vec<String>,
 }
 
-struct CountsRow {
-    term_code: i64,
-    a: i64,
-    ab: i64,
-    b: i64,
-    bc: i64,
-    c: i64,
-    d: i64,
-    f: i64,
+/// A row of counts in a term, as the `*_terms` views hold them.
+pub(super) struct CountsRow {
+    pub(super) term_code: i64,
+    pub(super) a: i64,
+    pub(super) ab: i64,
+    pub(super) b: i64,
+    pub(super) bc: i64,
+    pub(super) c: i64,
+    pub(super) d: i64,
+    pub(super) f: i64,
 }
 
 impl From<CountsRow> for TermCounts {
