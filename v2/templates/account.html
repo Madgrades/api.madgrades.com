@@ -3,13 +3,7 @@
 {% block title %}Your account · Madgrades API{% endblock %}
 
 {% block content %}
-<div class="profile">
-  <img class="avatar" src="{{ avatar }}" alt="" width="64" height="64">
-  <div>
-    <h1>{% if let Some(name) = account.name %}{{ name }}{% else %}{{ account.github_login }}{% endif %}</h1>
-    <a href="https://github.com/{{ account.github_login }}">github.com/{{ account.github_login }}</a>
-  </div>
-</div>
+{% include "profile_header.html" %}
 
 <ul class="subnav">
   <li><a href="/account" aria-current="page">Profile</a></li>

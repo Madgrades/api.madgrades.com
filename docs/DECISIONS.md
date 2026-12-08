@@ -178,3 +178,11 @@ a new entry, not an edit.
   shown once in the form's response. v1 tokens were imported and work with
   `/v1` and v2, which the landing page says. Details in
   [v2/docs/design.md](../v2/docs/design.md#pages). #165.
+
+- **Every page, docs included, extends one layout** (2026-12-08). The
+  header, footer and stylesheet exist once, in `templates/base.html`, so the
+  docs and the account pages look and behave the same by construction. The
+  signed-in header is a menu under the avatar and login (Profile, Tokens,
+  Sign out), as developer portals usually have, built on `<details>` so it
+  needs no script. The only script is the Copy button's, a same-origin file,
+  so the CSP adds `script-src 'self'` and still allows no inline script.

@@ -9,15 +9,20 @@ use std::sync::LazyLock;
 use askama::Template;
 use axum::{
     Router,
-    extract::Path,
+    extract::{Path, State},
     http::StatusCode,
-    response::{Html, IntoResponse, Response},
+    response::Response,
     routing::get,
 };
+use axum_extra::extract::cookie::SignedCookieJar;
 
 pub(crate) use self::model::Api;
 use self::model::Resource;
-use crate::{AppState, proto::DESCRIPTOR_SET};
+use crate::{
+    AppState,
+    accounts::pages::{Nav, nav, page},
+    proto::DESCRIPTOR_SET,
+};
 
 /// The API's reference, read once from the embedded descriptor set.
 #[expect(
@@ -38,38 +43,42 @@ pub(crate) fn routes() -> Router<AppState> {
 #[derive(Template)]
 #[template(path = "docs/index.html")]
 struct IndexPage {
+    nav: Nav,
     api: &'static Api,
 }
 
 #[derive(Template)]
 #[template(path = "docs/resource.html")]
 struct ResourcePage {
+    nav: Nav,
     resource: &'static Resource,
 }
 
 #[derive(Template)]
 #[template(path = "docs/not_found.html")]
 struct NotFoundPage<'a> {
+    nav: Nav,
     slug: &'a str,
 }
 
-async fn index() -> Response {
-    render(StatusCode::OK, &IndexPage { api: &API })
-}
-
-async fn resource(Path(slug): Path<String>) -> Response {
-    match API.resource(&slug) {
-        Some(resource) => render(StatusCode::OK, &ResourcePage { resource }),
-        None => render(StatusCode::NOT_FOUND, &NotFoundPage { slug: &slug }),
+async fn index(State(state): State<AppState>, jar: SignedCookieJar) -> Response {
+    match nav(&state, &jar).await {
+        Ok(nav) => page(StatusCode::OK, &IndexPage { nav, api: &API }),
+        Err(response) => response,
     }
 }
 
-fn render(status: StatusCode, page: &impl Template) -> Response {
-    match page.render() {
-        Ok(html) => (status, Html(html)).into_response(),
-        Err(error) => {
-            tracing::error!(%error, "couldn't render a docs page");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
+async fn resource(
+    State(state): State<AppState>,
+    jar: SignedCookieJar,
+    Path(slug): Path<String>,
+) -> Response {
+    let nav = match nav(&state, &jar).await {
+        Ok(nav) => nav,
+        Err(response) => return response,
+    };
+    match API.resource(&slug) {
+        Some(resource) => page(StatusCode::OK, &ResourcePage { nav, resource }),
+        None => page(StatusCode::NOT_FOUND, &NotFoundPage { nav, slug: &slug }),
     }
 }

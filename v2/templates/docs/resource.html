@@ -1,10 +1,12 @@
-{% extends "docs/base.html" %}
+{% extends "base.html" %}
 
 {% macro type_name(type_name) %}{% if let Some(href) = type_name.href.as_ref() %}<a href="{{ href }}"><code>{{ type_name.label }}</code></a>{% else %}<code>{{ type_name.label }}</code>{% endif %}{% endmacro %}
 
 {% macro behaviors(behaviors) %}{% for behavior in behaviors.iter() %}<span class="behavior">{{ behavior }}</span>{% endfor %}{% endmacro %}
 
-{% block title %}{{ resource.name }}{% endblock %}
+{% block docs_link %} aria-current="page"{% endblock %}
+
+{% block title %}{{ resource.name }} · Madgrades API{% endblock %}
 
 {% block content %}
 <h1>{{ resource.name }}</h1>
@@ -17,7 +19,7 @@
 <p><code class="grpc">{{ method.grpc }}</code></p>
 {{ method.description|safe }}
 {% if !method.request.is_empty() %}
-<table>
+<table class="reference">
 <thead><tr><th>Request field</th><th>Type</th><th>Description</th></tr></thead>
 <tbody>
 {% for field in method.request %}
@@ -38,7 +40,7 @@
 {% for message in resource.messages %}
 <h3 id="{{ message.anchor }}">{{ message.name }}</h3>
 {{ message.description|safe }}
-<table>
+<table class="reference">
 <thead><tr><th>Field</th><th>Type</th><th>Description</th></tr></thead>
 <tbody>
 {% for field in message.fields %}
@@ -57,7 +59,7 @@
 {% for enumeration in resource.enums %}
 <h3 id="{{ enumeration.anchor }}">{{ enumeration.name }}</h3>
 {{ enumeration.description|safe }}
-<table>
+<table class="reference">
 <thead><tr><th>Value</th><th>Description</th></tr></thead>
 <tbody>
 {% for value in enumeration.values %}

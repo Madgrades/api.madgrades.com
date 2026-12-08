@@ -8,13 +8,15 @@ use askama::Template;
 use axum::{
     Form,
     extract::{Path, State},
-    http::StatusCode,
-    response::Response,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
 };
 use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Deserialize;
 
-use super::{CsrfForm, Nav, check_form, error_page, page, require_signed_in, server_error};
+use super::{
+    CsrfForm, Nav, avatar_url, check_form, error_page, page, require_signed_in, server_error,
+};
 use crate::{
     AppState,
     accounts::{
@@ -30,6 +32,9 @@ use crate::{
 struct TokensPage {
     nav: Nav,
     csrf: String,
+    /// The account, for the profile header both account pages share.
+    account: Account,
+    avatar: String,
     tokens: Vec<ApiToken>,
     /// What the form just did, shown at the top.
     notice: Option<Notice>,
@@ -80,7 +85,9 @@ async fn tokens_page(
     page(
         status,
         &TokensPage {
-            nav: Nav::new(state, Some(account)),
+            nav: Nav::new(state, Some((account, &session.csrf))),
+            avatar: avatar_url(account.github_id),
+            account: account.clone(),
             csrf: session.csrf,
             tokens,
             notice,
@@ -285,4 +292,21 @@ pub(in crate::accounts) async fn delete(
         String::new(),
     )
     .await
+}
+
+/// The script behind the Copy button for a new token.
+const COPY_SCRIPT: &str = include_str!("../../../static/copy.js");
+
+/// `GET /account/copy.js`: the Copy button's script, a file rather than
+/// inline so the pages' CSP allows no inline script.
+pub(in crate::accounts) async fn copy_script() -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+            (header::CACHE_CONTROL, "public, max-age=3600"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        COPY_SCRIPT,
+    )
+        .into_response()
 }

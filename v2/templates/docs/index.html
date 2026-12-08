@@ -1,6 +1,8 @@
-{% extends "docs/base.html" %}
+{% extends "base.html" %}
 
-{% block title %}Reference{% endblock %}
+{% block docs_link %} aria-current="page"{% endblock %}
+
+{% block title %}Reference · Madgrades API{% endblock %}
 
 {% block content %}
 <h1>Reference</h1>
@@ -9,7 +11,7 @@
 <p>Every call but <code>VersionService</code>'s needs an API token, sent as <code>authorization: Bearer &lt;token&gt;</code> metadata. <a href="/account/tokens">Sign in</a> to get one.</p>
 
 <h2>Resources</h2>
-<table>
+<table class="reference">
 <thead><tr><th>Resource</th><th>Name</th><th>Description</th></tr></thead>
 <tbody>
 {% for resource in api.resources %}
@@ -26,7 +28,7 @@
 {% for service in api.services %}
 <h3 id="{{ service.name }}">{{ service.name }}</h3>
 {{ service.description|safe }}
-<table>
+<table class="reference">
 <thead><tr><th>Method</th><th>gRPC name</th></tr></thead>
 <tbody>
 {% for method in service.methods %}

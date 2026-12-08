@@ -3,7 +3,7 @@
 {% block title %}Your tokens · Madgrades API{% endblock %}
 
 {% block content %}
-<h1>Your tokens</h1>
+{% include "profile_header.html" %}
 
 <ul class="subnav">
   <li><a href="/account">Profile</a></li>
@@ -15,8 +15,12 @@
 {% when Notice::Value { heading, value } %}
 <div class="notice" role="status">
   <p><strong>{{ heading }}</strong> Copy it now; it won't be shown again.</p>
-  <code class="token" aria-label="Your new API token">{{ value }}</code>
+  <div class="copy">
+    <code class="token" id="new-token" aria-label="Your new API token">{{ value }}</code>
+    <button class="button" type="button" data-copy="new-token" hidden>Copy</button>
+  </div>
 </div>
+<script src="/account/copy.js" defer></script>
 {% when Notice::Done(message) %}
 <p class="notice" role="status">{{ message }}</p>
 {% when Notice::Refused(message) %}
@@ -33,7 +37,7 @@
 {% if tokens.is_empty() %}
 <p>You don't have any tokens yet.</p>
 {% else %}
-<table>
+<table class="tokens">
   <thead>
     <tr><th>Name</th><th>Created</th><th>Last used</th><th><span class="visually-hidden">Actions</span></th></tr>
   </thead>

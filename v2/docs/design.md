@@ -98,7 +98,7 @@ v1's accounts are imported into `api.sqlite`, so nobody has to sign up again. v1
 
 ### Pages
 
-The site's pages are rendered on the server from templates, with no scripts. Every page has a header with links to the docs and, when someone's signed in, to their account with their GitHub avatar and login, or else to sign in with GitHub.
+The site's pages, the docs included, are rendered on the server from templates that all extend one layout, `templates/base.html`, so they share one header, footer and stylesheet by construction. The header links to the docs and, when someone's signed in, has a menu under their GitHub avatar and login with their profile, their tokens and signing out (a `<details>` element, so it needs no script); otherwise it links to sign in with GitHub. Both account pages show the same profile header above their tabs. The only script is `/account/copy.js`, the Copy button next to a new token, served by the server so the CSP allows no inline script.
 
 - `/`: what the API is, a quickstart and links.
 - `/account`: the signed-in account's GitHub avatar, login (linking to their GitHub profile), name and email, when it was made, its rate limit in words, and Sign out. The profile comes from GitHub and refreshes at each sign-in.
