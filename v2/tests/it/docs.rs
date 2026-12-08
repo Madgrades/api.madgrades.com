@@ -43,6 +43,7 @@ async fn index_lists_services_and_resources() {
         html.contains("<td><code>madgrades.v2.CourseService/GetCourseOfferingGrades</code></td>")
     );
     assert!(html.contains("there are no REST or JSON endpoints"));
+    assert!(html.contains(r#"<a href="/#data">data and terms of use</a>"#));
     assert!(!html.contains("REST:"));
 }
 
