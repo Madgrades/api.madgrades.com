@@ -23,7 +23,10 @@ The server keeps accounts in `api.sqlite`, which it creates in the current direc
 - `MADGRADES_BASE_URL`: the URL people reach the server at, `http://localhost:8080` by default. GitHub sends people back to it after they sign in.
 - `MADGRADES_GITHUB_CLIENT_ID` and `MADGRADES_GITHUB_CLIENT_SECRET`: the GitHub OAuth app people sign in with. Without them, sign-in is off.
 - `MADGRADES_COOKIE_KEY`: the key that signs and encrypts cookies, at least 64 bytes in base64. Without it, the server makes one when it starts, so everyone is signed out when it restarts.
+- `MADGRADES_TRUSTED_PROXY`: `true` when the server is behind a reverse proxy that appends the client's address to `X-Forwarded-For`, `false` by default. The site key's rate limit is per client address, which is then the header's last entry rather than the connection's. Leave it off when clients reach the server directly, or they can pick their own address.
 - `MADGRADES_V1_URL`: the URL of the v1 server, such as `http://api-v1:80`. The server forwards `/v1` and `/assets` to it. Without it, the server doesn't serve `/v1`.
+
+The rate limits log a summary of calls every ten minutes: the busiest callers at `info` and the rest at `debug`, which `RUST_LOG=madgrades_api::limits=debug` shows. A personal token's limit is stored with its account, 1,000 calls refilling at 20 a second by default. To raise one, change `rate_burst` and `rate_per_second` in `api.sqlite`; the server picks it up on the account's next call.
 
 ### Signing in locally
 
@@ -45,6 +48,54 @@ buf curl --protocol grpcweb --header "Authorization: Bearer mg_..." \
 
 Keep the app's secret out of the repository, and use a separate OAuth app in production.
 The API's docs are at [localhost:8080/docs](http://localhost:8080/docs), generated from the `.proto` files.
+
+## Commands
+
+Without a command, or with `serve`, the binary runs the server. Its other commands work on the `api.sqlite` that `MADGRADES_API_DB` names, with the same variables as the server, and can run while it's serving. `cargo run -- help` lists them.
+
+### The site key
+
+madgrades.com calls the API with the site key, which works only from its origin and is rate-limited per client address. Make it with:
+
+```sh
+cargo run -- site-key create --origin https://madgrades.com
+```
+
+It prints the key, which isn't stored anywhere, so it's shown only this once. Running it again for the same origin makes a new key and the old one stops working. For a local copy of the site, use its origin, such as `http://localhost:3000`.
+
+### Importing v1's accounts
+
+`import-v1` reads CSV exports of v1's `users` and `identities` tables. Export them from v1's MySQL database with MySQL's default escaping, on the database's host, into the directory its `secure_file_priv` setting allows (`SHOW VARIABLES LIKE 'secure_file_priv'`):
+
+```sql
+SELECT id, name, email, created_at, api_token FROM users
+  INTO OUTFILE '/var/lib/mysql-files/users.csv'
+  CHARACTER SET utf8mb4
+  FIELDS TERMINATED BY ',' OPTIONALLY ENCLOSED BY '"' ESCAPED BY '\\'
+  LINES TERMINATED BY '\n';
+
+SELECT user_id, provider, uid FROM identities
+  INTO OUTFILE '/var/lib/mysql-files/identities.csv'
+  CHARACTER SET utf8mb4
+  FIELDS TERMINATED BY ',' OPTIONALLY ENCLOSED BY '"' ESCAPED BY '\\'
+  LINES TERMINATED BY '\n';
+```
+
+For example, with those statements in `export.sql`, as a user with the `FILE` privilege:
+
+```sh
+mysql --host "$DATABASE_HOST" --user "$DATABASE_USERNAME" -p "$DATABASE_NAME" < export.sql
+```
+
+Then import them:
+
+```sh
+cargo run -- import-v1 --users users.csv --identities identities.csv
+```
+
+It backs `api.sqlite` up first if `MADGRADES_BACKUP_DIR` is set, imports everything in one transaction, and prints what it did. Each user with a `github` identity becomes the account for that GitHub user, and their v1 token keeps working, stored as its hash like any other. Users without a GitHub identity are skipped. Running it again updates the accounts rather than duplicating them, takes a token changed on v1 since, and never replaces a token made on v2 or the name and email of someone who has signed in to v2.
+
+The exports have v1's tokens and people's emails in plain text, so delete them after the import.
 
 ## Testing
 

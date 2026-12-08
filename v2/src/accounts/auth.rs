@@ -12,6 +12,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
+use tonic::Code;
+
+use super::Kind;
 use crate::AppState;
 
 /// The path prefix of the API's gRPC services.
@@ -24,12 +27,6 @@ pub const PROTECTED_PREFIXES: &[&str] = &[GRPC_PREFIX];
 /// The prefixes of the paths anyone can call without a token: the version
 /// service and gRPC reflection.
 pub const PUBLIC_PREFIXES: &[&str] = &["/madgrades.v2.VersionService/", "/grpc.reflection."];
-
-/// The gRPC status code for `UNAUTHENTICATED`.
-const GRPC_UNAUTHENTICATED: u8 = 16;
-
-/// The gRPC status code for `INTERNAL`.
-const GRPC_INTERNAL: u8 = 13;
 
 /// Whether a request for `path` needs a token: it's under one of the
 /// [`PROTECTED_PREFIXES`] and isn't under one of the [`PUBLIC_PREFIXES`].
@@ -56,26 +53,44 @@ pub async fn require_token(
     if !needs_token(path) {
         return next.run(request).await;
     }
-    let content_type = grpc_content_type(request.headers());
+    // The headers outlive the request, which the next layer takes.
+    let headers = request.headers().clone();
     let reject = |message: &str| {
         let message = format!("{message} Get one at {}.", state.accounts.base_url);
-        grpc_error(content_type.clone(), GRPC_UNAUTHENTICATED, &message)
+        grpc_error(&headers, Code::Unauthenticated, &message)
     };
-    let Some(token) = bearer_token(request.headers()) else {
+    let Some(token) = bearer_token(&headers) else {
         return reject("The request needs an API token, in an `authorization: Bearer` header.");
     };
     match state.accounts.authenticate(token).await {
-        Ok(Some(account)) => {
-            request.extensions_mut().insert(account);
+        Ok(Some(caller)) => {
+            if let Kind::Site { origin } = &caller.kind
+                && !origin_matches(&headers, origin)
+            {
+                let message = format!("The site key works only from {origin}.");
+                return grpc_error(&headers, Code::PermissionDenied, &message);
+            }
+            request.extensions_mut().insert(caller.account);
+            request.extensions_mut().insert(caller);
             next.run(request).await
         }
         Ok(None) => reject("The API token isn't valid."),
         Err(error) => {
             tracing::error!(%error, "failed to check an API token");
             let message = "The server failed to check the API token.";
-            grpc_error(content_type, GRPC_INTERNAL, message)
+            grpc_error(&headers, Code::Internal, message)
         }
     }
+}
+
+/// Whether a request's `Origin` header is exactly `origin`. A request with
+/// no `Origin`, such as one from a script, doesn't match.
+fn origin_matches(headers: &HeaderMap, origin: &str) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    matches!(
+        (origins.next(), origins.next()),
+        (Some(value), None) if value.as_bytes() == origin.as_bytes()
+    )
 }
 
 /// The token in an `authorization: Bearer` header, if there is one.
@@ -101,13 +116,14 @@ fn grpc_content_type(headers: &HeaderMap) -> HeaderValue {
         .unwrap_or_else(|| HeaderValue::from_static("application/grpc"))
 }
 
-/// A gRPC error with no messages, which gRPC and gRPC-Web both send as HTTP
-/// 200 with the status in `grpc-status` and `grpc-message` headers.
-fn grpc_error(content_type: HeaderValue, code: u8, message: &str) -> Response {
+/// A gRPC error for a call with `request_headers`, with no messages, which
+/// gRPC and gRPC-Web both send as HTTP 200 with the status in `grpc-status`
+/// and `grpc-message` headers.
+pub(crate) fn grpc_error(request_headers: &HeaderMap, code: Code, message: &str) -> Response {
     let mut response = StatusCode::OK.into_response();
     let headers = response.headers_mut();
-    headers.insert(header::CONTENT_TYPE, content_type);
-    headers.insert("grpc-status", HeaderValue::from(u16::from(code)));
+    headers.insert(header::CONTENT_TYPE, grpc_content_type(request_headers));
+    headers.insert("grpc-status", HeaderValue::from(code as i32));
     if let Ok(message) = HeaderValue::from_str(&percent_encode(message)) {
         headers.insert("grpc-message", message);
     }
@@ -172,6 +188,30 @@ mod tests {
     }
 
     #[test]
+    fn matches_origins_exactly() {
+        let matches = |values: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append(header::ORIGIN, value.parse().unwrap());
+            }
+            origin_matches(&headers, "https://madgrades.com")
+        };
+        assert!(matches(&["https://madgrades.com"]));
+        for values in [
+            &[][..],
+            &["https://madgrades.com/"],
+            &["http://madgrades.com"],
+            &["https://MADGRADES.com"],
+            &["https://madgrades.com.example.com"],
+            &["https://evil.example"],
+            &["null"],
+            &["https://madgrades.com", "https://madgrades.com"],
+        ] {
+            assert!(!matches(values), "{values:?}");
+        }
+    }
+
+    #[test]
     fn matches_the_grpc_content_type() {
         let content_type = |value: Option<&str>| {
             let mut headers = HeaderMap::new();
@@ -195,11 +235,12 @@ mod tests {
 
     #[test]
     fn sends_grpc_errors_in_headers() {
-        let response = grpc_error(
+        let mut request_headers = HeaderMap::new();
+        request_headers.insert(
+            header::CONTENT_TYPE,
             HeaderValue::from_static("application/grpc-web+proto"),
-            GRPC_INTERNAL,
-            "100% \u{2013} done",
         );
+        let response = grpc_error(&request_headers, Code::Internal, "100% \u{2013} done");
         assert_eq!(response.status(), StatusCode::OK);
         let headers = response.headers();
         assert_eq!(headers[header::CONTENT_TYPE], "application/grpc-web+proto");

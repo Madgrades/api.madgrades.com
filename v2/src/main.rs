@@ -1,19 +1,77 @@
-//! Runs the Madgrades API's server.
+//! Runs the Madgrades API's server, or one of its commands.
 
-use std::{error::Error, io, process::ExitCode};
+use std::{error::Error, fs::File, io, path::PathBuf, process::ExitCode};
 
-use madgrades_api::{AppState, Config};
+use clap::{Parser, Subcommand};
+use madgrades_api::{
+    AppState, Config,
+    accounts::{
+        site_key::{self, Origin},
+        v1,
+    },
+    api_db::ApiDb,
+};
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::EnvFilter;
 
+/// The Madgrades API's server. It's configured with `MADGRADES_*`
+/// environment variables.
+#[derive(Debug, Parser)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Serves the API, which is what the server does without a command.
+    Serve,
+    /// Manages the site key, which a website calls the API with from its
+    /// visitors' browsers.
+    SiteKey {
+        #[command(subcommand)]
+        command: SiteKeyCommand,
+    },
+    /// Imports v1's accounts from CSV exports of its `users` and `identities`
+    /// tables. It can run again: it updates the accounts it imported before.
+    ImportV1 {
+        /// The export of v1's `users` table.
+        #[arg(long, value_name = "CSV")]
+        users: PathBuf,
+        /// The export of v1's `identities` table.
+        #[arg(long, value_name = "CSV")]
+        identities: PathBuf,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum SiteKeyCommand {
+    /// Makes a new site key for an origin, replacing the origin's old one,
+    /// and prints it. It's shown only this once.
+    Create {
+        /// The origin the key works from, such as `https://madgrades.com`.
+        #[arg(long)]
+        origin: String,
+    },
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
+    let cli = Cli::parse();
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .with_writer(io::stderr)
         .init();
 
-    match run().await {
+    let result = match cli.command {
+        None | Some(Command::Serve) => serve().await,
+        Some(Command::SiteKey {
+            command: SiteKeyCommand::Create { origin },
+        }) => create_site_key(&origin).await,
+        Some(Command::ImportV1 { users, identities }) => import_v1(users, identities).await,
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             tracing::error!("{error}");
@@ -22,11 +80,50 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run() -> Result<(), Box<dyn Error>> {
+async fn serve() -> Result<(), Box<dyn Error>> {
     let config = Config::from_env()?;
     let listener = TcpListener::bind(config.addr).await?;
     let state = AppState::new(&config).map_err(|error| error as Box<dyn Error>)?;
     madgrades_api::serve(listener, state, shutdown_signal()).await?;
+    Ok(())
+}
+
+/// Opens `api.sqlite` as the configuration says.
+fn api_db() -> Result<ApiDb, Box<dyn Error>> {
+    let config = Config::from_env()?;
+    Ok(ApiDb::open(&config.api_db, config.backups)?)
+}
+
+async fn create_site_key(origin: &str) -> Result<(), Box<dyn Error>> {
+    let origin = Origin::parse(origin)?;
+    let db = api_db()?;
+    let token = site_key::create(&db, &origin)
+        .await
+        .map_err(|error| error as Box<dyn Error>)?;
+    eprintln!(
+        "Made a new site key for {}, replacing any it had. It's shown only this once:",
+        origin.as_str()
+    );
+    println!("{}", token.as_str());
+    Ok(())
+}
+
+async fn import_v1(users: PathBuf, identities: PathBuf) -> Result<(), Box<dyn Error>> {
+    let read =
+        |path: &PathBuf| File::open(path).map_err(|error| format!("{}: {error}", path.display()));
+    let users_csv = read(&users)?;
+    let identities_csv = read(&identities)?;
+    let users =
+        v1::read_users(users_csv).map_err(|error| format!("{}: {error}", users.display()))?;
+    let identities = v1::read_identities(identities_csv)
+        .map_err(|error| format!("{}: {error}", identities.display()))?;
+
+    let db = api_db()?;
+    if let Some(path) = db.back_up().await? {
+        eprintln!("Backed api.sqlite up to {} first.", path.display());
+    }
+    let summary = v1::import(&db, users, identities).await?;
+    println!("{summary}");
     Ok(())
 }
 

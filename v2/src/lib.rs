@@ -11,6 +11,7 @@ mod cache;
 pub mod config;
 pub mod data;
 mod docs;
+pub mod limits;
 pub mod proto;
 mod services;
 pub mod v1;
@@ -27,13 +28,14 @@ use axum::{
 use tokio::net::TcpListener;
 
 use crate::cache::ResponseCache;
-pub use crate::{accounts::Accounts, config::Config, v1::V1};
+pub use crate::{accounts::Accounts, config::Config, limits::Limits, v1::V1};
 
 /// What request handlers share.
 #[derive(Clone, Debug)]
 pub struct AppState {
     data_version: Arc<str>,
     accounts: Accounts,
+    limits: Arc<Limits>,
     cache: ResponseCache,
     v1: Option<V1>,
 }
@@ -56,6 +58,7 @@ impl AppState {
         Self {
             data_version: config.data_version.as_str().into(),
             accounts,
+            limits: Arc::new(Limits::new(config.trusted_proxy)),
             cache: ResponseCache::default(),
             v1: config.v1_url.clone().map(V1::new),
         }
@@ -66,6 +69,12 @@ impl AppState {
     pub fn accounts(&self) -> &Accounts {
         &self.accounts
     }
+
+    /// The rate limits.
+    #[must_use]
+    pub fn limits(&self) -> &Limits {
+        &self.limits
+    }
 }
 
 /// Builds the router for the API: the gRPC services under their package
@@ -73,7 +82,8 @@ impl AppState {
 ///
 /// Every call to the services needs an API token except those
 /// [`accounts::needs_token`] lists as public, since the token check is a
-/// layer over the whole router.
+/// layer over the whole router. Inside it, the rate limits count each call
+/// with a token.
 pub fn app(state: AppState) -> Router {
     let v1 = state.v1.clone().map_or_default(v1::routes);
     Router::new()
@@ -81,6 +91,10 @@ pub fn app(state: AppState) -> Router {
         .merge(services::routes(&state))
         .merge(docs::routes())
         .fallback(not_found)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            limits::rate_limit,
+        ))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             accounts::require_token,
@@ -91,7 +105,8 @@ pub fn app(state: AppState) -> Router {
 }
 
 /// Serves the API on `listener` until `shutdown` completes, then waits for
-/// requests in flight to finish. It backs `api.sqlite` up meanwhile.
+/// requests in flight to finish. It backs `api.sqlite` up meanwhile, and
+/// drops idle rate limit buckets.
 ///
 /// Each connection is HTTP/1.1 or HTTP/2, which gRPC needs, as the client
 /// starts it: over plain TCP, HTTP/2 with prior knowledge (h2c), as gRPC
@@ -107,6 +122,7 @@ pub async fn serve(
 ) -> io::Result<()> {
     tracing::info!(addr = %listener.local_addr()?, "listening");
     let backups = tokio::spawn(state.accounts.db().clone().run_backups());
+    let limits = tokio::spawn(Arc::clone(&state.limits).run());
     let served = axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<SocketAddr>(),
@@ -114,6 +130,7 @@ pub async fn serve(
     .with_graceful_shutdown(shutdown)
     .await;
     backups.abort();
+    limits.abort();
     served
 }
 

@@ -39,6 +39,11 @@ pub const GITHUB_CLIENT_SECRET: &str = "MADGRADES_GITHUB_CLIENT_SECRET";
 /// sessions end when it restarts.
 pub const COOKIE_KEY: &str = "MADGRADES_COOKIE_KEY";
 
+/// The variable that says the server is behind a reverse proxy that appends
+/// the client's address to `X-Forwarded-For`: `true` or `false`, `false` by
+/// default. When it's `true`, the rate limits take a client's address from
+/// that header's last entry rather than the connection's.
+pub const TRUSTED_PROXY: &str = "MADGRADES_TRUSTED_PROXY";
 /// The variable with the URL of the v1 server, such as `http://api-v1:80`,
 /// which `/v1` and v1's assets are forwarded to. Without it, `/v1` isn't
 /// served.
@@ -62,6 +67,9 @@ pub struct Config {
     pub github: Option<GitHub>,
     /// The key that signs and encrypts cookies, if one is set.
     pub cookie_key: Option<Secret>,
+    /// Whether the server is behind a reverse proxy whose `X-Forwarded-For`
+    /// has the client's address.
+    pub trusted_proxy: bool,
     /// The v1 server that `/v1` is forwarded to, if it's served.
     pub v1_url: Option<Url>,
 }
@@ -216,6 +224,7 @@ impl Config {
             },
             None => None,
         };
+        let trusted_proxy = parse_bool(TRUSTED_PROXY, var(TRUSTED_PROXY))?;
         let v1_url = var(V1_URL)
             .map(|value| {
                 http_url(
@@ -248,8 +257,22 @@ impl Config {
             base_url,
             github,
             cookie_key,
+            trusted_proxy,
             v1_url,
         })
+    }
+}
+
+/// A `true` or `false` variable's value, `false` if it isn't set.
+fn parse_bool(name: &'static str, value: Option<String>) -> Result<bool, ConfigError> {
+    match value.as_deref() {
+        None | Some("false") => Ok(false),
+        Some("true") => Ok(true),
+        Some(_) => Err(ConfigError {
+            name,
+            value: Value::Shown(value.unwrap_or_default()),
+            expected: "true or false",
+        }),
     }
 }
 
@@ -324,6 +347,7 @@ mod tests {
                 base_url: Url::parse("http://localhost:8080").unwrap(),
                 github: None,
                 cookie_key: None,
+                trusted_proxy: false,
                 v1_url: None,
             })
         );
@@ -342,6 +366,7 @@ mod tests {
             (GITHUB_CLIENT_ID, "client-id"),
             (GITHUB_CLIENT_SECRET, "client-secret"),
             (COOKIE_KEY, &STANDARD.encode(key)),
+            (TRUSTED_PROXY, "true"),
             (V1_URL, "http://api-v1:80"),
         ])
         .unwrap();
@@ -361,6 +386,7 @@ mod tests {
                     Secret::new("client-secret")
                 )),
                 cookie_key: Some(Secret::new(key)),
+                trusted_proxy: true,
                 v1_url: Some(Url::parse("http://api-v1:80").unwrap()),
             }
         );
@@ -470,5 +496,14 @@ mod tests {
             );
             assert!(!error.contains(key), "{error}");
         }
+    }
+
+    #[test]
+    fn reads_trusted_proxy() {
+        assert!(!config(&[(TRUSTED_PROXY, "false")]).unwrap().trusted_proxy);
+        assert_eq!(
+            error(&[(TRUSTED_PROXY, "yes")]),
+            "MADGRADES_TRUSTED_PROXY is \"yes\", but should be true or false"
+        );
     }
 }
