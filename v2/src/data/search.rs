@@ -222,16 +222,17 @@ impl SearchRequest {
     /// with 0 for [`DEFAULT_PAGE_SIZE`] and at most
     /// [`MAX_PAGE_SIZE`](super::queries::list::MAX_PAGE_SIZE), and
     /// `page_token`, the previous page's `next_page_token` for the same
-    /// query or empty for the first.
+    /// query or empty for the first, and `skip`, how many results to pass
+    /// over after the token's offset, as [`Paging::new`] reads it.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] if any of them isn't valid.
-    pub fn parse(query: &str, page_size: i32, page_token: &str) -> Result<Self> {
+    pub fn parse(query: &str, page_size: i32, page_token: &str, skip: i32) -> Result<Self> {
         let key = RequestKey::of(&["search", query]);
         Ok(Self {
             query: Query::parse(query)?,
-            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?,
+            paging: Paging::new(page_size, page_token, skip, DEFAULT_PAGE_SIZE, key)?,
         })
     }
 }
@@ -265,8 +266,8 @@ pub struct CourseSearchRequest {
 }
 
 impl CourseSearchRequest {
-    /// Parses a course search's `query`, `page_size` and `page_token` as
-    /// [`SearchRequest::parse`] does, and its `order_by` and `filter` as
+    /// Parses a course search's `query`, `page_size`, `page_token` and `skip`
+    /// as [`SearchRequest::parse`] does, and its `order_by` and `filter` as
     /// [`ListRequest::parse`] does.
     ///
     /// # Errors
@@ -276,12 +277,13 @@ impl CourseSearchRequest {
         query: &str,
         page_size: i32,
         page_token: &str,
+        skip: i32,
         order_by: &str,
         filter: &str,
     ) -> Result<Self> {
         let key = RequestKey::of(&["search", query, order_by, filter]);
         let query = Query::parse(query)?;
-        let paging = Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?;
+        let paging = Paging::new(page_size, page_token, skip, DEFAULT_PAGE_SIZE, key)?;
         Ok(Self {
             query,
             list: ListRequest::with_paging(paging, order_by, filter)?,
@@ -330,7 +332,7 @@ where
     } else {
         plan.counting_from("SELECT 1 FROM course_search")
     };
-    let plan = &plan;
+    let plan = &plan.in_one_query();
     // Courses that match every word come first, as in `search`, and when
     // sorted, each group is sorted, so "comp sci 5" by number lists COMP SCI
     // 5xx before courses that only match "sci". With one word, every match

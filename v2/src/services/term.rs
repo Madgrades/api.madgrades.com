@@ -46,6 +46,7 @@ impl term_service_server::TermService for TermService {
             "",
             request.page_size,
             &request.page_token,
+            request.skip,
             &request.order_by,
             &request.filter,
         )?;

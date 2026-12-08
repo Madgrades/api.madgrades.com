@@ -19,7 +19,7 @@ async fn statements<T>(db: &Database, read: impl AsyncFnOnce() -> T) -> u64 {
 }
 
 fn page(size: i32) -> ListRequest {
-    ListRequest::parse("", size, "", "", "").unwrap()
+    ListRequest::parse("", size, "", 0, "", "").unwrap()
 }
 
 /// The statements a page of 1 and a page of 100 run, which a page that reads

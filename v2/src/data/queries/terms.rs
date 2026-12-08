@@ -109,7 +109,9 @@ struct Row {
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Term>> {
+    // A term's row is only its code, so there's nothing to read by ID later.
     let page = Plan::new(request, ORDER, FILTERS, "name desc", "term_code")?
+        .in_one_query()
         .page::<Row>(
             db,
             concat!("SELECT code AS term_code FROM (", term_codes!(), ")"),
@@ -158,14 +160,14 @@ mod tests {
     #[tokio::test]
     async fn lists_terms() {
         assert_eq!(codes(&ListRequest::default()).await, [1252, 1244]);
-        let oldest_first = ListRequest::parse("", 0, "", "name", "").unwrap();
+        let oldest_first = ListRequest::parse("", 0, "", 0, "name", "").unwrap();
         assert_eq!(codes(&oldest_first).await, [1244, 1252]);
         let fall =
-            ListRequest::parse("", 0, "", "", "season = SEASON_FALL AND year = 2024").unwrap();
+            ListRequest::parse("", 0, "", 0, "", "season = SEASON_FALL AND year = 2024").unwrap();
         assert_eq!(codes(&fall).await, [1252]);
-        let spring = ListRequest::parse("", 0, "", "", "year = 2024").unwrap();
+        let spring = ListRequest::parse("", 0, "", 0, "", "year = 2024").unwrap();
         assert_eq!(codes(&spring).await, [1252, 1244]);
-        let bad = ListRequest::parse("", 0, "", "", "season = WINTER").unwrap();
+        let bad = ListRequest::parse("", 0, "", 0, "", "season = WINTER").unwrap();
         let db = database().await;
         assert!(list(&db, &bad).await.is_err());
     }
