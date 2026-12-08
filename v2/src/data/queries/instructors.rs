@@ -144,14 +144,15 @@ mod tests {
     #[tokio::test]
     async fn lists_instructors() {
         let db = database().await;
-        let request = ListRequest::parse(2, "", "graded desc", "").unwrap();
+        let request = ListRequest::parse("", 2, "", "graded desc", "").unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].id, "0003467904");
         assert!(page.items[0].grades.graded >= page.items[1].grades.graded);
         assert_eq!(page.total_size, Some(222));
 
         let name = page.items[0].display_name.clone();
-        let request = ListRequest::parse(0, "", "", &format!("display_name = {name:?}")).unwrap();
+        let request =
+            ListRequest::parse("", 0, "", "", &format!("display_name = {name:?}")).unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].id, "0003467904");
     }
@@ -161,7 +162,7 @@ mod tests {
     async fn lists_instructors_with_at_least_so_many_grades() {
         let db = database().await;
         let list = async |filter| {
-            let request = ListRequest::parse(0, "", "", filter).unwrap();
+            let request = ListRequest::parse("", 0, "", "", filter).unwrap();
             list(&db, &request).await.unwrap()
         };
         // Instructors with no grades count as 0, so a bound of 0 keeps them all.

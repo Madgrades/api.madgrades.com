@@ -15,12 +15,27 @@ impl From<data::Error> for Status {
         match error {
             data::Error::NotFound(message) => Status::not_found(message),
             data::Error::InvalidArgument(message) => Status::invalid_argument(message),
+            data::Error::TooSlow => too_slow(),
             data::Error::Sqlite(error) => {
                 tracing::error!(%error, "reading the course data failed");
                 Status::internal(INTERNAL)
             }
+            data::Error::Panic(error) => {
+                tracing::error!(%error, "reading the course data panicked");
+                Status::internal(INTERNAL)
+            }
         }
     }
+}
+
+/// The status of a request that ran past its time: a query past the
+/// statement deadline, or the whole request past [`REQUEST_TIME`](super::REQUEST_TIME).
+/// It's `DEADLINE_EXCEEDED`, not `RESOURCE_EXHAUSTED`, which clients read as
+/// a rate limit to wait out, while this request would fail again.
+pub(super) fn too_slow() -> Status {
+    Status::deadline_exceeded(
+        "The request took too long to answer. Try a shorter query or fewer filters.",
+    )
 }
 
 /// The status of a call that needs the course data before the server has
@@ -57,6 +72,10 @@ mod tests {
         let status = Status::from(data::Error::Sqlite(sqlx::Error::PoolClosed));
         expect_that!(status.code(), eq(Code::Internal));
         expect_that!(status.message(), eq(INTERNAL));
+
+        let status = Status::from(data::Error::TooSlow);
+        expect_that!(status.code(), eq(Code::DeadlineExceeded));
+        expect_that!(status.message(), contains_substring("took too long"));
 
         expect_that!(unavailable().code(), eq(Code::Unavailable));
         expect_that!(too_large("graded").code(), eq(Code::Internal));

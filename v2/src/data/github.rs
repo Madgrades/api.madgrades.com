@@ -15,6 +15,16 @@ pub const REPOSITORY: &str = "Madgrades/madgrades-course-db";
 /// The release asset with the gzipped database.
 pub const ASSET: &str = "course-db.sqlite.gz";
 
+/// The largest gzipped database the server downloads. Releases are about
+/// 110 MB; this leaves years of growth while keeping a bad release, or
+/// whatever answers in GitHub's place, from filling the disk.
+pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The longest a download may take in all, so a stalled or trickling one
+/// fails and is tried again at the next check instead of hanging the
+/// updater. A release takes seconds on a server's connection.
+const DOWNLOAD_TIME: Duration = Duration::from_mins(15);
+
 /// An error getting a release from GitHub.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -27,6 +37,9 @@ pub enum Error {
     /// The latest release has no database.
     #[error("release {0} has no {ASSET}")]
     NoAsset(String),
+    /// The download is larger than [`MAX_DOWNLOAD_BYTES`].
+    #[error("{ASSET} is larger than {MAX_DOWNLOAD_BYTES} bytes")]
+    TooLarge,
 }
 
 /// A release of course-db's database.
@@ -120,7 +133,9 @@ impl GitHubReleases {
     ///
     /// # Errors
     ///
-    /// Returns an error if the request or writing fails.
+    /// Returns an error if the request or writing fails, the download is
+    /// larger than [`MAX_DOWNLOAD_BYTES`], or it takes longer than
+    /// [`DOWNLOAD_TIME`].
     pub async fn download(
         &self,
         release: &Release,
@@ -130,10 +145,23 @@ impl GitHubReleases {
         // the token to the redirect's other host.
         let mut response = self
             .get(&release.asset_url, "application/octet-stream")
+            .timeout(DOWNLOAD_TIME)
             .send()
             .await?
             .error_for_status()?;
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_DOWNLOAD_BYTES)
+        {
+            return Err(Error::TooLarge);
+        }
+        // The length can be missing or wrong, so count what arrives too.
+        let mut written: u64 = 0;
         while let Some(chunk) = response.chunk().await? {
+            written = written.saturating_add(chunk.len() as u64);
+            if written > MAX_DOWNLOAD_BYTES {
+                return Err(Error::TooLarge);
+            }
             out.write_all(&chunk).await?;
         }
         out.flush().await?;

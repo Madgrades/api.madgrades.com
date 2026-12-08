@@ -8,7 +8,7 @@ use crate::data::Result;
 
 /// A request with the given wire fields, which may not parse.
 fn request(page_size: i32, page_token: &str, order_by: &str, filter: &str) -> Result<ListRequest> {
-    ListRequest::parse(page_size, page_token, order_by, filter)
+    ListRequest::parse("", page_size, page_token, order_by, filter)
 }
 
 const ORDER: &[(&str, &str)] = &[("name", "t.name"), ("gpa", "t.gpa")];
@@ -54,37 +54,64 @@ fn error(request: &Result<ListRequest>) -> String {
 #[test]
 fn plans_defaults() {
     let plan = plan(&Ok(ListRequest::default())).unwrap();
-    assert_eq!(
-        plan.paging,
-        Paging {
-            limit: DEFAULT_PAGE_SIZE,
-            offset: 0
-        }
-    );
+    assert_eq!(plan.paging.limit, DEFAULT_PAGE_SIZE);
+    assert_eq!(plan.paging.offset, 0);
     assert_eq!(plan.order, "t.name DESC NULLS LAST, t.id");
     assert_eq!(plan.conditions, []);
 }
 
 #[test]
 fn plans_pages() {
-    let paged = plan(&request(10, "30", "", "")).unwrap();
-    assert_eq!(
-        paged.paging,
-        Paging {
-            limit: 10,
-            offset: 30
-        }
-    );
+    let token = page_token::encode(30, list_key("", "", "")).unwrap();
+    let paged = plan(&request(10, &token, "", "")).unwrap();
+    assert_eq!(paged.paging.limit, 10);
+    assert_eq!(paged.paging.offset, 30);
     let large = plan(&request(5000, "", "", "")).unwrap();
     assert_eq!(large.paging.limit, MAX_PAGE_SIZE);
     assert_eq!(
         error(&request(-1, "", "", "")),
         "page_size can't be negative."
     );
-    assert_eq!(
-        error(&request(0, "abc", "", "")),
-        "page_token isn't a token this API returned."
+    for token in ["abc", "30", &usize::MAX.to_string()] {
+        assert_eq!(
+            error(&request(0, token, "", "")),
+            "page_token isn't a token this API returned."
+        );
+    }
+}
+
+#[gtest]
+fn binds_page_tokens_to_the_request() {
+    let token = page_token::encode(30, list_key("", "gpa desc", "graded >= 10")).unwrap();
+    expect_that!(
+        request(5, &token, "gpa desc", "graded >= 10"),
+        ok(anything())
     );
+    for (parent, order_by, filter) in [
+        ("", "gpa", "graded >= 10"),
+        ("", "gpa desc", "graded >= 1"),
+        ("courses/x", "gpa desc", "graded >= 10"),
+    ] {
+        let other = ListRequest::parse(parent, 5, &token, order_by, filter);
+        expect_that!(
+            error(&other),
+            eq(
+                "page_token is for a request with other fields; only page_size can change between pages."
+            ),
+            "{parent} {order_by} {filter}"
+        );
+    }
+}
+
+#[gtest]
+fn ends_a_list_at_the_largest_offset() {
+    let last = page_token::encode(page_token::MAX_OFFSET, list_key("", "", "")).unwrap();
+    let paging = request(i32::try_from(MAX_PAGE_SIZE).unwrap(), &last, "", "")
+        .unwrap()
+        .paging;
+    let page = paging.page(vec![0; MAX_PAGE_SIZE + 1]);
+    expect_that!(page.next_page_token, none());
+    expect_that!(paging.end(), eq(page_token::MAX_OFFSET + MAX_PAGE_SIZE + 1));
 }
 
 #[test]
@@ -133,14 +160,14 @@ fn plans_filters() {
 
 #[gtest]
 fn plans_at_least() {
-    let plan = plan(&request(0, "", "", "graded>=100 AND graded >= \"0\"")).unwrap();
-    expect_that!(
-        plan.conditions,
-        eq(&[
-            ("coalesce(g.graded, 0) >= ?", Value::Integer(100)),
-            ("coalesce(g.graded, 0) >= ?", Value::Integer(0)),
-        ])
-    );
+    for (filter, value) in [("graded>=100", 100), ("graded >= \"0\"", 0)] {
+        let plan = plan(&request(0, "", "", filter)).unwrap();
+        expect_that!(
+            plan.conditions,
+            eq(&[("coalesce(g.graded, 0) >= ?", Value::Integer(value))]),
+            "{filter}"
+        );
+    }
     for (filter, message) in [
         ("graded >= 1.5", "filter's graded can't be \"1.5\"."),
         ("graded >= -1", "filter's graded can't be \"-1\"."),
@@ -153,6 +180,28 @@ fn plans_at_least() {
         ("number >= 300", "filter's number takes =, not >=."),
     ] {
         expect_that!(error(&request(0, "", "", filter)), eq(message), "{filter}");
+    }
+}
+
+#[gtest]
+fn limits_restrictions() {
+    let five = "subjects:subjects/266 AND number = 1 AND term = terms/1252 AND graded >= 1 \
+        AND average_graded >= 1";
+    expect_that!(parse_filter(five), ok(len(eq(MAX_RESTRICTIONS))));
+    expect_that!(
+        error(&request(0, "", "", &format!("{five} AND other = 1"))),
+        eq("filter can have at most 5 restrictions.")
+    );
+    for filter in [
+        "graded >= 1 AND graded >= 2",
+        r#"subjects:"subjects/266" AND number = 1 AND subjects:"subjects/600""#,
+    ] {
+        let field = filter.split([' ', ':']).next().unwrap();
+        expect_that!(
+            error(&request(0, "", "", filter)),
+            eq(&format!("filter can have {field} only once.")),
+            "{filter}"
+        );
     }
 }
 
@@ -257,9 +306,13 @@ async fn pages_rows() {
     let db = Database::with_pool("t.sqlite".into(), "v", pool);
     let first = ids(&db, plan(&request(2, "", "gpa desc", "")).unwrap()).await;
     assert_eq!(first.items, [3, 1]);
-    assert_eq!(first.next_page_token.as_deref(), Some("2"));
+    let token = first.next_page_token.unwrap();
+    assert_eq!(
+        page_token::decode(&token, list_key("", "gpa desc", "")).unwrap(),
+        2
+    );
     assert_eq!(first.total_size, Some(3));
-    let second = ids(&db, plan(&request(2, "2", "gpa desc", "")).unwrap()).await;
+    let second = ids(&db, plan(&request(2, &token, "gpa desc", "")).unwrap()).await;
     assert_eq!(second.items, [2]);
     assert_eq!(second.next_page_token, None);
     let filtered = plan(&request(0, "", "", r#"subjects:"subjects/266""#))

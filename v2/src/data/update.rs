@@ -47,6 +47,9 @@ pub enum UpdateError {
     /// The release's tag can't be a file name.
     #[error("release tag {0:?} isn't a valid file name")]
     Tag(String),
+    /// The release's database is larger than [`MAX_DATABASE_BYTES`].
+    #[error("release {0} is larger than {MAX_DATABASE_BYTES} bytes gunzipped")]
+    TooLarge(String),
     /// A task opening or writing files panicked.
     #[error("updating panicked: {0}")]
     Panic(#[from] JoinError),
@@ -56,6 +59,11 @@ fn io_error(context: impl Into<String>) -> impl FnOnce(io::Error) -> UpdateError
     let context = context.into();
     move |source| UpdateError::Io { context, source }
 }
+
+/// The largest database the server gunzips a release into. Releases are
+/// about 410 MB; this leaves years of growth while keeping a gzip bomb from
+/// filling the disk.
+const MAX_DATABASE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// The longest the server waits to try again when it has no release to serve
 /// and getting one failed.
@@ -227,9 +235,20 @@ impl Updater {
         let gunzip_dir = dir.clone();
         let sqlite = spawn_blocking(move || {
             let mut sqlite = temporary_file(&gunzip_dir)?;
-            let mut decoder = GzDecoder::new(io::BufReader::new(gz.as_file()));
-            io::copy(&mut decoder, sqlite.as_file_mut())
-                .and_then(|_| sqlite.as_file().sync_all())
+            // One byte past the limit tells a file at the limit from a larger
+            // one.
+            let mut decoder = io::Read::take(
+                GzDecoder::new(io::BufReader::new(gz.as_file())),
+                MAX_DATABASE_BYTES + 1,
+            );
+            let written = io::copy(&mut decoder, sqlite.as_file_mut())
+                .map_err(io_error(format!("gunzipping release {gunzip_tag}")))?;
+            if written > MAX_DATABASE_BYTES {
+                return Err(UpdateError::TooLarge(gunzip_tag));
+            }
+            sqlite
+                .as_file()
+                .sync_all()
                 .map_err(io_error(format!("gunzipping release {gunzip_tag}")))?;
             Ok::<_, UpdateError>(sqlite)
         })

@@ -95,6 +95,28 @@ a new entry, not an edit.
   [STRICT tables](https://sqlite.org/stricttables.html),
   [jiff](https://docs.rs/jiff/1.0.3/jiff/struct.Timestamp.html). #142, #143.
 
+- **Bounded request cost on the course data** (2026-12-08). A search query
+  is at most 200 bytes and 10 distinct words; a filter at most 5
+  restrictions, each field once; a request message at most 64 KB; a data
+  method at most 10 s; and each course-db statement at most 2 s, enforced by
+  a SQLite progress handler set when a connection is acquired (sqlx's
+  `LockedSqliteHandle::set_progress_handler`), since dropping a request
+  doesn't stop SQLite. A stopped statement is `DEADLINE_EXCEEDED`, not
+  `RESOURCE_EXHAUSTED`, which madgrades.com reads as a rate limit to retry.
+  Typo correction uses a SymSpell-style deletion index of hashes, built once
+  per release (3 MB and 11 ms for the largest vocabulary, about 50 times
+  faster per word than comparing every word). Page tokens are base64url of
+  the offset and 8 bytes of a SHA-256 of the request's other fields
+  (AIP-158), with the offset capped at 1,000,000: the cost of any offset is
+  bounded by its table, so the cap only rules out absurd values, and a
+  10,000 cap would stop paging through the 250,000 offerings. Downloads are
+  capped at 512 MB gzipped and 4 GB gunzipped (a release is 113 MB and
+  412 MB) and checked with `PRAGMA quick_check`. Sources:
+  [SQLite progress handler](https://sqlite.org/c3ref/progress_handler.html),
+  [trusted_schema](https://sqlite.org/pragma.html#pragma_trusted_schema),
+  [SymSpell](https://github.com/wolfgarbe/SymSpell),
+  [AIP-158](https://aip.dev/158). #157.
+
 - **Security fixes before the first deploy** (2026-12-08). `/v1`
   forwarding accepts only paths still under `/v1` or `/assets/` after `Url`
   resolves their dot segments, and none with an encoded slash or backslash,

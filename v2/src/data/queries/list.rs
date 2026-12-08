@@ -3,8 +3,11 @@
 //! subset of [AIP-160](https://aip.dev/160): restrictions joined by `AND`, each
 //! a field, `=`, `:` (has) or `>=`, and a value.
 
+pub(crate) mod page_token;
+
 use sqlx::{FromRow, QueryBuilder, Sqlite, sqlite::SqliteRow};
 
+use self::page_token::RequestKey;
 use crate::data::{Database, Error, Result};
 
 /// The page size of a List method when a request doesn't give one.
@@ -12,6 +15,10 @@ pub const DEFAULT_PAGE_SIZE: usize = 50;
 
 /// The largest page size. Larger requests get pages this size.
 pub const MAX_PAGE_SIZE: usize = 100;
+
+/// The most restrictions a filter can have. Each can add a subquery, and no
+/// page needs more than a few, so this bounds a filter's cost.
+pub const MAX_RESTRICTIONS: usize = 5;
 
 /// A List method's request, parsed from its wire fields by
 /// [`ListRequest::parse`]. Its filter's and order's field names are checked
@@ -32,6 +39,7 @@ impl Default for ListRequest {
             paging: Paging {
                 limit: DEFAULT_PAGE_SIZE,
                 offset: 0,
+                key: list_key("", "", ""),
             },
             order_by: Vec::new(),
             filter: Vec::new(),
@@ -40,22 +48,37 @@ impl Default for ListRequest {
 }
 
 impl ListRequest {
-    /// Parses a List method's `page_size`, with 0 for [`DEFAULT_PAGE_SIZE`]
-    /// and at most [`MAX_PAGE_SIZE`], its `page_token`, the previous page's
-    /// `next_page_token` or empty for the first, its `order_by`, fields to sort
-    /// by such as `gpa desc, name`, or empty for the default, and its
-    /// `filter`, restrictions joined by `AND` such as `subjects:"subjects/266"`.
+    /// Parses a List method's `parent`, empty for a top-level collection,
+    /// its `page_size`, with 0 for [`DEFAULT_PAGE_SIZE`] and at most
+    /// [`MAX_PAGE_SIZE`], its `page_token`, the previous page's
+    /// `next_page_token` for the same parent, order and filter, or empty for
+    /// the first, its `order_by`, fields to sort by such as `gpa desc, name`,
+    /// or empty for the default, and its `filter`, at most
+    /// [`MAX_RESTRICTIONS`] restrictions on different fields joined by `AND`,
+    /// such as `subjects:"subjects/266"`.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] if any of them isn't valid.
-    pub fn parse(page_size: i32, page_token: &str, order_by: &str, filter: &str) -> Result<Self> {
+    pub fn parse(
+        parent: &str,
+        page_size: i32,
+        page_token: &str,
+        order_by: &str,
+        filter: &str,
+    ) -> Result<Self> {
+        let key = list_key(parent, order_by, filter);
         Ok(Self {
-            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE)?,
+            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?,
             order_by: parse_order_by(order_by)?,
             filter: parse_filter(filter)?,
         })
     }
+}
+
+/// The key a List's page tokens are bound to.
+fn list_key(parent: &str, order_by: &str, filter: &str) -> RequestKey {
+    RequestKey::of(&["list", parent, order_by, filter])
 }
 
 /// A field to sort by, and which way.
@@ -212,17 +235,22 @@ pub(crate) fn text(value: &str) -> Option<Value> {
     Some(Value::Text(value.to_owned()))
 }
 
-/// The page a request asks for: how many items, after how many.
+/// The page a request asks for: how many items, after how many, and the
+/// key of the request its tokens are bound to. The offset is at most
+/// [`page_token::MAX_OFFSET`] and the limit at most [`MAX_PAGE_SIZE`], so
+/// sums of them can't overflow.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Paging {
     pub limit: usize,
     pub offset: usize,
+    key: RequestKey,
 }
 
 impl Paging {
     /// Reads `page_size`, with `default` for 0 and at most
-    /// [`MAX_PAGE_SIZE`], and `page_token`, an offset.
-    pub fn new(page_size: i32, page_token: &str, default: usize) -> Result<Self> {
+    /// [`MAX_PAGE_SIZE`], and `page_token`, which must be one made for a
+    /// request with `key`.
+    pub fn new(page_size: i32, page_token: &str, default: usize, key: RequestKey) -> Result<Self> {
         let limit = match usize::try_from(page_size) {
             Ok(0) => default,
             Ok(size) => size.min(MAX_PAGE_SIZE),
@@ -231,18 +259,25 @@ impl Paging {
         let offset = if page_token.is_empty() {
             0
         } else {
-            page_token
-                .parse()
-                .map_err(|_| invalid("page_token isn't a token this API returned."))?
+            page_token::decode(page_token, key)?
         };
-        Ok(Self { limit, offset })
+        Ok(Self { limit, offset, key })
+    }
+
+    /// How many items from the start this page needs: up to its end, and one
+    /// more to tell whether there's a next page.
+    pub fn end(self) -> usize {
+        self.offset.saturating_add(self.limit).saturating_add(1)
     }
 
     /// The page of `items`, which are this page's and, to tell whether there's
-    /// a next page, at least one more if there is.
+    /// a next page, at least one more if there is. A list longer than
+    /// [`page_token::MAX_OFFSET`] ends there.
     pub fn page<T>(self, mut items: Vec<T>) -> Page<T> {
-        let next_page_token =
-            (items.len() > self.limit).then(|| (self.offset + self.limit).to_string());
+        let next_page_token = (items.len() > self.limit)
+            .then(|| self.offset.checked_add(self.limit))
+            .flatten()
+            .and_then(|next| page_token::encode(next, self.key));
         items.truncate(self.limit);
         Page {
             items,
@@ -324,7 +359,7 @@ impl Plan {
         count.push(")");
         let total_size: i64 = count.build_query_scalar().fetch_one(db.pool()).await?;
 
-        let Paging { limit, offset } = self.paging;
+        let Paging { limit, offset, .. } = self.paging;
         let mut query = QueryBuilder::<Sqlite>::new(select);
         self.push_where(&mut query);
         // One more than the page shows whether there's a next page.
@@ -332,7 +367,7 @@ impl Plan {
             .push(" ORDER BY ")
             .push(&self.order)
             .push(" LIMIT ")
-            .push_bind(to_i64(limit + 1))
+            .push_bind(to_i64(limit.saturating_add(1)))
             .push(" OFFSET ")
             .push_bind(to_i64(offset));
         let items = query.build_query_as::<T>().fetch_all(db.pool()).await?;
@@ -423,7 +458,8 @@ fn order_sql(order_by: &[OrderTerm], fields: &[(&str, &str)], id: &str) -> Resul
     Ok(terms.join(", "))
 }
 
-/// A filter's restrictions.
+/// A filter's restrictions: at most [`MAX_RESTRICTIONS`], each on a
+/// different field.
 fn parse_filter(filter: &str) -> Result<Vec<Restriction>> {
     let mut restrictions = Vec::new();
     let mut rest = filter.trim();
@@ -462,6 +498,14 @@ fn parse_filter(filter: &str) -> Result<Vec<Restriction>> {
         };
         if value.is_empty() {
             return Err(invalid(format!("filter's {name} needs a value.")));
+        }
+        if restrictions.iter().any(|r: &Restriction| r.field == name) {
+            return Err(invalid(format!("filter can have {name} only once.")));
+        }
+        if restrictions.len() == MAX_RESTRICTIONS {
+            return Err(invalid(format!(
+                "filter can have at most {MAX_RESTRICTIONS} restrictions."
+            )));
         }
         restrictions.push(Restriction {
             field: name.to_owned(),

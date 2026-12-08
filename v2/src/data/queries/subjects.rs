@@ -140,12 +140,12 @@ mod tests {
         assert_eq!(page.next_page_token, None);
         assert_eq!(page.total_size, Some(7));
 
-        let request = ListRequest::parse(1, "", "graded desc", "").unwrap();
+        let request = ListRequest::parse("", 1, "", "graded desc", "").unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].abbreviation, "MATH");
-        assert_eq!(page.next_page_token.as_deref(), Some("1"));
+        assert!(page.next_page_token.is_some());
 
-        let request = ListRequest::parse(0, "", "", r#"abbreviation = "E C E""#).unwrap();
+        let request = ListRequest::parse("", 0, "", "", r#"abbreviation = "E C E""#).unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].code, "320");
         assert_eq!(page.total_size, Some(1));
@@ -156,7 +156,7 @@ mod tests {
     async fn lists_subjects_with_at_least_so_many_grades() {
         let db = database().await;
         let codes = async |filter| {
-            let request = ListRequest::parse(0, "", "", filter).unwrap();
+            let request = ListRequest::parse("", 0, "", "", filter).unwrap();
             let page = list(&db, &request).await.unwrap();
             page.items.into_iter().map(|s| s.code).collect::<Vec<_>>()
         };

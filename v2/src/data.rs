@@ -28,9 +28,32 @@ pub enum Error {
     /// The request isn't valid, such as an unknown `order_by` field.
     #[error("{0}")]
     InvalidArgument(String),
+    /// A query ran past [`db::STATEMENT_TIME`], and SQLite stopped it.
+    #[error("a query ran too long")]
+    TooSlow,
     /// SQLite failed.
     #[error("SQLite failed: {0}")]
-    Sqlite(#[from] sqlx::Error),
+    Sqlite(sqlx::Error),
+    /// A task reading the data panicked.
+    #[error("a task panicked: {0}")]
+    Panic(#[from] tokio::task::JoinError),
+}
+
+impl From<sqlx::Error> for Error {
+    fn from(error: sqlx::Error) -> Self {
+        // SQLITE_INTERRUPT, which the statement deadline's progress handler
+        // causes; nothing else interrupts the course data's connections.
+        const INTERRUPTED: &str = "9";
+        let interrupted = error
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code)
+            .is_some_and(|code| code == INTERRUPTED);
+        if interrupted {
+            Self::TooSlow
+        } else {
+            Self::Sqlite(error)
+        }
+    }
 }
 
 /// A result of reading the course data.

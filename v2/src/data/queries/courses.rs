@@ -209,10 +209,16 @@ mod tests {
     async fn lists_courses() {
         let all = ListRequest::default();
         assert_eq!(numbers(&all).await.len(), 10);
-        let math = ListRequest::parse(0, "", "gpa desc", r#"subjects:"subjects/600""#).unwrap();
+        let math = ListRequest::parse("", 0, "", "gpa desc", r#"subjects:"subjects/600""#).unwrap();
         assert_eq!(numbers(&math).await, ["340", "221", "222"]);
-        let cross_listed =
-            ListRequest::parse(0, "", "", r#"subjects:"subjects/320" AND number = "252""#).unwrap();
+        let cross_listed = ListRequest::parse(
+            "",
+            0,
+            "",
+            "",
+            r#"subjects:"subjects/320" AND number = "252""#,
+        )
+        .unwrap();
         let db = database().await;
         let page = list(&db, &cross_listed).await.unwrap();
         assert_eq!(page.items.len(), 1);
@@ -223,7 +229,7 @@ mod tests {
     #[gtest]
     #[tokio::test]
     async fn lists_courses_with_at_least_so_many_grades() {
-        let request = |filter| ListRequest::parse(0, "", "graded desc", filter).unwrap();
+        let request = |filter| ListRequest::parse("", 0, "", "graded desc", filter).unwrap();
         // 300 averages 194.4 grades a report, so it's in at 194 and out at 195.
         expect_that!(
             numbers(&request("graded >= 1500 AND average_graded >= 194")).await,
