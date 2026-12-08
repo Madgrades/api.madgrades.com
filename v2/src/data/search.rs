@@ -7,6 +7,9 @@
 //! word starting with "cs". A word attached to a number is split from it:
 //! "math340" is "math 340".
 //!
+//! Courses that match every word rank first, then those that match some of
+//! them; subjects and instructors must match every word.
+//!
 //! When a query finds fewer than [`FEW`] results, each word of four or more
 //! letters also matches the indexed words one typo away, a letter added,
 //! removed, changed or two swapped, which a [`TypoIndex`] finds without
@@ -19,7 +22,7 @@
 mod typos;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     iter,
     sync::{Arc, Mutex, PoisonError},
 };
@@ -119,14 +122,16 @@ impl Query {
     }
 }
 
-/// Courses whose number, subjects or titles match any of `query`'s words,
-/// more matches first, up to `limit` of them.
+/// Courses whose number, subjects or titles match all of `query`'s words,
+/// then those that match any of them, up to `limit` of them. Matching every
+/// word comes first so "math 222" puts MATH 222 above the many courses that
+/// only match "math".
 ///
 /// # Errors
 ///
 /// Returns an error if SQLite fails.
 pub async fn courses(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
-    search(db, &COURSES, query, " OR ", limit).await
+    search(db, &COURSES, query, &[" AND ", " OR "], limit).await
 }
 
 /// Subjects whose abbreviation or name match all of `query`'s words, up to
@@ -136,7 +141,7 @@ pub async fn courses(db: &Database, query: &Query, limit: usize) -> Result<Vec<S
 ///
 /// Returns an error if SQLite fails.
 pub async fn subjects(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
-    search(db, &SUBJECTS, query, " AND ", limit).await
+    search(db, &SUBJECTS, query, &[" AND "], limit).await
 }
 
 /// Instructors whose names, or their nicknames, match all of `query`'s words,
@@ -146,7 +151,7 @@ pub async fn subjects(db: &Database, query: &Query, limit: usize) -> Result<Vec<
 ///
 /// Returns an error if SQLite fails.
 pub async fn instructors(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
-    search(db, &INSTRUCTORS, query, " AND ", limit).await
+    search(db, &INSTRUCTORS, query, &[" AND "], limit).await
 }
 
 /// How many results a page of search results has unless asked for another
@@ -248,41 +253,73 @@ pub async fn prepare(conn: &mut SqliteConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
+/// The IDs that match `query`'s words joined by each of `operators` in turn,
+/// each one's results after the previous ones', retried with typos corrected
+/// if they're fewer than [`FEW`].
 async fn search(
     db: &Database,
     index: &'static Index,
     query: &Query,
-    operator: &str,
+    operators: &[&str],
     limit: usize,
 ) -> Result<Vec<String>> {
     let words = &query.0;
     if words.is_empty() {
         return Ok(Vec::new());
     }
-    let found = run(
-        db.pool(),
-        index,
-        &join(words.iter().map(|w| term(w)), operator),
-        limit,
-    )
-    .await?;
+    let terms: Vec<String> = words.iter().map(|w| term(w)).collect();
+    let found = run_each(db.pool(), index, &terms, operators, limit).await?;
     if found.len() >= FEW.min(limit) {
         return Ok(found);
     }
     let typo_index = db.vocabularies().get(db.pool(), index.table).await?;
-    let corrected = words.iter().map(|word| {
-        let typos: Vec<String> = if word.chars().count() < 4 || is_number(word) {
-            Vec::new()
-        } else {
-            typo_index
-                .one_typo_from(word)
-                .map(|typo| format!("\"{typo}\""))
-                .collect()
-        };
-        format!("({})", join(iter::once(term(word)).chain(typos), " OR "))
-    });
-    let corrected = join(corrected, operator);
-    run(db.pool(), index, &corrected, limit).await
+    let corrected: Vec<String> = words
+        .iter()
+        .map(|word| {
+            let typos: Vec<String> = if word.chars().count() < 4 || is_number(word) {
+                Vec::new()
+            } else {
+                typo_index
+                    .one_typo_from(word)
+                    .map(|typo| format!("\"{typo}\""))
+                    .collect()
+            };
+            format!("({})", join(iter::once(term(word)).chain(typos), " OR "))
+        })
+        .collect();
+    run_each(db.pool(), index, &corrected, operators, limit).await
+}
+
+/// The IDs that match `terms` joined by each of `operators` in turn, without
+/// repeats, up to `limit` of them. A query with one term is the same with any
+/// operator, so it runs once.
+async fn run_each(
+    pool: &SqlitePool,
+    index: &Index,
+    terms: &[String],
+    operators: &[&str],
+    limit: usize,
+) -> Result<Vec<String>> {
+    let operators = if terms.len() == 1 {
+        &operators[..operators.len().min(1)]
+    } else {
+        operators
+    };
+    let mut found: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for operator in operators {
+        if found.len() >= limit {
+            break;
+        }
+        let query = join(terms.iter().cloned(), operator);
+        for id in run(pool, index, &query, limit).await? {
+            if seen.insert(id.clone()) {
+                found.push(id);
+            }
+        }
+    }
+    found.truncate(limit);
+    Ok(found)
 }
 
 /// The IDs that match an FTS5 query, best first. The SQL is the index's

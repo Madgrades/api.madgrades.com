@@ -385,6 +385,32 @@ fn ranks_courses_that_more_students_took_higher_among_equal_matches() {
 }
 
 #[test]
+fn ranks_courses_that_match_every_word_first() {
+    let search = Input::default()
+        .offerings(&[
+            "1222,600,112,1,College Algebra,600-112,",
+            "1222,600,222,1,Calculus 2,600-222,",
+            "1222,448,222,1,History of Art,448-222,",
+            "1222,266,577,1,Algorithms,266-577,",
+            "1222,266,300,1,Programming II,266-300,",
+            "1222,448,577,1,Rome,448-577,",
+        ])
+        .grades(&[
+            "1222,600,112,001,9000,0,0,0,0,0,0",
+            "1222,266,300,001,9000,0,0,0,0,0,0",
+        ])
+        .search();
+
+    assert_eq!(
+        search.courses("math 222"),
+        ["600-222", "600-112", "448-222"]
+    );
+    assert_eq!(search.courses("cs 577")[0], "266-577");
+    assert_eq!(search.courses("comp sci 577")[0], "266-577");
+    assert_eq!(sorted(search.courses("222")), ["448-222", "600-222"]);
+}
+
+#[test]
 fn corrects_typos_when_a_query_finds_few_results() {
     let search = Input::default()
         .offerings(&["1222,600,221,1,Calculus,600-221,"])
