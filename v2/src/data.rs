@@ -37,6 +37,9 @@ pub enum Error {
     /// A task reading the data panicked.
     #[error("a task panicked: {0}")]
     Panic(#[from] tokio::task::JoinError),
+    /// A search table's vocabulary couldn't be indexed.
+    #[error("indexing a search vocabulary failed: {0}")]
+    Vocabulary(#[from] fst::Error),
 }
 
 impl From<sqlx::Error> for Error {

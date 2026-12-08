@@ -91,6 +91,11 @@ impl ListRequest {
         !self.filter.is_empty()
     }
 
+    /// The page the request asks for.
+    pub(crate) fn paging(&self) -> Paging {
+        self.paging
+    }
+
     /// Whether the request has an `order_by`.
     pub(crate) fn is_ordered(&self) -> bool {
         !self.order_by.is_empty()
@@ -347,7 +352,6 @@ impl Paging {
 #[derive(Clone)]
 pub(crate) struct Plan {
     conditions: Vec<(&'static str, Vec<Value>)>,
-    first: Option<(&'static str, Value)>,
     count_select: Option<&'static str>,
     order: String,
     id: String,
@@ -374,7 +378,6 @@ impl Plan {
         };
         let mut plan = Self {
             conditions: Vec::new(),
-            first: None,
             count_select: None,
             order: order_sql(order_by, order, id)?,
             id: id.to_owned(),
@@ -414,13 +417,6 @@ impl Plan {
         self
     }
 
-    /// Sorts the rows that meet `condition`, with one `?` where `value` is
-    /// bound, before the others, each group in the plan's order.
-    pub fn first(mut self, condition: &'static str, value: impl Into<Value>) -> Self {
-        self.first = Some((condition, value.into()));
-        self
-    }
-
     /// Counts the matching rows with `select` in place of the page's, one
     /// that reads less but matches the same rows under the plan's conditions.
     pub fn counting_from(mut self, select: &'static str) -> Self {
@@ -446,12 +442,37 @@ impl Plan {
     where
         T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
     {
+        let total_size = self.count(db, select).await?;
+        let items = self.rows(db, select).await?;
+        Ok(Page {
+            total_size: Some(total_size),
+            ..self.paging.page(items)
+        })
+    }
+
+    /// Counts the rows of `select` that match, as [`Plan::page`] does.
+    pub async fn count(&self, db: &Database, select: &'static str) -> Result<i64> {
         let mut count = QueryBuilder::<Sqlite>::new("SELECT count(*) FROM (");
         count.push(self.count_select.unwrap_or(select));
         self.push_where(&mut count);
         count.push(")");
-        let total_size: i64 = count.build_query_scalar().fetch_one(db.pool()).await?;
+        Ok(count.build_query_scalar().fetch_one(db.pool()).await?)
+    }
 
+    /// The plan with its page `limit` rows from `offset`, in place of the
+    /// request's. [`Plan::rows`] reads one more, as for any page.
+    pub fn with_page(mut self, offset: usize, limit: usize) -> Self {
+        self.paging.offset = offset;
+        self.paging.limit = limit;
+        self
+    }
+
+    /// Reads the page's rows of `select`, as [`Plan::page`] does, and one
+    /// more if there is one.
+    pub async fn rows<T>(&self, db: &Database, select: &'static str) -> Result<Vec<T>>
+    where
+        T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
+    {
         let mut query = QueryBuilder::<Sqlite>::new(select);
         match select.split_once(" FROM ").filter(|_| self.by_id) {
             // The page's IDs first, from a query that reads only what its
@@ -467,11 +488,7 @@ impl Plan {
             }
             None => self.push_page(&mut query),
         }
-        let items = query.build_query_as::<T>().fetch_all(db.pool()).await?;
-        Ok(Page {
-            total_size: Some(total_size),
-            ..self.paging.page(items)
-        })
+        Ok(query.build_query_as::<T>().fetch_all(db.pool()).await?)
     }
 
     /// Adds the plan's `WHERE`, `ORDER BY`, `LIMIT` and `OFFSET` to `query`.
@@ -489,14 +506,7 @@ impl Plan {
 
     /// Adds the plan's `ORDER BY` to `query`.
     fn push_order(&self, query: &mut QueryBuilder<Sqlite>) {
-        query.push(" ORDER BY ");
-        if let Some((condition, value)) = &self.first {
-            let (before, after) = condition.split_once('?').unwrap_or((condition, ""));
-            query.push("(").push(before);
-            push_value(query, value);
-            query.push(after).push(") DESC, ");
-        }
-        query.push(&self.order);
+        query.push(" ORDER BY ").push(&self.order);
     }
 
     /// Adds the conditions to `query` as a `WHERE` clause, binding each
