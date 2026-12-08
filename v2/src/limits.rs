@@ -37,7 +37,6 @@ use tokio::time::{self, MissedTickBehavior};
 use crate::{
     AppState,
     accounts::{AccountId, Caller, Kind, Limit, auth},
-    error::Code,
 };
 
 /// How often to drop the buckets of callers that have gone quiet.
@@ -315,8 +314,8 @@ pub async fn rate_limit(State(state): State<AppState>, request: Request, next: N
              your own API token."
         ),
     };
-    let grpc = auth::grpc_response_type(request.uri().path(), request.headers());
-    let mut response = auth::error_response(grpc, Code::ResourceExhausted, &message);
+    let mut response =
+        auth::grpc_error(request.headers(), tonic::Code::ResourceExhausted, &message);
     response
         .headers_mut()
         .insert(header::RETRY_AFTER, HeaderValue::from(seconds));

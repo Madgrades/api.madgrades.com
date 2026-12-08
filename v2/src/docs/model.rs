@@ -17,6 +17,9 @@ use pulldown_cmark::{Event, Parser, html};
 /// The package prefix of the API's own protos.
 const PACKAGE: &str = "madgrades.";
 
+/// The URL the examples call the API at.
+const BASE_URL: &str = "https://api.madgrades.com";
+
 /// The API's reference.
 #[derive(Debug)]
 pub(crate) struct Api {
@@ -36,6 +39,9 @@ pub(crate) struct Service {
 #[derive(Debug)]
 pub(crate) struct MethodLink {
     pub(super) name: String,
+    /// The method's full gRPC name, such as
+    /// `madgrades.v2.CourseService/GetCourse`.
+    pub(super) grpc: String,
     pub(super) http: Http,
     pub(super) resource: Option<String>,
 }
@@ -56,17 +62,24 @@ pub(crate) struct Resource {
     pub(super) enums: Vec<Enum>,
 }
 
-/// A method, with its HTTP mapping, request parameters and response.
+/// A method, with its request's fields, its response, an example call and
+/// its REST equivalent.
 #[derive(Debug)]
 pub(crate) struct Method {
     pub(super) name: String,
+    /// The method's full gRPC name, such as
+    /// `madgrades.v2.CourseService/GetCourse`.
+    pub(super) grpc: String,
+    /// A `buf curl` command that calls the method.
+    pub(super) example: String,
     pub(super) http: Http,
     pub(super) description: String,
-    pub(super) parameters: Vec<Parameter>,
+    pub(super) request: Vec<Field>,
     pub(super) response: TypeName,
 }
 
-/// A method's HTTP verb and URL path, from its `google.api.http` annotation.
+/// A method's REST equivalent: the HTTP verb and URL path of its
+/// `google.api.http` annotation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Http {
     pub(crate) verb: &'static str,
@@ -75,14 +88,6 @@ pub(crate) struct Http {
     /// The path with each variable written as its resource's pattern, such as
     /// `/v2/courses/{course}`.
     pub(super) path: String,
-}
-
-/// A request field, sent in the URL's path or its query.
-#[derive(Debug)]
-pub(crate) struct Parameter {
-    pub(super) name: String,
-    pub(super) location: &'static str,
-    pub(super) field: Field,
 }
 
 /// A message and its fields.
@@ -158,13 +163,14 @@ impl Api {
         Ok(reader.api())
     }
 
-    /// Every method's name and HTTP mapping.
+    /// Every method's full gRPC name, such as
+    /// `madgrades.v2.CourseService/GetCourse`.
     #[cfg(test)]
-    pub(crate) fn methods(&self) -> impl Iterator<Item = (&str, &Http)> {
+    pub(crate) fn methods(&self) -> impl Iterator<Item = &str> {
         self.services
             .iter()
             .flat_map(|service| &service.methods)
-            .map(|method| (method.name.as_str(), &method.http))
+            .map(|method| method.grpc.as_str())
     }
 
     /// The resource with the singular name `slug`.
@@ -260,6 +266,7 @@ impl<'a> Reader<'a> {
                 .methods()
                 .map(|method| MethodLink {
                     name: method.name().to_owned(),
+                    grpc: grpc_name(&method),
                     http: self.http(&method),
                     resource: self
                         .method_resource(&method)
@@ -322,26 +329,83 @@ impl<'a> Reader<'a> {
 
     fn method(&self, method: &MethodDescriptor, page: &str) -> Method {
         let http = self.http(method);
-        let input = method.input();
-        let parameters = input
-            .fields()
-            .map(|field| Parameter {
-                name: field.json_name().to_owned(),
-                location: if http.template.contains(&format!("{{{}", field.name())) {
-                    "path"
-                } else {
-                    "query"
-                },
-                field: self.field(&field, page),
-            })
-            .collect();
+        let grpc = grpc_name(method);
         Method {
             name: method.name().to_owned(),
+            example: self.example(method, &grpc, &http),
+            grpc,
             description: describe(&method.parent_file(), method.path()),
-            parameters,
+            request: method
+                .input()
+                .fields()
+                .map(|field| self.field(&field, page))
+                .collect(),
             response: self.type_name(&method.output(), page),
             http,
         }
+    }
+
+    /// A `buf curl` command that calls `method`, with its request's required
+    /// fields. Resource names are written as their patterns, such as
+    /// `courses/{course}`, and other strings as their field's name.
+    fn example(&self, method: &MethodDescriptor, grpc: &str, http: &Http) -> String {
+        let request = method.input();
+        let fields: Vec<_> = request
+            .fields()
+            .filter(|field| self.behaviors(field).iter().any(|b| b == "REQUIRED"))
+            .map(|field| {
+                let value = self
+                    .path_value(&request, &http.template, field.name())
+                    .or_else(|| self.reference_pattern(&field))
+                    .unwrap_or_else(|| format!("{{{}}}", field.name()));
+                let value = format!("{value:?}");
+                let value = if field.is_list() {
+                    format!("[{value}]")
+                } else {
+                    value
+                };
+                format!("{:?}: {value}", field.json_name())
+            })
+            .collect();
+
+        let mut lines = vec!["buf curl --protocol grpc".to_owned()];
+        if crate::accounts::needs_token(&format!("/{grpc}")) {
+            lines.push("--header \"Authorization: Bearer $MADGRADES_API_TOKEN\"".to_owned());
+        }
+        if !fields.is_empty() {
+            lines.push(format!("--data '{{{}}}'", fields.join(", ")));
+        }
+        lines.push(format!("{BASE_URL}/{grpc}"));
+        lines.join(" \\\n  ")
+    }
+
+    /// The value the path template gives a field, written as its resource's
+    /// pattern, such as `courses/{course}` for `{name=courses/*}`.
+    fn path_value(
+        &self,
+        request: &MessageDescriptor,
+        template: &str,
+        field: &str,
+    ) -> Option<String> {
+        let start = template.find(&format!("{{{field}="))?;
+        let end = start + template[start..].find('}')?;
+        let variable = &template[start + 1..end];
+        self.variable_pattern(request, variable).or_else(|| {
+            let (_, segments) = variable.split_once('=')?;
+            Some(segments.to_owned())
+        })
+    }
+
+    /// The pattern of the resource a field refers to, if it refers to one.
+    fn reference_pattern(&self, field: &FieldDescriptor) -> Option<String> {
+        let reference = message_extension(&field.options(), &self.extensions.resource_reference)?;
+        let resource_type = string_field(&reference, "type");
+        self.resources
+            .iter()
+            .find(|resource| resource.resource_type == resource_type)?
+            .patterns
+            .first()
+            .cloned()
     }
 
     fn message(&self, message: &MessageDescriptor, page: &str) -> Message {
@@ -388,7 +452,18 @@ impl<'a> Reader<'a> {
             type_name.label = format!("optional {}", type_name.label);
         }
 
-        let behaviors = match options
+        Field {
+            name: field.json_name().to_owned(),
+            type_name,
+            behaviors: self.behaviors(field),
+            description: describe(&field.parent_file(), field.path()),
+        }
+    }
+
+    /// The names of a field's behaviors, such as `REQUIRED`.
+    fn behaviors(&self, field: &FieldDescriptor) -> Vec<String> {
+        match field
+            .options()
             .get_extension(&self.extensions.field_behavior)
             .as_ref()
         {
@@ -398,13 +473,6 @@ impl<'a> Reader<'a> {
                 .filter_map(|number| behavior_name(&self.extensions.field_behavior, number))
                 .collect(),
             _ => Vec::new(),
-        };
-
-        Field {
-            name: field.json_name().to_owned(),
-            type_name,
-            behaviors,
-            description: describe(&field.parent_file(), field.path()),
         }
     }
 
@@ -499,6 +567,13 @@ impl<'a> Reader<'a> {
             .find(|pattern| wildcards(pattern) == segments)
             .cloned()
     }
+}
+
+/// A method's full gRPC name, such as
+/// `madgrades.v2.CourseService/GetCourse`, which is its path without the
+/// leading `/`.
+fn grpc_name(method: &MethodDescriptor) -> String {
+    format!("{}/{}", method.parent_service().full_name(), method.name())
 }
 
 /// A resource pattern with each variable replaced by `*`, as path templates
@@ -695,20 +770,60 @@ mod tests {
         assert_eq!(methods, ["GetCourse", "ListCourses", "SearchCourses"]);
 
         let get = &course.methods[0];
+        assert_eq!(get.grpc, "madgrades.v2.CourseService/GetCourse");
         assert_eq!(get.http.verb, "GET");
         assert_eq!(get.http.template, "/v2/{name=courses/*}");
         assert_eq!(get.http.path, "/v2/courses/{course}");
-        assert_eq!(get.parameters[0].name, "name");
-        assert_eq!(get.parameters[0].location, "path");
-        assert_eq!(get.parameters[0].field.behaviors, ["REQUIRED"]);
+        assert_eq!(get.request[0].name, "name");
+        assert_eq!(get.request[0].behaviors, ["REQUIRED"]);
         assert_eq!(get.response.label, "Course");
         assert_eq!(get.response.href.as_deref(), Some("#madgrades.v2.Course"));
         assert!(get.description.contains(">GET /v2/courses/641b1ff9"));
 
         let list = &course.methods[1];
-        assert_eq!(list.parameters[0].name, "pageSize");
-        assert_eq!(list.parameters[0].location, "query");
-        assert_eq!(list.parameters[0].field.behaviors, ["OPTIONAL"]);
+        assert_eq!(list.request[0].name, "pageSize");
+        assert_eq!(list.request[0].behaviors, ["OPTIONAL"]);
+    }
+
+    #[test]
+    fn writes_examples() {
+        let api = api();
+        let example = |slug: &str, method: &str| {
+            let resource = api.resource(slug).unwrap();
+            let method = resource.methods.iter().find(|m| m.name == method).unwrap();
+            method.example.clone()
+        };
+        assert_eq!(
+            example("course", "GetCourse"),
+            "buf curl --protocol grpc \\
+  --header \"Authorization: Bearer $MADGRADES_API_TOKEN\" \\
+  --data '{\"name\": \"courses/{course}\"}' \\
+  https://api.madgrades.com/madgrades.v2.CourseService/GetCourse"
+        );
+        assert_eq!(
+            example("courseOffering", "ListCourseOfferings"),
+            "buf curl --protocol grpc \\
+  --header \"Authorization: Bearer $MADGRADES_API_TOKEN\" \\
+  --data '{\"parent\": \"courses/{course}\"}' \\
+  https://api.madgrades.com/madgrades.v2.CourseService/ListCourseOfferings"
+        );
+        assert!(
+            example("courseGrades", "GetCourseGrades")
+                .contains(r#"--data '{"name": "courses/{course}/grades"}'"#)
+        );
+        assert!(example("course", "SearchCourses").contains(r#"--data '{"query": "{query}"}'"#));
+        assert!(
+            example("instructor", "BatchGetInstructors")
+                .contains(r#"--data '{"names": ["instructors/{instructor}"]}'"#)
+        );
+        assert!(!example("course", "ListCourses").contains("--data"));
+        // VersionService needs no token.
+        assert_eq!(
+            example("version", "GetVersion"),
+            "buf curl --protocol grpc \\
+  --data '{\"name\": \"version\"}' \\
+  https://api.madgrades.com/madgrades.v2.VersionService/GetVersion"
+        );
     }
 
     #[test]
@@ -786,9 +901,9 @@ mod tests {
     #[test]
     fn lists_every_method() {
         let api = api();
-        let methods: Vec<_> = api.methods().map(|(name, _)| name).collect();
+        let methods: Vec<_> = api.methods().collect();
         assert_eq!(methods.len(), 18);
-        assert!(methods.contains(&"GetCourseOfferingGrades"));
+        assert!(methods.contains(&"madgrades.v2.CourseService/GetCourseOfferingGrades"));
         for service in &api.services {
             for method in &service.methods {
                 assert!(method.resource.is_some(), "{}", method.name);

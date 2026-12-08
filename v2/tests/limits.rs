@@ -4,7 +4,7 @@
 use std::net::SocketAddr;
 
 use axum::{
-    body::{self, Body},
+    body::Body,
     extract::ConnectInfo,
     http::{HeaderMap, Request, StatusCode, header},
 };
@@ -12,10 +12,10 @@ use madgrades_api::{
     AppState, Config,
     accounts::site_key::{self, Origin},
 };
-use serde_json::Value;
 use tower::ServiceExt;
 
 const SEARCH_COURSES: &str = "/madgrades.v2.CourseService/SearchCourses";
+const GET_VERSION: &str = "/madgrades.v2.VersionService/GetVersion";
 const SITE: &str = "https://madgrades.com";
 
 fn state(trusted_proxy: bool) -> AppState {
@@ -30,7 +30,6 @@ fn state(trusted_proxy: bool) -> AppState {
 struct Response {
     status: StatusCode,
     headers: HeaderMap,
-    body: String,
 }
 
 impl Response {
@@ -40,8 +39,10 @@ impl Response {
             .map(|value| value.to_str().unwrap())
     }
 
-    fn json(&self) -> Value {
-        serde_json::from_str(&self.body).unwrap()
+    /// Whether the call got past the token check and the limits to the
+    /// service, whatever the service answered.
+    fn reached_the_service(&self) -> bool {
+        !matches!(self.grpc_status(), Some("7" | "8" | "16"))
     }
 }
 
@@ -53,33 +54,24 @@ async fn send(
     peer: &str,
     headers: &[(&str, &str)],
 ) -> Response {
-    let mut request = if path.starts_with("/madgrades.v2.") {
-        Request::post(path)
-            .header(header::CONTENT_TYPE, "application/grpc-web+proto")
-            .header("x-grpc-web", "1")
-    } else {
-        Request::get(path)
-    };
+    let mut request = Request::post(path)
+        .header(header::CONTENT_TYPE, "application/grpc-web+proto")
+        .header("x-grpc-web", "1");
     request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
     for (name, value) in headers {
         request = request.header(*name, *value);
     }
-    let mut request = request.body(Body::empty()).unwrap();
+    // An empty message, uncompressed.
+    let mut request = request.body(Body::from(vec![0u8; 5])).unwrap();
     let peer: SocketAddr = peer.parse().unwrap();
     request.extensions_mut().insert(ConnectInfo(peer));
     let response = madgrades_api::app(state.clone())
         .oneshot(request)
         .await
         .unwrap();
-    let status = response.status();
-    let headers = response.headers().clone();
-    let body = body::to_bytes(response.into_body(), usize::MAX)
-        .await
-        .unwrap();
     Response {
-        status,
-        headers,
-        body: String::from_utf8(body.to_vec()).unwrap(),
+        status: response.status(),
+        headers: response.headers().clone(),
     }
 }
 
@@ -131,23 +123,8 @@ async fn the_site_key_works_only_from_its_origin() {
         );
     }
 
-    let response = send(
-        &state,
-        "/v2/nothing",
-        &key,
-        peer,
-        &[("origin", "https://evil.example")],
-    )
-    .await;
-    assert_eq!(response.status, StatusCode::FORBIDDEN);
-    assert_eq!(response.json()["error"]["status"], "PERMISSION_DENIED");
-    assert_eq!(response.json()["error"]["code"], 403);
-
-    // From its origin, the call reaches the router, which has no such
-    // service yet.
     let response = send(&state, SEARCH_COURSES, &key, peer, &[("origin", SITE)]).await;
-    assert_eq!(response.grpc_status(), None);
-    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert!(response.reached_the_service(), "{:?}", response.headers);
 }
 
 #[tokio::test]
@@ -160,7 +137,7 @@ async fn personal_tokens_are_limited_per_token() {
     // From any address.
     for peer in ["192.0.2.1:1", "198.51.100.1:1"] {
         let response = send(&state, SEARCH_COURSES, token, peer, &[]).await;
-        assert_eq!(response.grpc_status(), None);
+        assert!(response.reached_the_service(), "{:?}", response.headers);
     }
     let response = send(&state, SEARCH_COURSES, token, "203.0.113.1:1", &[]).await;
     assert_eq!(response.status, StatusCode::OK);
@@ -170,11 +147,6 @@ async fn personal_tokens_are_limited_per_token() {
         response.headers["grpc-message"],
         "The API token is over its rate limit. Try again in 1 s."
     );
-
-    let response = send(&state, "/v2/nothing", token, "203.0.113.1:1", &[]).await;
-    assert_eq!(response.status, StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(response.headers[header::RETRY_AFTER], "1");
-    assert_eq!(response.json()["error"]["status"], "RESOURCE_EXHAUSTED");
 }
 
 #[tokio::test]
@@ -185,7 +157,7 @@ async fn the_site_key_is_limited_per_address() {
     let origin = [("origin", SITE)];
 
     let response = send(&state, SEARCH_COURSES, &key, "192.0.2.1:1", &origin).await;
-    assert_eq!(response.grpc_status(), None);
+    assert!(response.reached_the_service(), "{:?}", response.headers);
     // Another port is the same address.
     let response = send(&state, SEARCH_COURSES, &key, "192.0.2.1:2", &origin).await;
     assert_eq!(response.grpc_status(), Some("8"));
@@ -201,7 +173,7 @@ async fn the_site_key_is_limited_per_address() {
     assert_eq!(response.grpc_status(), Some("8"));
 
     let response = send(&state, SEARCH_COURSES, &key, "192.0.2.2:1", &origin).await;
-    assert_eq!(response.grpc_status(), None);
+    assert!(response.reached_the_service(), "{:?}", response.headers);
 }
 
 #[tokio::test]
@@ -214,7 +186,7 @@ async fn a_trusted_proxy_gives_the_client_address() {
     let from = |forwarded: &'static str| [("origin", SITE), ("x-forwarded-for", forwarded)];
 
     let response = send(&state, SEARCH_COURSES, &key, proxy, &from("192.0.2.1")).await;
-    assert_eq!(response.grpc_status(), None);
+    assert!(response.reached_the_service(), "{:?}", response.headers);
     // The client can't get a new bucket by adding addresses of its own.
     let response = send(
         &state,
@@ -227,7 +199,7 @@ async fn a_trusted_proxy_gives_the_client_address() {
     assert_eq!(response.grpc_status(), Some("8"));
 
     let response = send(&state, SEARCH_COURSES, &key, proxy, &from("192.0.2.2")).await;
-    assert_eq!(response.grpc_status(), None);
+    assert!(response.reached_the_service(), "{:?}", response.headers);
 }
 
 #[tokio::test]
@@ -236,11 +208,11 @@ async fn calls_without_a_token_are_not_counted() {
     let token = state.accounts().create_test_token().await.unwrap();
     set_limits(&state, 1, 1).await;
     for _ in 0..3 {
-        let response = send(&state, "/v2/version", "mg_not-a-token", "192.0.2.1:1", &[]).await;
-        assert_eq!(response.status, StatusCode::OK);
+        let response = send(&state, GET_VERSION, "mg_not-a-token", "192.0.2.1:1", &[]).await;
+        assert!(response.reached_the_service(), "{:?}", response.headers);
         let response = send(&state, SEARCH_COURSES, "mg_not-a-token", "192.0.2.1:1", &[]).await;
         assert_eq!(response.grpc_status(), Some("16"));
     }
     let response = send(&state, SEARCH_COURSES, token.as_str(), "192.0.2.1:1", &[]).await;
-    assert_eq!(response.grpc_status(), None);
+    assert!(response.reached_the_service(), "{:?}", response.headers);
 }

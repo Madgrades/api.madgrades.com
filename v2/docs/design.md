@@ -13,7 +13,7 @@ No query joins the two. A request checks its token against `api.sqlite`, then re
 
 ### Updates
 
-The server checks course-db's releases every hour. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned by `VersionService.GetVersion`. Responses only change when the data does, so the server caches each method's responses in memory, keyed on the request, and clears the cache when it swaps in a new release.
+The server checks course-db's releases every hour. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned by `VersionService.GetVersion`. Responses only change when the data does, so the server caches each method's responses in memory, keyed on the method, the encoded request and the data's version, up to a fixed size, and clears the cache when the version changes.
 
 ## API
 
@@ -84,14 +84,14 @@ The pages at the root, the sign-in page and the API's docs, are rendered on the 
 The API's docs are generated from the `.proto` files, so they can't disagree with the API:
 
 - `buf build` writes the protos and their imports as a descriptor set with their source info, which keeps every comment. It's committed, and CI checks it matches the protos. The server embeds it in its binary and generates its Rust types from it.
-- The docs pages walk the descriptor set with [prost-reflect](https://github.com/andrewhickman/prost-reflect): an index at `/docs` of the services and resources, and a page per resource at `/docs/{resource}`, by its singular name such as `/docs/courseOffering`, with its fields, and for each method its full gRPC name, its request fields and its response, each with its comment. Field behaviors such as `OUTPUT_ONLY` and `IDENTIFIER` are shown next to the fields they mark.
+- The docs pages walk the descriptor set with [prost-reflect](https://github.com/andrewhickman/prost-reflect): an index at `/docs` of the services and resources, and a page per resource at `/docs/{resource}`, by its singular name such as `/docs/courseOffering`, with its fields, and for each method its full gRPC name, its request fields and its response, each with its comment, a `buf curl` command that calls it, and its REST equivalent from its `google.api.http` annotation. Field behaviors such as `OUTPUT_ONLY` and `IDENTIFIER` are shown next to the fields they mark.
 - Comments are Markdown, as AIP-192 asks, rendered with [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark). An example request and response in a method's comment appears on its page as written.
 
 `api-linter` requires every message, field and method to have a comment, so nothing reaches the docs undocumented.
 
 ## Routing
 
-The server owns api.madgrades.com's port. It serves the gRPC services under their package path, `/madgrades.v2.*`, the pages at the root and `/auth`, and forwards `/v1` unchanged to the Rails app, so both versions run behind one address with no separate proxy. Turning `/v1` off removes the forwarding rule.
+The server owns api.madgrades.com's port, and takes HTTP/1.1 and HTTP/2 on it, including HTTP/2 without TLS as gRPC clients send it locally. It serves the gRPC services under their package path, `/madgrades.v2.*`, and reflection under `/grpc.reflection.*`, each taking gRPC and gRPC-Web, the docs at `/docs`, the pages at the root and `/auth`, and forwards `/v1` unchanged to the Rails app, so both versions run behind one address with no separate proxy. Turning `/v1` off removes the forwarding rule.
 
 ## Code
 

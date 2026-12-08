@@ -26,7 +26,7 @@ use madgrades_api::{
     config::{GitHub, Secret},
 };
 use oauth2::url::Url;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
@@ -177,7 +177,7 @@ impl Browser {
         Page {
             status,
             headers,
-            body: String::from_utf8(body.to_vec()).unwrap(),
+            body: String::from_utf8_lossy(&body).into_owned(),
         }
     }
 
@@ -226,52 +226,7 @@ async fn sign_in(browser: &mut Browser, mock: &MockGitHub) -> Page {
         .await
 }
 
-async fn api_request(browser: &mut Browser, token: Option<&str>) -> Page {
-    let mut request = Request::get("/v2/nothing");
-    if let Some(token) = token {
-        request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
-    }
-    browser.send(request, Body::empty()).await
-}
-
-fn json(page: &Page) -> Value {
-    serde_json::from_str(&page.body).unwrap()
-}
-
-#[tokio::test]
-async fn v2_needs_a_valid_token() {
-    let mut browser = Browser::new(&config(None));
-
-    let page = api_request(&mut browser, None).await;
-    assert_eq!(page.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(page.headers[header::WWW_AUTHENTICATE], "Bearer");
-    assert_eq!(
-        json(&page),
-        json!({
-            "error": {
-                "code": 401,
-                "message": "The request needs an API token, in an `authorization: Bearer` \
-                            header. Get one at https://api.example.com/.",
-                "status": "UNAUTHENTICATED",
-            }
-        })
-    );
-
-    let page = api_request(&mut browser, Some("mg_not-a-token")).await;
-    assert_eq!(page.status, StatusCode::UNAUTHORIZED);
-    assert_eq!(
-        page.headers[header::WWW_AUTHENTICATE],
-        r#"Bearer error="invalid_token""#
-    );
-    assert_eq!(json(&page)["error"]["status"], "UNAUTHENTICATED");
-
-    let token = browser.state.accounts().create_test_token().await.unwrap();
-    let page = api_request(&mut browser, Some(token.as_str())).await;
-    assert_eq!(page.status, StatusCode::NOT_FOUND);
-    assert_eq!(json(&page)["error"]["status"], "NOT_FOUND");
-}
-
-/// Calls a gRPC method the way gRPC-Web does.
+/// Calls a gRPC method the way gRPC-Web does, with an empty message.
 async fn grpc_call(browser: &mut Browser, path: &str, token: Option<&str>) -> Page {
     let mut request = Request::post(path)
         .header(header::CONTENT_TYPE, "application/grpc-web+proto")
@@ -279,10 +234,18 @@ async fn grpc_call(browser: &mut Browser, path: &str, token: Option<&str>) -> Pa
     if let Some(token) = token {
         request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
     }
-    browser.send(request, Body::empty()).await
+    browser.send(request, Body::from(vec![0u8; 5])).await
 }
 
 const SEARCH_COURSES: &str = "/madgrades.v2.CourseService/SearchCourses";
+
+/// The `grpc-status` of a call to a method that needs a token: `16`,
+/// `UNAUTHENTICATED`, without a valid one, or `12`, `UNIMPLEMENTED`, since the
+/// method isn't implemented yet.
+async fn api_status(browser: &mut Browser, token: Option<&str>) -> String {
+    let page = grpc_call(browser, SEARCH_COURSES, token).await;
+    page.headers["grpc-status"].to_str().unwrap().to_owned()
+}
 
 #[tokio::test]
 async fn grpc_services_need_a_valid_token() {
@@ -315,12 +278,12 @@ async fn grpc_services_need_a_valid_token() {
     assert_eq!(page.headers[header::CONTENT_TYPE], "application/grpc");
     assert_eq!(page.headers["grpc-status"], "16");
 
-    // With a token, the call reaches the router, which has no such service
-    // yet.
+    // With a token, the call reaches the service, which doesn't implement
+    // the method yet.
     let token = browser.state.accounts().create_test_token().await.unwrap();
     let page = grpc_call(&mut browser, SEARCH_COURSES, Some(token.as_str())).await;
-    assert!(!page.headers.contains_key("grpc-status"));
-    assert_eq!(page.status, StatusCode::NOT_FOUND);
+    assert_eq!(page.status, StatusCode::OK);
+    assert_eq!(page.headers["grpc-status"], "12");
 }
 
 #[tokio::test]
@@ -338,9 +301,9 @@ async fn version_and_reflection_need_no_token() {
 #[tokio::test]
 async fn public_routes_need_no_token() {
     let mut browser = Browser::new(&config(None));
-    assert_eq!(browser.get("/v2/version").await.status, StatusCode::OK);
     assert_eq!(browser.get("/").await.status, StatusCode::OK);
-    // Paths outside `/v2` aren't checked.
+    assert_eq!(browser.get("/docs").await.status, StatusCode::OK);
+    // Paths outside the services aren't checked.
     assert_eq!(browser.get("/nothing").await.status, StatusCode::NOT_FOUND);
 }
 
@@ -361,10 +324,8 @@ async fn a_new_token_replaces_the_old_one() {
     let new = madgrades_api::accounts::Token::generate().unwrap();
     assert!(accounts.replace_token(id, &old).await.unwrap());
     assert!(accounts.replace_token(id, &new).await.unwrap());
-    let page = api_request(&mut browser, Some(old.as_str())).await;
-    assert_eq!(page.status, StatusCode::UNAUTHORIZED);
-    let page = api_request(&mut browser, Some(new.as_str())).await;
-    assert_eq!(page.status, StatusCode::NOT_FOUND);
+    assert_eq!(api_status(&mut browser, Some(old.as_str())).await, "16");
+    assert_eq!(api_status(&mut browser, Some(new.as_str())).await, "12");
 }
 
 #[tokio::test]
@@ -451,8 +412,7 @@ async fn signs_in_and_makes_tokens() {
     let start = page.body.find("mg_").unwrap();
     let first = page.body[start..start + 46].to_owned();
     assert!(page.body.contains("it won't be shown again"));
-    let page = api_request(&mut browser, Some(&first)).await;
-    assert_eq!(page.status, StatusCode::NOT_FOUND);
+    assert_eq!(api_status(&mut browser, Some(&first)).await, "12");
 
     // It's shown once.
     let page = browser.get("/").await;
@@ -464,15 +424,12 @@ async fn signs_in_and_makes_tokens() {
     let start = page.body.find("mg_").unwrap();
     let second = page.body[start..start + 46].to_owned();
     assert_ne!(first, second);
-    let page = api_request(&mut browser, Some(&first)).await;
-    assert_eq!(page.status, StatusCode::UNAUTHORIZED);
-    let page = api_request(&mut browser, Some(&second)).await;
-    assert_eq!(page.status, StatusCode::NOT_FOUND);
+    assert_eq!(api_status(&mut browser, Some(&first)).await, "16");
+    assert_eq!(api_status(&mut browser, Some(&second)).await, "12");
 
     // Signing in again keeps the account and its token.
     sign_in(&mut browser, &mock).await;
-    let page = api_request(&mut browser, Some(&second)).await;
-    assert_eq!(page.status, StatusCode::NOT_FOUND);
+    assert_eq!(api_status(&mut browser, Some(&second)).await, "12");
 
     let page = browser.post("/auth/sign-out", "forged").await;
     assert_eq!(page.status, StatusCode::FORBIDDEN);

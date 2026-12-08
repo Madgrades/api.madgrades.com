@@ -1,5 +1,6 @@
 //! Accounts and API tokens: signing in with GitHub, the pages at the root
-//! where people get a token, and the check that `/v2` requests have one.
+//! where people get a token, and the check that calls to the API's services
+//! have one.
 
 pub(crate) mod auth;
 mod github;
@@ -21,8 +22,9 @@ use axum_extra::extract::cookie::Key;
 use oauth2::url::Url;
 
 use self::github::GitHub;
+pub(crate) use self::pages::error_page;
 pub use self::{
-    auth::{PROTECTED_PREFIXES, PUBLIC_PATHS, PUBLIC_PREFIXES, needs_token, require_token},
+    auth::{PROTECTED_PREFIXES, PUBLIC_PREFIXES, needs_token, require_token},
     store::{Account, AccountId, Caller, GitHubUser, Kind, Limit},
     token::Token,
 };

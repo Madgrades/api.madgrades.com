@@ -491,7 +491,18 @@ mod tests {
         )
         .unwrap();
         let task = tokio::spawn(db.run_backups());
-        let count = || fs::read_dir(dir.path()).unwrap().count();
+        // Counts whole backups, since a backup in progress also has a
+        // partial file and its journal.
+        let count = || {
+            fs::read_dir(dir.path())
+                .unwrap()
+                .filter(|entry| {
+                    let name = entry.as_ref().unwrap().file_name();
+                    let name = name.to_str().unwrap();
+                    name.starts_with("api-") && name.ends_with(".sqlite")
+                })
+                .count()
+        };
         for _ in 0..500 {
             if count() > 0 {
                 break;

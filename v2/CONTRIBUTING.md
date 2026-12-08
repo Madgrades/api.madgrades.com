@@ -2,15 +2,17 @@
 
 ## Setup
 
-The dev container in `.devcontainer/v2/` has everything the server needs: Rust, [buf](https://buf.build), Google's [api-linter](https://linter.aip.dev), [gnostic](https://github.com/google/gnostic)'s `protoc-gen-openapi` and [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov). Outside it, install those yourself; `rust-toolchain.toml` pins the Rust version, and rustup installs it on the first `cargo` command.
+The dev container in `.devcontainer/v2/` has everything the server needs: Rust, [buf](https://buf.build), Google's [api-linter](https://linter.aip.dev) and [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov). Outside it, install those yourself; `rust-toolchain.toml` pins the Rust version, and rustup installs it on the first `cargo` command.
 
 ## Running
 
-From `v2/`, start the server with `cargo run`. It listens on `0.0.0.0:8080`, which `MADGRADES_ADDR` changes, and reports the data version in `MADGRADES_DATA_VERSION`:
+From `v2/`, start the server with `cargo run`. It listens on `0.0.0.0:8080`, which `MADGRADES_ADDR` changes, and reports the data version in `MADGRADES_DATA_VERSION`. It takes gRPC over HTTP/2 without TLS, which `buf curl` sends with `--http2-prior-knowledge` and `grpcurl` with `-plaintext`, and gRPC-Web over HTTP/1.1 or HTTP/2:
 
 ```sh
 MADGRADES_DATA_VERSION=v2026.1 cargo run
-curl localhost:8080/v2/version
+buf curl --protocol grpc --http2-prior-knowledge \
+  http://localhost:8080/madgrades.v2.VersionService/GetVersion
+grpcurl -plaintext localhost:8080 list
 ```
 
 The server keeps accounts in `api.sqlite`, which it creates in the current directory and migrates when it starts. These variables configure it. Over plain HTTP, as on `localhost`, all of them are optional, but when `MADGRADES_BASE_URL` is `https`, the server refuses to start without the GitHub app and the cookie key:
@@ -104,21 +106,20 @@ cargo clippy --all-targets -- -D warnings
 cargo llvm-cov --fail-under-lines 90
 ```
 
-The tests in `tests/` send requests to the router from `madgrades_api::app` without a socket, and also run the built binary to check its configuration and its shutdown. Coverage includes the binary, so new code needs tests to keep lines above 90%.
+The tests in `tests/` send requests to the router from `madgrades_api::app` without a socket, call the services over a socket with tonic's generated clients and with gRPC-Web over HTTP/1.1, and run the built binary to check its configuration and its shutdown. Coverage includes the binary, so new code needs tests to keep lines above 90%.
 
-Calls to the gRPC services under `/madgrades.v2.*`, and requests under `/v2`, need an API token unless `PUBLIC_PREFIXES` or `PUBLIC_PATHS` in `src/accounts/auth.rs` lists them. Tests make one with `state.accounts().create_test_token()` on an `AppState` whose `api_db` is `:memory:`. The sign-in tests in `tests/accounts.rs` run against a local stand-in for GitHub's OAuth and REST endpoints, which `config::GitHub`'s URLs point to.
+Calls to the gRPC services under `/madgrades.v2.*` need an API token unless `PUBLIC_PREFIXES` in `src/accounts/auth.rs` lists them. Tests make one with `state.accounts().create_test_token()` on an `AppState` whose `api_db` is `:memory:`. The sign-in tests in `tests/accounts.rs` run against a local stand-in for GitHub's OAuth and REST endpoints, which `config::GitHub`'s URLs point to.
 
 To add a table or change one in `api.sqlite`, add the next numbered file to `migrations/` and list it in `MIGRATIONS` in `src/api_db.rs`. Never change a migration that's been merged, since servers that have applied it won't apply it again.
 
 ## Changing the API
 
-The `.proto` files in `proto/` define the API, and their comments are its reference, so every message, field and method needs one, in Markdown, and every method's comment has an example request and response. Follow the [AIPs](https://aip.dev): resources have a `name`, methods are the standard Get and List or custom methods, and each has a `google.api.http` GET mapping. Each service has a module in `src/services/` that routes its methods.
+The `.proto` files in `proto/` define the API, and their comments are its reference, so every message, field and method needs one, in Markdown, and every method's comment has an example request and response. Follow the [AIPs](https://aip.dev): resources have a `name`, methods are the standard Get and List or custom methods, and each has a `google.api.http` GET mapping. Each service has a module in `src/services/` that implements the trait tonic generates for it, and `src/services/mod.rs` routes it. A method whose responses only depend on the course data can cache them with `ResponseCache::get_or_load`, as `VersionService` does.
 
-The server's Rust types and its docs pages are generated from `proto/descriptor.binpb`, a descriptor set built from the `.proto` files and their imports with their comments, so the build needs neither buf nor protoc. `openapi.yaml` is generated from them too. After changing a `.proto` file, rebuild both from `proto/` and commit them with the change:
+The server's Rust types, its gRPC services and its docs pages are generated from `proto/descriptor.binpb`, a descriptor set built from the `.proto` files and their imports with their comments, so the build needs neither buf nor protoc. Reflection serves it too. After changing a `.proto` file, rebuild it from `proto/` and commit it with the change:
 
 ```sh
 buf build -o descriptor.binpb
-buf generate
 ```
 
 CI checks the `.proto` files from `proto/` with these, so run them too:

@@ -1,93 +1,348 @@
-//! Tests the API by sending requests to its router.
+//! Tests the API's gRPC services over a socket, as clients call them: with
+//! gRPC over HTTP/2, and with gRPC-Web over HTTP/1.1.
 
-use axum::{
-    body::{self, Body},
-    http::{Request, StatusCode, header},
+use std::net::SocketAddr;
+
+use madgrades_api::{
+    AppState, Config,
+    proto::madgrades::v2::{
+        GetCourseRequest, GetVersionRequest, Version, course_service_client::CourseServiceClient,
+        version_service_client::VersionServiceClient,
+    },
 };
-use madgrades_api::{Accounts, AppState, Config};
-use serde_json::{Value, json};
-use tower::ServiceExt;
+use prost::Message;
+use reqwest::{StatusCode, Version as HttpVersion};
+use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
+use tonic::{Code, Request, metadata::MetadataValue, transport::Channel};
 
-fn config(data_version: &str) -> Config {
-    Config {
-        data_version: data_version.to_owned(),
-        api_db: ":memory:".into(),
-        ..Config::from_vars(|_| None).unwrap()
+/// A server on a local port.
+struct Server {
+    addr: SocketAddr,
+    state: AppState,
+    shutdown: Option<oneshot::Sender<()>>,
+    task: Option<JoinHandle<std::io::Result<()>>>,
+}
+
+impl Server {
+    async fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let config = Config {
+            addr,
+            data_version: "v2026.1".to_owned(),
+            api_db: ":memory:".into(),
+            ..Config::from_vars(|_| None).unwrap()
+        };
+        let state = AppState::new(&config).unwrap();
+        let (shutdown, shutdown_received) = oneshot::channel::<()>();
+        let task = tokio::spawn(madgrades_api::serve(listener, state.clone(), async {
+            shutdown_received.await.ok();
+        }));
+        Self {
+            addr,
+            state,
+            shutdown: Some(shutdown),
+            task: Some(task),
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.addr)
+    }
+
+    /// A gRPC channel to the server, over HTTP/2 without TLS.
+    async fn channel(&self) -> Channel {
+        Channel::from_shared(self.url(""))
+            .unwrap()
+            .connect()
+            .await
+            .unwrap()
+    }
+
+    async fn stop(mut self) {
+        self.shutdown.take().unwrap().send(()).unwrap();
+        self.task.take().unwrap().await.unwrap().unwrap();
     }
 }
 
-fn state(data_version: &str) -> AppState {
-    AppState::new(&config(data_version)).unwrap()
+fn with_token<T>(message: T, token: &str) -> Request<T> {
+    let mut request = Request::new(message);
+    let value = MetadataValue::try_from(format!("Bearer {token}")).unwrap();
+    request.metadata_mut().insert("authorization", value);
+    request
 }
 
-async fn get(state: AppState, uri: &str) -> (StatusCode, Value) {
-    let token = state.accounts().create_test_token().await.unwrap();
-    let request = Request::get(uri)
-        .header(header::AUTHORIZATION, format!("Bearer {}", token.as_str()))
-        .body(Body::empty())
-        .unwrap();
-    let response = madgrades_api::app(state).oneshot(request).await.unwrap();
-    let status = response.status();
+#[tokio::test]
+async fn gets_the_version_over_grpc() {
+    let server = Server::start().await;
+    let mut client = VersionServiceClient::new(server.channel().await);
+    let request = GetVersionRequest {
+        name: "version".to_owned(),
+    };
+    let version = client.get_version(request).await.unwrap().into_inner();
     assert_eq!(
-        response.headers()[header::CONTENT_TYPE],
-        "application/json",
-        "{uri}"
+        version,
+        Version {
+            name: "version".to_owned(),
+            data_version: "v2026.1".to_owned(),
+        }
     );
-    let body = body::to_bytes(response.into_body(), usize::MAX)
+
+    // A second call gets the same response, from the cache.
+    let again = client.get_version(GetVersionRequest::default()).await;
+    assert_eq!(again.unwrap().into_inner(), version);
+
+    // There's only one version.
+    let request = GetVersionRequest {
+        name: "other".to_owned(),
+    };
+    let status = client.get_version(request).await.unwrap_err();
+    assert_eq!(status.code(), Code::NotFound);
+    assert_eq!(
+        status.message(),
+        "There's no version named `other`; its name is `version`."
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn protected_methods_need_a_token_over_grpc() {
+    let server = Server::start().await;
+    let mut client = CourseServiceClient::new(server.channel().await);
+    let request = || GetCourseRequest {
+        name: "courses/x".to_owned(),
+    };
+
+    let status = client.get_course(request()).await.unwrap_err();
+    assert_eq!(status.code(), Code::Unauthenticated);
+    assert_eq!(
+        status.message(),
+        "The request needs an API token, in an `authorization: Bearer` header. Get one at \
+         http://localhost:8080/."
+    );
+
+    let status = client
+        .get_course(with_token(request(), "mg_not-a-token"))
         .await
-        .unwrap();
-    (status, serde_json::from_slice(&body).unwrap())
+        .unwrap_err();
+    assert_eq!(status.code(), Code::Unauthenticated);
+
+    let token = server.state.accounts().create_test_token().await.unwrap();
+    let status = client
+        .get_course(with_token(request(), token.as_str()))
+        .await
+        .unwrap_err();
+    assert_eq!(status.code(), Code::Unimplemented);
+    assert_eq!(status.message(), "GetCourse isn't implemented yet.");
+    server.stop().await;
 }
 
 #[tokio::test]
-async fn get_version() {
-    let (status, body) = get(state("v2026.1"), "/v2/version").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"name": "version", "dataVersion": "v2026.1"}));
-}
-
-#[tokio::test]
-async fn get_version_defaults_to_unknown() {
-    let config = Config::from_vars(|_| None).unwrap();
-    let accounts = Accounts::in_memory(&config).unwrap();
-    let state = AppState::with_accounts(&config, accounts);
-    let (status, body) = get(state, "/v2/version").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body, json!({"name": "version", "dataVersion": "unknown"}));
-}
-
-#[tokio::test]
-async fn unknown_path_is_not_found() {
-    let (status, body) = get(state("v2026.1"), "/v2/nothing").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+async fn unknown_services_are_unimplemented() {
+    let server = Server::start().await;
+    let token = server.state.accounts().create_test_token().await.unwrap();
+    let mut client = tonic::client::Grpc::new(server.channel().await);
+    client.ready().await.unwrap();
+    let path = "/other.Service/Method".parse().unwrap();
+    let status = client
+        .unary::<_, GetVersionRequest, _>(
+            with_token(GetVersionRequest::default(), token.as_str()),
+            path,
+            tonic_prost::ProstCodec::<GetVersionRequest, GetVersionRequest>::default(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(status.code(), Code::Unimplemented);
     assert_eq!(
-        body,
-        json!({
-            "error": {
-                "code": 404,
-                "message": "No resource at /v2/nothing.",
-                "status": "NOT_FOUND",
-            }
-        })
+        status.message(),
+        "There's no service at /other.Service/Method."
     );
+    server.stop().await;
+}
+
+/// The frames of a gRPC-Web response body: its messages, and its trailers.
+fn grpc_web_frames(mut body: &[u8]) -> (Vec<Vec<u8>>, String) {
+    let mut messages = Vec::new();
+    let mut trailers = String::new();
+    while !body.is_empty() {
+        let flags = body[0];
+        let len = u32::from_be_bytes(body[1..5].try_into().unwrap()) as usize;
+        let frame = &body[5..5 + len];
+        if flags & 0x80 == 0 {
+            messages.push(frame.to_vec());
+        } else {
+            trailers.push_str(std::str::from_utf8(frame).unwrap());
+        }
+        body = &body[5 + len..];
+    }
+    (messages, trailers)
+}
+
+/// Calls a method with gRPC-Web over HTTP/1.1, as a browser does.
+async fn grpc_web_call(
+    server: &Server,
+    method: &str,
+    message: &impl Message,
+    token: Option<&str>,
+) -> reqwest::Response {
+    let mut body = vec![0];
+    let message = message.encode_to_vec();
+    body.extend(u32::try_from(message.len()).unwrap().to_be_bytes());
+    body.extend(message);
+    let client = reqwest::Client::builder().http1_only().build().unwrap();
+    let mut request = client
+        .post(server.url(&format!("/{method}")))
+        .header("content-type", "application/grpc-web+proto")
+        .header("x-grpc-web", "1")
+        .body(body);
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.unwrap();
+    assert_eq!(response.version(), HttpVersion::HTTP_11);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/grpc-web+proto"
+    );
+    response
 }
 
 #[tokio::test]
-async fn unimplemented_method_is_501() {
-    let (status, body) = get(
-        state("v2026.1"),
-        "/v2/courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades",
+async fn gets_the_version_over_grpc_web() {
+    let server = Server::start().await;
+    let response = grpc_web_call(
+        &server,
+        "madgrades.v2.VersionService/GetVersion",
+        &GetVersionRequest {
+            name: "version".to_owned(),
+        },
+        None,
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
+    let body = response.bytes().await.unwrap();
+    let (messages, trailers) = grpc_web_frames(&body);
+    assert_eq!(messages.len(), 1);
     assert_eq!(
-        body,
-        json!({
-            "error": {
-                "code": 501,
-                "message": "GetCourseGrades isn't implemented yet.",
-                "status": "UNIMPLEMENTED",
-            }
-        })
+        Version::decode(messages[0].as_slice()).unwrap(),
+        Version {
+            name: "version".to_owned(),
+            data_version: "v2026.1".to_owned(),
+        }
     );
+    assert!(trailers.contains("grpc-status:0"), "{trailers}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn protected_methods_need_a_token_over_grpc_web() {
+    let server = Server::start().await;
+    let method = "madgrades.v2.CourseService/GetCourse";
+    let request = GetCourseRequest {
+        name: "courses/x".to_owned(),
+    };
+
+    let response = grpc_web_call(&server, method, &request, None).await;
+    assert_eq!(response.headers()["grpc-status"], "16");
+
+    let token = server.state.accounts().create_test_token().await.unwrap();
+    let response = grpc_web_call(&server, method, &request, Some(token.as_str())).await;
+    assert_eq!(response.headers()["grpc-status"], "12");
+    assert_eq!(
+        response.headers()["grpc-message"],
+        "GetCourse%20isn't%20implemented%20yet."
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn reflection_lists_the_services() {
+    use tokio_stream::StreamExt as _;
+
+    let server = Server::start().await;
+    let expected = [
+        "grpc.reflection.v1.ServerReflection",
+        "madgrades.v2.CourseService",
+        "madgrades.v2.InstructorService",
+        "madgrades.v2.SubjectService",
+        "madgrades.v2.TermService",
+        "madgrades.v2.VersionService",
+    ];
+
+    {
+        use tonic_reflection::pb::v1::{
+            ServerReflectionRequest, server_reflection_client::ServerReflectionClient,
+            server_reflection_request::MessageRequest, server_reflection_response::MessageResponse,
+        };
+        let mut client = ServerReflectionClient::new(server.channel().await);
+        let request = ServerReflectionRequest {
+            host: String::new(),
+            message_request: Some(MessageRequest::ListServices(String::new())),
+        };
+        let mut responses = client
+            .server_reflection_info(tokio_stream::once(request))
+            .await
+            .unwrap()
+            .into_inner();
+        let response = responses.next().await.unwrap().unwrap();
+        let Some(MessageResponse::ListServicesResponse(list)) = response.message_response else {
+            panic!("{response:?}");
+        };
+        let mut services: Vec<_> = list.service.into_iter().map(|s| s.name).collect();
+        services.sort();
+        assert_eq!(services, expected);
+    }
+
+    {
+        use tonic_reflection::pb::v1alpha::{
+            ServerReflectionRequest, server_reflection_client::ServerReflectionClient,
+            server_reflection_request::MessageRequest, server_reflection_response::MessageResponse,
+        };
+        let mut client = ServerReflectionClient::new(server.channel().await);
+        let request = ServerReflectionRequest {
+            host: String::new(),
+            message_request: Some(MessageRequest::FileContainingSymbol(
+                "madgrades.v2.CourseService".to_owned(),
+            )),
+        };
+        let mut responses = client
+            .server_reflection_info(tokio_stream::once(request))
+            .await
+            .unwrap()
+            .into_inner();
+        let response = responses.next().await.unwrap().unwrap();
+        let Some(MessageResponse::FileDescriptorResponse(files)) = response.message_response else {
+            panic!("{response:?}");
+        };
+        // The file that defines the service, among its imports.
+        let name = b"madgrades/v2/course.proto";
+        assert!(
+            files
+                .file_descriptor_proto
+                .iter()
+                .any(|file| file.windows(name.len()).any(|window| window == name))
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn unknown_pages_are_not_found() {
+    let server = Server::start().await;
+    let response = reqwest::get(server.url("/nothing")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert!(
+        response.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    assert!(
+        response
+            .text()
+            .await
+            .unwrap()
+            .contains("nothing at /nothing.")
+    );
+    server.stop().await;
 }

@@ -1,13 +1,36 @@
 //! `SubjectService`: the subjects courses are listed under.
 
-use axum::Router;
+use tonic::{Request, Response, Status};
 
 use super::unimplemented;
-use crate::AppState;
+use crate::proto::madgrades::v2::{
+    GetSubjectRequest, ListSubjectsRequest, ListSubjectsResponse, SearchSubjectsRequest,
+    SearchSubjectsResponse, Subject, subject_service_server,
+};
 
-pub(super) fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/v2/subjects", unimplemented("ListSubjects"))
-        .route("/v2/subjects:search", unimplemented("SearchSubjects"))
-        .route("/v2/subjects/{subject}", unimplemented("GetSubject"))
+/// `SubjectService`, whose methods aren't implemented yet.
+pub(super) struct SubjectService;
+
+#[tonic::async_trait]
+impl subject_service_server::SubjectService for SubjectService {
+    async fn get_subject(
+        &self,
+        _: Request<GetSubjectRequest>,
+    ) -> Result<Response<Subject>, Status> {
+        unimplemented("GetSubject")
+    }
+
+    async fn list_subjects(
+        &self,
+        _: Request<ListSubjectsRequest>,
+    ) -> Result<Response<ListSubjectsResponse>, Status> {
+        unimplemented("ListSubjects")
+    }
+
+    async fn search_subjects(
+        &self,
+        _: Request<SearchSubjectsRequest>,
+    ) -> Result<Response<SearchSubjectsResponse>, Status> {
+        unimplemented("SearchSubjects")
+    }
 }
