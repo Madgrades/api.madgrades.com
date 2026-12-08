@@ -78,8 +78,8 @@ fails CI. Accept a finding on purpose with
   `Cents`); typed structs for jsonb, never `serde_json::Value` passed around.
 - Money: integer minor units. Release profile keeps `overflow-checks = true`
   so an overflow fails the request instead of wrapping.
-- Self-named module files (`foo.rs` + `foo/`), no `mod.rs` under `src/`, no
-  `#[path]`.
+- Self-named module files (`foo.rs` + `foo/`), never `mod.rs` (tests
+  included), no `#[path]`.
 - Default to private; widen to `pub(super)` or `pub(crate)` only as far as
   callers need.
 - Layers: transport (handlers, wire conversion), application (use cases,
@@ -120,8 +120,10 @@ fails CI. Accept a finding on purpose with
 - **Performance:** `criterion` benches for hot paths; compare before and
   after.
 - **Coverage:** `cargo llvm-cov` in CI with a floor that only rises.
-- Integration tests in `tests/`, one file per behavior; shared setup in
-  `tests/support/mod.rs`.
+- Integration tests are one crate: `tests/it/main.rs` declares one module
+  per behavior (`tests/it/accounts.rs`), and shared setup is
+  `tests/it/support.rs` (children in `tests/it/support/`). One binary links
+  the crate once, and support is an ordinary module.
 
 ## Server defaults
 

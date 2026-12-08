@@ -9,7 +9,7 @@ production or to GitHub.
 | --- | --- | --- | --- |
 | Unit | logic in each module | `cd v2 && cargo test --lib` | local, every PR |
 | Database | SQL, constraints, migrations | `cd v2 && cargo test` (in-memory and temporary SQLite files) | local, every PR |
-| API and handler | the token check and limits per method, conversions | `cd v2 && cargo test --test api --test limits` | local, every PR |
+| API and handler | the token check and limits per method, conversions | `cd v2 && cargo test --test it -- api:: limits::` | local, every PR |
 | Contract | breaking clients | `buf lint`, `api-linter`, `buf breaking`, descriptor freshness | every PR |
 | External service goldens | parsing GitHub's responses, course-db's data | `cd v2 && cargo test` with `tests/fixtures/` | every PR |
 | Search parity | v2's search ranking the same as course-db's | `cd v2 && cargo test data::search` | every PR |

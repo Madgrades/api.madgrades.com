@@ -44,7 +44,7 @@ Pages read 2026-11-15:
 | Rust Reference, Modules (module source filenames) | https://doc.rust-lang.org/reference/items/modules.html | current | `foo.rs` + `foo/` over `mod.rs`; `#[path]` caveats |
 | Rust Reference, Visibility and privacy | https://doc.rust-lang.org/reference/visibility-and-privacy.html | current | `pub(crate)`, `pub(super)` |
 | Cargo Book, Package layout | https://doc.rust-lang.org/cargo/guide/project-layout.html | current | `tests/`, multi-file targets, naming |
-| Rust Book ch. 11.3, Test organization | https://doc.rust-lang.org/book/ch11-03-test-organization.html | current | `#[cfg(test)] mod tests`; `tests/<dir>/mod.rs` for shared test code |
+| Rust Book ch. 11.3, Test organization | https://doc.rust-lang.org/book/ch11-03-test-organization.html | current | `#[cfg(test)] mod tests`; `tests/<name>/main.rs` as one multi-file test crate |
 | Rust by Example, File hierarchy | https://doc.rust-lang.org/rust-by-example/mod/split.html | current | `my.rs` + `my/` layout |
 | Rust API Guidelines, Naming | https://rust-lang.github.io/api-guidelines/naming.html | current | C-CASE, C-CONV, C-GETTER, C-WORD-ORDER |
 | matklad, "ARCHITECTURE.md" | https://matklad.github.io/2021/02/06/ARCHITECTURE.md.html | 2021-02-06 | codemap, call out invariants and boundaries |

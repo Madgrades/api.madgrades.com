@@ -73,14 +73,12 @@ Split at seams that already exist, never at a line number:
 - **Unit tests** in the same file in `#[cfg(test)] mod tests`. When they
   outgrow it, move them to a child file named for the behaviour
   (`changes/line_tests.rs`).
-- **Integration tests** in `tests/`, one file per behaviour or RPC family.
-  A target that outgrows one file becomes a folder that is still one binary:
-  `tests/order_people_test/main.rs` holds the fixture and declares one module
-  per behaviour, each starting with `use super::*;`.
-- **Shared test setup.** Every top-level file in `tests/` is its own crate,
-  so shared code goes in `tests/support/mod.rs` with files named for what
-  they provide (`database.rs`). `mod.rs` is right here: `tests/support.rs`
-  would compile as an empty test crate.
+- **Integration tests** are one crate in `tests/it/`: `tests/it/main.rs`
+  declares one module per behaviour or RPC family (`tests/it/orders.rs`).
+  Every file directly in `tests/` would be its own binary, linking the crate
+  again and unable to share code without a module file per binary.
+- **Shared test setup** is `tests/it/support.rs`, with children named for
+  what they provide (`tests/it/support/database.rs`). Never `mod.rs`.
 - **Fixtures** in `tests/fixtures/` or a `testdata/` folder next to the
   module that reads them.
 
