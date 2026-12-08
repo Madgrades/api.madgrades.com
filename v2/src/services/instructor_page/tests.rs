@@ -15,7 +15,7 @@ use crate::{
 const GAO: &str = "0006188083";
 /// Taught COMP SCI 540 in 1244 and COMP SCI 300 in 1252.
 const GKOTSE: &str = "0006595691";
-/// Taught in the fixture's terms without grade reports credited to them.
+/// Taught MATH 222 in 1252, without grade reports credited to them.
 const NORTON: &str = "0005061472";
 
 fn request(instructor: &str) -> ShowInstructorPageRequest {
@@ -90,7 +90,7 @@ async fn orders_courses_by_when_they_were_taught() {
 
 #[gtest]
 #[tokio::test]
-async fn shows_an_instructor_without_grades() {
+async fn shows_what_an_instructor_taught_without_grades() {
     let server = Server::start().await;
     let page = show(&server, NORTON).await;
     expect_that!(
@@ -98,10 +98,19 @@ async fn shows_an_instructor_without_grades() {
         some(eq("CHARLES NORTON"))
     );
     expect_that!(page.grades, none());
-    expect_that!(page.first_term, none());
-    expect_that!(page.last_term, none());
+    expect_that!(
+        page.first_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1252"))
+    );
+    expect_that!(
+        page.last_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1252"))
+    );
     expect_that!(page.gpa_series, is_empty());
-    expect_that!(page.courses, is_empty());
+    expect_that!(course_numbers(&page), elements_are![eq("222")]);
+    let course = &page.courses[0];
+    expect_that!(course.grades, none());
+    expect_that!((course.first_year, course.last_year), eq((2024, 2024)));
 }
 
 #[gtest]

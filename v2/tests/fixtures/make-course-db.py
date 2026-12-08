@@ -137,6 +137,18 @@ CREDITED_ANY = (
     "WHERE t.instructor_id IS NOT NULL"
 )
 CREDITED = f"{CREDITED_ANY} AND g.course_offering_id IS NOT NULL"
+TAUGHT_TERMS = (
+    "SELECT DISTINCT instructor_id, term_code FROM teachings WHERE instructor_id IS NOT NULL"
+)
+TAUGHT_COURSES = (
+    "SELECT DISTINCT t.instructor_id, co.course_id, t.term_code FROM teachings t "
+    "JOIN offerings o USING (term_code, subject_code, course_number, offer) "
+    "JOIN course_offerings co USING (course_offering_id) WHERE t.instructor_id IS NOT NULL"
+)
+NAMED_SUMS = ", ".join(
+    [f"coalesce(sum(g.{x}_count), 0) AS {x}_count" for x in GRADES]
+    + ["count(g.a_count) AS grade_reports"]
+)
 MATERIALIZED_VIEWS = {
     "mv_course_terms": f"SELECT co.course_id, co.term_code, {SUMS} "
     "FROM course_offerings co LEFT JOIN grades g USING (course_offering_id) "
@@ -151,13 +163,21 @@ MATERIALIZED_VIEWS = {
     "mv_course_instructors": "SELECT t.course_id, t.instructor_id, coalesce(i.name, ''), "
     f"{VIEW_SUMS}, min(t.term_code), max(t.term_code) FROM mv_course_instructor_terms t "
     "JOIN instructors i USING (instructor_id) GROUP BY t.course_id, t.instructor_id",
-    "mv_instructor_terms": f"SELECT c.instructor_id, g.term_code, {SUMS} "
-    f"FROM ({CREDITED_ANY}) c JOIN grades g ON g.rowid = c.grade_row "
-    "GROUP BY c.instructor_id, g.term_code",
-    "mv_instructor_courses": f"SELECT c.instructor_id, co.course_id, {SUMS}, "
-    f"min(g.term_code), max(g.term_code) FROM ({CREDITED}) c "
-    "JOIN grades g ON g.rowid = c.grade_row JOIN course_offerings co USING (course_offering_id) "
-    "GROUP BY c.instructor_id, co.course_id",
+    "mv_instructor_terms": "SELECT k.instructor_id, k.term_code, "
+    + ", ".join(f"coalesce(s.{x}, 0)" for x in COUNTS)
+    + f" FROM ({TAUGHT_TERMS}) k LEFT JOIN (SELECT c.instructor_id, g.term_code, {NAMED_SUMS} "
+    f"FROM ({CREDITED_ANY}) c JOIN grades g ON g.rowid = c.grade_row GROUP BY 1, 2) s "
+    "USING (instructor_id, term_code)",
+    "mv_instructor_courses": "SELECT k.instructor_id, k.course_id, "
+    + ", ".join(f"coalesce(s.{x}, 0)" for x in COUNTS)
+    + ", k.first_term_code, k.last_term_code FROM (SELECT instructor_id, course_id, "
+    "min(term_code) AS first_term_code, max(term_code) AS last_term_code FROM ("
+    f"{TAUGHT_COURSES} UNION SELECT c.instructor_id, co.course_id, g.term_code "
+    f"FROM ({CREDITED}) c JOIN grades g ON g.rowid = c.grade_row "
+    "JOIN course_offerings co USING (course_offering_id)) GROUP BY 1, 2) k "
+    f"LEFT JOIN (SELECT c.instructor_id, co.course_id, {NAMED_SUMS} FROM ({CREDITED}) c "
+    "JOIN grades g ON g.rowid = c.grade_row JOIN course_offerings co "
+    "USING (course_offering_id) GROUP BY 1, 2) s USING (instructor_id, course_id)",
     "mv_instructor": "SELECT i.instructor_id, "
     + ", ".join(f"coalesce(sum(t.{x}), 0)" for x in COUNTS)
     + ", min(t.term_code), max(t.term_code) FROM instructors i "

@@ -9,17 +9,18 @@ use super::{
 };
 use crate::data::{Database, Result};
 
-/// A course an instructor is credited with grade rows of, with their counts
-/// in it and the first and last terms of those rows.
+/// A course an instructor taught a section of or is credited with grade rows
+/// of, with their counts in it (0 without grade rows) and the first and last
+/// terms they taught it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InstructorCourse {
     /// The course.
     pub course: Course,
     /// The instructor's counts in it.
     pub counts: GpaCounts,
-    /// The code of the first term they're credited in.
+    /// The code of the first term they taught it.
     pub first_term_code: i64,
-    /// The code of the last term they're credited in.
+    /// The code of the last term they taught it.
     pub last_term_code: i64,
 }
 
@@ -30,12 +31,12 @@ pub struct InstructorPageRows {
     pub instructor: Instructor,
     /// Their counts in every course.
     pub total: GpaCounts,
-    /// The codes of the first and last terms they're credited in, or `None`
-    /// when they're credited with no grade rows.
+    /// The codes of the first and last terms they taught, or `None` when they
+    /// taught none.
     pub span: Option<(i64, i64)>,
-    /// Their counts in each term they're credited in, oldest first.
+    /// Their counts in each term they taught, oldest first.
     pub terms: Vec<TermCounts>,
-    /// The courses they're credited with grade rows of, by course ID.
+    /// The courses they taught or are credited with grade rows of, by course ID.
     pub courses: Vec<InstructorCourse>,
 }
 

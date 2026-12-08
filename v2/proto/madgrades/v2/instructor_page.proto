@@ -69,20 +69,20 @@ message ShowInstructorPageResponse {
   // none.
   GpaGradeCounts grades = 2;
 
-  // The first term the instructor is credited with grade reports in, unset
-  // when they have none. Instructor data starts in Summer 2006.
+  // The first term the instructor taught a section in, unset when they
+  // taught none. Instructor data starts in Summer 2006.
   Term first_term = 3;
 
-  // The last term the instructor is credited with grade reports in, unset
-  // when they have none.
+  // The last term the instructor taught a section in, unset when they taught
+  // none.
   Term last_term = 4;
 
   // The instructor's GPA over time, oldest first: a point for each term
   // with A to F grades.
   repeated GpaPoint gpa_series = 5;
 
-  // The courses the instructor is credited with grade reports in, whoever
-  // taught most recently first, then by number.
+  // Every course the instructor taught a section of, with or without grade
+  // reports, the most recently taught first, then by number.
   repeated InstructorPageCourse courses = 6;
 }
 
