@@ -50,15 +50,22 @@ impl From<Row> for Subject {
     }
 }
 
-const SELECT: &str = "SELECT s.subject_code AS code, coalesce(s.name, '') AS display_name, \
-    coalesce(s.abbreviation, '') AS abbreviation, coalesce(g.graded, 0) AS graded, \
-    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa \
-    FROM subjects s LEFT JOIN subject_grades g USING (subject_code)";
+/// A subject's row, from its grade totals, which course-db keeps for every
+/// subject with an index per sort, so a page in any order is an index scan.
+/// Every condition reads only `g`, so SQLite skips the join to `s` until it
+/// reads the page's rows, and [`COUNT`] counts the same rows.
+const SELECT: &str = "SELECT g.subject_code AS code, coalesce(s.name, '') AS display_name, \
+    coalesce(s.abbreviation, '') AS abbreviation, g.graded AS graded, \
+    g.grade_reports AS grade_reports, g.gpa AS gpa \
+    FROM subject_grades g LEFT JOIN subjects s USING (subject_code)";
+
+/// [`SELECT`]'s rows, to count.
+const COUNT: &str = "SELECT 1 FROM subject_grades g";
 
 const ORDER: &[(&str, &str)] = &[
-    ("name", "s.subject_code"),
+    ("name", "g.subject_code"),
     ("gpa", "g.gpa"),
-    ("graded", "coalesce(g.graded, 0)"),
+    ("graded", "g.graded"),
     AVERAGE_GRADED_ORDER,
 ];
 
@@ -66,7 +73,7 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "abbreviation",
         op: Op::Equals,
-        condition: "s.abbreviation = ?",
+        condition: "g.subject_code IN (SELECT subject_code FROM subjects WHERE abbreviation = ?)",
         parse: text,
     },
     GRADED,
@@ -104,7 +111,8 @@ pub async fn get(db: &Database, code: &str) -> Result<Subject> {
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Subject>> {
-    let page = Plan::new(request, ORDER, FILTERS, "", "s.subject_code")?
+    let page = Plan::new(request, ORDER, FILTERS, "", "g.subject_code")?
+        .counting_from(COUNT)
         .page::<Row>(db, SELECT)
         .await?;
     Ok(page.map(Subject::from))

@@ -41,7 +41,7 @@
       {
         "name": "gpa?: f64",
         "ordinal": 5,
-        "type_info": "Null",
+        "type_info": "Float",
         "origin": {
           "Table": {
             "table": "subject_grades",

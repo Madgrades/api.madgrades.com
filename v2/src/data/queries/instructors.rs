@@ -46,14 +46,21 @@ impl From<Row> for Instructor {
     }
 }
 
-const SELECT: &str = "SELECT i.instructor_id AS id, coalesce(i.name, '') AS display_name, \
-    coalesce(g.graded, 0) AS graded, coalesce(g.grade_reports, 0) AS grade_reports, \
-    g.gpa AS gpa FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)";
+/// An instructor's row, from their grade totals, which course-db keeps for
+/// every instructor with an index per sort, so a page in any order is an
+/// index scan. Every condition reads only `g`, so SQLite skips the join to
+/// `i` until it reads the page's rows, and [`COUNT`] counts the same rows.
+const SELECT: &str = "SELECT g.instructor_id AS id, coalesce(i.name, '') AS display_name, \
+    g.graded AS graded, g.grade_reports AS grade_reports, \
+    g.gpa AS gpa FROM instructor_grades g LEFT JOIN instructors i USING (instructor_id)";
+
+/// [`SELECT`]'s rows, to count.
+const COUNT: &str = "SELECT 1 FROM instructor_grades g";
 
 const ORDER: &[(&str, &str)] = &[
-    ("name", "i.instructor_id"),
+    ("name", "g.instructor_id"),
     ("gpa", "g.gpa"),
-    ("graded", "coalesce(g.graded, 0)"),
+    ("graded", "g.graded"),
     AVERAGE_GRADED_ORDER,
 ];
 
@@ -61,7 +68,7 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "display_name",
         op: Op::Equals,
-        condition: "i.name = ?",
+        condition: "g.instructor_id IN (SELECT instructor_id FROM instructors WHERE name = ?)",
         parse: text,
     },
     // Each cross-listing has its own teachings, so a cross-listed course
@@ -69,7 +76,7 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "subjects",
         op: Op::Has,
-        condition: "i.instructor_id IN (SELECT t.instructor_id FROM teachings t \
+        condition: "g.instructor_id IN (SELECT t.instructor_id FROM teachings t \
             WHERE t.subject_code = ?)",
         parse: subject,
     },
@@ -121,7 +128,8 @@ pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Ins
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Instructor>> {
-    let page = Plan::new(request, ORDER, FILTERS, "", "i.instructor_id")?
+    let page = Plan::new(request, ORDER, FILTERS, "", "g.instructor_id")?
+        .counting_from(COUNT)
         .page::<Row>(db, SELECT)
         .await?;
     Ok(page.map(Instructor::from))
