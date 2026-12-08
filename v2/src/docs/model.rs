@@ -458,16 +458,27 @@ impl<'a> Reader<'a> {
             .find(|resource| resource.message == *message)
     }
 
-    /// The resource a method is about: the resource it returns, or the
-    /// resource its response lists.
+    /// The resource a method is about: the resource it returns, the
+    /// resource its response lists, or for a custom method, the resource its
+    /// request's `name` refers to.
     fn method_resource(&self, method: &MethodDescriptor) -> Option<&ResourceInfo> {
         let output = method.output();
-        self.resource_info(&output).or_else(|| {
-            output.fields().find_map(|field| match field.kind() {
-                Kind::Message(message) if field.is_list() => self.resource_info(&message),
-                _ => None,
+        self.resource_info(&output)
+            .or_else(|| {
+                output.fields().find_map(|field| match field.kind() {
+                    Kind::Message(message) if field.is_list() => self.resource_info(&message),
+                    _ => None,
+                })
             })
-        })
+            .or_else(|| {
+                let name = method.input().get_field_by_name("name")?;
+                let reference =
+                    message_extension(&name.options(), &self.extensions.resource_reference)?;
+                let resource_type = string_field(&reference, "type");
+                self.resources
+                    .iter()
+                    .find(|resource| resource.resource_type == resource_type)
+            })
     }
 }
 
@@ -625,9 +636,10 @@ mod tests {
             services,
             [
                 "CourseService",
+                "TermService",
+                "CoursePageService",
                 "InstructorService",
                 "SubjectService",
-                "TermService",
                 "VersionService"
             ]
         );
@@ -653,7 +665,15 @@ mod tests {
         let api = api();
         let course = api.resource("course").unwrap();
         let methods: Vec<_> = course.methods.iter().map(|m| m.name.as_str()).collect();
-        assert_eq!(methods, ["GetCourse", "ListCourses", "SearchCourses"]);
+        assert_eq!(
+            methods,
+            [
+                "GetCourse",
+                "ListCourses",
+                "SearchCourses",
+                "ShowCoursePage"
+            ]
+        );
 
         let get = &course.methods[0];
         assert_eq!(get.grpc, "madgrades.v2.CourseService/GetCourse");
@@ -784,7 +804,7 @@ mod tests {
     fn lists_every_method() {
         let api = api();
         let methods: Vec<_> = api.methods().collect();
-        assert_eq!(methods.len(), 18);
+        assert_eq!(methods.len(), 19);
         assert!(methods.contains(&"madgrades.v2.CourseService/GetCourseOfferingGrades"));
         for service in &api.services {
             for method in &service.methods {

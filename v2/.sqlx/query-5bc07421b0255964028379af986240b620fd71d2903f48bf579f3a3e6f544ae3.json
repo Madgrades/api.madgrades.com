@@ -1,0 +1,146 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT instructor_id, display_name, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,\n             d_count AS d, f_count AS f, first_term_code,\n             last_term_code\n         FROM mv_course_instructors WHERE course_id = ?1 ORDER BY instructor_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "instructor_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "instructor_id"
+          }
+        }
+      },
+      {
+        "name": "display_name",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "display_name"
+          }
+        }
+      },
+      {
+        "name": "a",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "a_count"
+          }
+        }
+      },
+      {
+        "name": "ab",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "ab_count"
+          }
+        }
+      },
+      {
+        "name": "b",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "b_count"
+          }
+        }
+      },
+      {
+        "name": "bc",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "bc_count"
+          }
+        }
+      },
+      {
+        "name": "c",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "c_count"
+          }
+        }
+      },
+      {
+        "name": "d",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "d_count"
+          }
+        }
+      },
+      {
+        "name": "f",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "f_count"
+          }
+        }
+      },
+      {
+        "name": "first_term_code",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "first_term_code"
+          }
+        }
+      },
+      {
+        "name": "last_term_code",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructors",
+            "name": "last_term_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5bc07421b0255964028379af986240b620fd71d2903f48bf579f3a3e6f544ae3"
+}

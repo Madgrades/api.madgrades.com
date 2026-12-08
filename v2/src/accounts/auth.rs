@@ -28,6 +28,11 @@ pub const PROTECTED_PREFIXES: &[&str] = &[GRPC_PREFIX];
 /// service and gRPC reflection.
 pub const PUBLIC_PREFIXES: &[&str] = &["/madgrades.v2.VersionService/", "/grpc.reflection."];
 
+/// The prefixes of the paths only a site key may call: the page services,
+/// whose messages are a site's view models and change with its pages, while
+/// the resource services are the stable API.
+pub const SITE_ONLY_PREFIXES: &[&str] = &["/madgrades.v2.CoursePageService/"];
+
 /// Whether a request for `path` needs a token: it's under one of the
 /// [`PROTECTED_PREFIXES`] and isn't under one of the [`PUBLIC_PREFIXES`].
 #[must_use]
@@ -69,6 +74,12 @@ pub async fn require_token(
             {
                 let message = format!("The site key works only from {origin}.");
                 return grpc_error(&headers, Code::PermissionDenied, &message);
+            }
+            let site_only = SITE_ONLY_PREFIXES.iter().any(|p| path.starts_with(p));
+            if site_only && !matches!(caller.kind, Kind::Site { .. }) {
+                let message = "Only madgrades.com's site key may call the page services; \
+                    the resource services have the same data.";
+                return grpc_error(&headers, Code::PermissionDenied, message);
             }
             state.accounts.last_used.record(caller.token);
             request.extensions_mut().insert(caller.account);
