@@ -144,7 +144,7 @@ mod tests {
             .into_inner();
         expect_that!(subject.name, eq("subjects/266"));
         expect_that!(subject.abbreviation, eq("COMP SCI"));
-        expect_that!(subject.display_name, eq("COMPUTER SCIENCES"));
+        expect_that!(subject.display_name, eq("Computer Sciences"));
         expect_that!(subject.graded, eq(4948));
         expect_that!(subject.grade_reports, eq(28));
         expect_that!(subject.gpa, some(gt(0.0)));

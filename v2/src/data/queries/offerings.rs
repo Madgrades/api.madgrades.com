@@ -29,7 +29,8 @@ pub struct Offering {
     /// The codes of the subjects the offering is listed under, by
     /// abbreviation.
     pub subjects: Vec<String>,
-    /// The offering's title.
+    /// The offering's title: its course's full title when it's titled as the
+    /// course is, or else its title as the grade reports abbreviate it.
     pub title: String,
     /// The offering's sections, by number, component and session.
     pub sections: Vec<Section>,
@@ -140,8 +141,9 @@ struct Row {
 }
 
 const SELECT: &str = "SELECT co.course_offering_id AS id, co.course_id AS course_id, \
-    co.term_code AS term_code, co.course_number AS number, coalesce(co.title, '') AS title \
-    FROM course_offerings co";
+    co.term_code AS term_code, co.course_number AS number, \
+    coalesce(CASE WHEN co.title = c.title THEN c.full_title END, co.title, '') AS title \
+    FROM course_offerings co JOIN courses c USING (course_id)";
 
 const ORDER: &[(&str, &str)] = &[("term", "co.term_code"), ("name", "co.course_offering_id")];
 
@@ -369,8 +371,10 @@ pub async fn get(db: &Database, course: &str, id: &str) -> Result<Offering> {
         Row,
         r#"SELECT co.course_offering_id AS "id!", co.course_id AS "course_id!",
                co.term_code AS "term_code!", co.course_number AS "number!",
-               coalesce(co.title, '') AS "title!: String"
-           FROM course_offerings co WHERE co.course_offering_id = ?1"#,
+               coalesce(CASE WHEN co.title = c.title THEN c.full_title END, co.title, '')
+                   AS "title!: String"
+           FROM course_offerings co JOIN courses c USING (course_id)
+           WHERE co.course_offering_id = ?1"#,
         current
     )
     .fetch_optional(db.pool())
@@ -434,7 +438,7 @@ mod tests {
         assert_eq!(offering.course_id, CS_252);
         assert_eq!(offering.term_code, 1252);
         assert_eq!(offering.number, "252");
-        assert_eq!(offering.title, "Intro to Computer Engineering");
+        assert_eq!(offering.title, "Introduction to Computer Engineering");
         assert_eq!(offering.subjects, ["266", "320"]);
 
         // Both listings have the same five lectures, merged.
