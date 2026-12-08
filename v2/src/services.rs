@@ -30,6 +30,10 @@ use crate::{
 };
 
 /// The routes for every service and for reflection.
+#[expect(
+    clippy::expect_used,
+    reason = "the descriptor set is built into the binary, and the services tests load it"
+)]
 pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     let reflection = || {
         tonic_reflection::server::Builder::configure()

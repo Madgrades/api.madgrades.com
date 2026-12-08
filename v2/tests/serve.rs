@@ -40,7 +40,7 @@ async fn serves_until_shutdown() {
         listener,
         AppState::new(&config).unwrap(),
         async {
-            shutdown_received.await.ok();
+            let _ = shutdown_received.await;
         },
     ));
 

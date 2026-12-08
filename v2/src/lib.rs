@@ -48,20 +48,26 @@ impl AppState {
     ///
     /// Returns an error if `api.sqlite` can't be opened.
     pub fn new(config: &Config) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        Ok(Self::with_accounts(config, Accounts::new(config)?))
+        Self::with_accounts(config, Accounts::new(config)?)
     }
 
     /// Creates the state for a server with the given configuration and
     /// accounts, such as [`Accounts::in_memory`] for tests.
-    #[must_use]
-    pub fn with_accounts(config: &Config, accounts: Accounts) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the client that forwards to v1 can't be built.
+    pub fn with_accounts(
+        config: &Config,
+        accounts: Accounts,
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        Ok(Self {
             data_version: config.data_version.as_str().into(),
             accounts,
             limits: Arc::new(Limits::new(config.trusted_proxy)),
             cache: ResponseCache::default(),
-            v1: config.v1_url.clone().map(V1::new),
-        }
+            v1: config.v1_url.clone().map(V1::new).transpose()?,
+        })
     }
 
     /// The accounts and their tokens.

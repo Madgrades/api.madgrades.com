@@ -54,8 +54,29 @@ tower = { version = "0.5.3", features = ["util"] }
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
+unused_must_use = "deny"
 
 [lints.clippy]
+all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
+# Pedantic lints that are mostly noise in an internal crate.
+doc_markdown = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+module_name_repetitions = "allow"
+# Restriction lints worth having in request paths.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+print_stdout = "warn"
+todo = "warn"
+unimplemented = "warn"
+unreachable = "warn"
+exit = "warn"
+mem_forget = "warn"
+unwrap_in_result = "warn"
+unused_result_ok = "warn"
 # A module with children is foo.rs next to foo/, never foo/mod.rs.
 mod_module_files = "deny"
