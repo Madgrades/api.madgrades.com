@@ -289,6 +289,7 @@ async fn reflection_lists_the_services() {
         "grpc.reflection.v1.ServerReflection",
         "madgrades.v2.CoursePageService",
         "madgrades.v2.CourseService",
+        "madgrades.v2.InstructorPageService",
         "madgrades.v2.InstructorService",
         "madgrades.v2.SubjectService",
         "madgrades.v2.TermService",
