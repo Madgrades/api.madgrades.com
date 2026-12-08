@@ -96,19 +96,18 @@ impl Updater {
         &self.dir
     }
 
-    /// Swaps the newest release on disk into `course_db`, or the latest from
-    /// GitHub if there's none, trying again until one opens. Then, unless its
-    /// interval is `None`, checks for a new release every interval, starting
-    /// now, logging failures and trying again at the next check. It runs until
-    /// it's aborted.
+    /// Unless `course_db` has a release already, swaps the newest release on
+    /// disk into it, or the latest from GitHub if there's none, trying again
+    /// until one opens. Then, unless its interval is `None`, checks for a new
+    /// release every interval, starting now, logging failures and trying again
+    /// at the next check. It runs until it's aborted.
     pub async fn run(self, course_db: CourseDb) {
         let retry = self.interval.map_or(RETRY, |interval| interval.min(RETRY));
-        loop {
+        while course_db.current().is_none() {
             match self.open_or_download().await {
                 Ok(db) => {
                     tracing::info!(version = db.version(), "serving course-db release");
                     course_db.swap(db);
-                    break;
                 }
                 Err(error) => {
                     tracing::warn!(%error, "there's no course-db release to serve yet");
@@ -127,6 +126,21 @@ impl Updater {
                 tracing::warn!(%error, "checking for a new course-db release failed");
             }
         }
+    }
+
+    /// Swaps the newest release on disk that opens into `course_db`, returning
+    /// whether there was one. It never downloads, so it's quick.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the data directory can't be read.
+    pub async fn open_from_disk(&self, course_db: &CourseDb) -> Result<bool, UpdateError> {
+        let Some(db) = self.newest_on_disk().await? else {
+            return Ok(false);
+        };
+        tracing::info!(version = db.version(), "serving course-db release");
+        course_db.swap(db);
+        Ok(true)
     }
 
     /// Opens the newest release on disk, or downloads the latest if there's
