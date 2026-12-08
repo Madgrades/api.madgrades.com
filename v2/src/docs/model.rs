@@ -459,8 +459,9 @@ impl<'a> Reader<'a> {
 
     /// The resource a method is about: the resource it returns, the
     /// resource its request's `name` refers to, as a custom method's does,
-    /// or the resource its response lists. A page method's `name` decides
-    /// over the courses its page lists.
+    /// or the resource its response holds or lists, as a lookup's response
+    /// holds it. A page method's `name` decides over the courses its page
+    /// lists.
     fn method_resource(&self, method: &MethodDescriptor) -> Option<&ResourceInfo> {
         let output = method.output();
         self.resource_info(&output)
@@ -475,7 +476,7 @@ impl<'a> Reader<'a> {
             })
             .or_else(|| {
                 output.fields().find_map(|field| match field.kind() {
-                    Kind::Message(message) if field.is_list() => self.resource_info(&message),
+                    Kind::Message(message) => self.resource_info(&message),
                     _ => None,
                 })
             })
@@ -672,6 +673,7 @@ mod tests {
             [
                 "GetCourse",
                 "ListCourses",
+                "ResolveCourseListing",
                 "SearchCourses",
                 "ShowCoursePage"
             ]
@@ -809,7 +811,7 @@ mod tests {
     fn lists_every_method() {
         let api = api();
         let methods: Vec<_> = api.methods().collect();
-        assert_eq!(methods.len(), 21);
+        assert_eq!(methods.len(), 22);
         assert!(methods.contains(&"madgrades.v2.CourseService/GetCourseOfferingGrades"));
         let instructor = api.resource("instructor").unwrap();
         assert!(

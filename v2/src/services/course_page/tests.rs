@@ -284,3 +284,25 @@ fn an_instructor_series_has_only_graded_terms() {
     );
     expect_that!(gpa_series(&[term(1252, 0)], None).unwrap(), is_empty());
 }
+
+#[gtest]
+#[tokio::test]
+async fn shows_a_course_by_its_code_with_its_latest_listings() {
+    let server = Server::start().await;
+    let page = show(&server, request("ixjw", "", "")).await;
+    let course = page.course.as_ref().unwrap();
+
+    expect_that!(course.name, eq(&format!("courses/{CS_252}")));
+    expect_that!(course.code, eq("ixjw"));
+    // COMP SCI first: more of its students took it under COMP SCI.
+    expect_that!(
+        page.latest_subjects,
+        elements_are![eq("subjects/266"), eq("subjects/320")]
+    );
+    expect_that!(
+        show(&server, request(MATH_221_LEGACY, "", ""))
+            .await
+            .latest_subjects,
+        elements_are![eq("subjects/600")]
+    );
+}

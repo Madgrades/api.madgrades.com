@@ -191,6 +191,11 @@ fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCou
             term: term.map_or_default(|t| names::term(t.term_code)),
         }),
         cumulative: wire_counts(rows.total),
+        latest_subjects: rows
+            .latest_subjects
+            .iter()
+            .map(|code| names::subject(code))
+            .collect(),
         grades: wire_counts(shown),
         first_term: first.map(page_term).transpose()?,
         last_term: last.map(page_term).transpose()?,

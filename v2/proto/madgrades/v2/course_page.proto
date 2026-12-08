@@ -25,7 +25,7 @@ service CoursePageService {
   // Request to `madgrades.v2.CoursePageService/ShowCoursePage`:
   //
   // ```textproto
-  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"
+  // name: "courses/gxsj"
   // selection { term: "terms/1252" }
   // ```
   //
@@ -33,9 +33,10 @@ service CoursePageService {
   //
   // ```textproto
   // course {
-  //   course { name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a" number: "577" title: "Introduction to Algorithms" }
+  //   course { name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a" number: "577" title: "Introduction to Algorithms" code: "gxsj" }
   //   selection { term: "terms/1252" }
   //   cumulative { a: 3409 ab: 1683 b: 2825 bc: 1423 c: 1129 d: 437 f: 164 }
+  //   latest_subjects: "subjects/266"
   //   grades { a: 127 ab: 76 b: 108 bc: 63 c: 103 d: 53 f: 7 }
   //   first_term { name: "terms/1252" display_name: "Fall 2024" season: SEASON_FALL year: 2024 }
   //   last_term { name: "terms/1252" display_name: "Fall 2024" season: SEASON_FALL year: 2024 }
@@ -51,9 +52,10 @@ service CoursePageService {
 
 // The request message for `ShowCoursePage`.
 message ShowCoursePageRequest {
-  // The resource name of the course, such as
-  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`. Its ID may be a legacy
-  // ID.
+  // The resource name of the course, such as `courses/gxsj`, with its
+  // code, which the site's URLs use. Its ID may also be a retired code, its
+  // UUID or a legacy ID: the response's course has its current code, which
+  // the site redirects to when it differs.
   string name = 1 [
     (google.api.field_behavior) = REQUIRED,
     (google.api.resource_reference).type = "api.madgrades.com/Course"
@@ -115,6 +117,11 @@ message CoursePageCourse {
 
   // The course's A to F grades in every term, unset when it has none.
   GpaGradeCounts cumulative = 3;
+
+  // The subjects of the course's listings in the latest term it was
+  // offered, such as `subjects/266`, for the page's heading: the main
+  // listing first, the one most students took that term, then the rest.
+  repeated string latest_subjects = 11 [(google.api.resource_reference).type = "api.madgrades.com/Subject"];
 
   // The selection's A to F grades, unset when it has none.
   GpaGradeCounts grades = 4;

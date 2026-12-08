@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT c.course_id AS \"id!\", coalesce(c.course_number, '') AS \"number!: String\",\n               coalesce(c.full_title, c.title, '') AS \"title!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM courses c LEFT JOIN course_grades g USING (course_id)\n           WHERE c.course_id = ?1",
+  "query": "SELECT c.course_id AS \"id!\", coalesce(c.course_number, '') AS \"number!: String\",\n               coalesce(c.full_title, c.title, '') AS \"title!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\",\n               c.code AS \"code!\"\n           FROM courses c LEFT JOIN course_grades g USING (course_id)\n           WHERE c.course_id IN (SELECT value FROM json_each(?1))",
   "describe": {
     "columns": [
       {
@@ -48,6 +48,17 @@
             "name": "gpa"
           }
         }
+      },
+      {
+        "name": "code!",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "courses",
+            "name": "code"
+          }
+        }
       }
     ],
     "parameters": {
@@ -59,8 +70,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "dfb38dfd363a70c09b9993d75cd626056f28b56e4e9ab8e7e29a8f111e09109a"
+  "hash": "cc87629e833431a3dce6be15df22960543e7741b9b899d9222356e7d7ecba998"
 }

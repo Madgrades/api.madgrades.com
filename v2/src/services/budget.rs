@@ -24,8 +24,8 @@ use crate::{
         GetCourseOfferingRequest, GetCourseRequest, GetInstructorGradesRequest,
         GetInstructorRequest, GetSubjectRequest, GetTermRequest, ListCourseOfferingsRequest,
         ListCoursesRequest, ListInstructorsRequest, ListSubjectsRequest, ListTermsRequest,
-        SearchCoursesRequest, SearchInstructorsRequest, SearchSubjectsRequest,
-        course_service_client::CourseServiceClient,
+        ResolveCourseListingRequest, SearchCoursesRequest, SearchInstructorsRequest,
+        SearchSubjectsRequest, course_service_client::CourseServiceClient,
         instructor_service_client::InstructorServiceClient,
         subject_service_client::SubjectServiceClient, term_service_client::TermServiceClient,
     },
@@ -151,6 +151,7 @@ enum Rpc {
     GetCourseOfferingGrades(GetCourseOfferingGradesRequest),
     ListCourseOfferings(ListCourseOfferingsRequest),
     ListCourses(ListCoursesRequest),
+    ResolveCourseListing(ResolveCourseListingRequest),
     SearchCourses(SearchCoursesRequest),
     GetInstructor(GetInstructorRequest),
     GetInstructorGrades(GetInstructorGradesRequest),
@@ -192,6 +193,11 @@ impl Rpc {
             Self::ListCourses(m) => c
                 .courses
                 .list_courses(server.request(m.clone()))
+                .await
+                .err(),
+            Self::ResolveCourseListing(m) => c
+                .courses
+                .resolve_course_listing(server.request(m.clone()))
                 .await
                 .err(),
             Self::SearchCourses(m) => c
@@ -346,6 +352,14 @@ fn other_calls(worst: &Worst) -> Vec<Call> {
     let instructor = format!("instructors/{}", worst.instructor);
     let subject = format!("subjects/{}", worst.subject);
     vec![
+        call(
+            // Every subject's abbreviation is compared, then one index range.
+            "ResolveCourseListing",
+            BUDGET_MS,
+            Rpc::ResolveCourseListing(ResolveCourseListingRequest {
+                listing: "comp sci 577".to_owned(),
+            }),
+        ),
         call(
             "GetInstructor",
             BUDGET_MS,
