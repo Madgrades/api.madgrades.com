@@ -10,6 +10,8 @@
 //! [`ListRequest`]: crate::data::queries::ListRequest
 //! [`SearchRequest`]: crate::data::search::SearchRequest
 
+#[cfg(test)]
+mod budget;
 mod course;
 mod grades;
 mod instructor;
