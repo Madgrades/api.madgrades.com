@@ -20,8 +20,11 @@ use std::{
 
 use sqlx::SqliteConnection;
 
-use super::{AccountId, Limit, TokenSource, token};
-use crate::api_db::{self, ApiDb};
+use super::{AccountId, Limit, TokenSource, store::now, token};
+use crate::{
+    api_db::{self, ApiDb},
+    time::Timestamp,
+};
 
 /// A row of v1's `users` table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,8 +35,8 @@ pub struct User {
     pub name: Option<String>,
     /// The user's email, if they had one.
     pub email: Option<String>,
-    /// When the user signed up, as `YYYY-MM-DDTHH:MM:SSZ`.
-    pub created_at: String,
+    /// When the user signed up.
+    pub created_at: Timestamp,
     /// The user's v1 API token, if they had one.
     pub api_token: Option<String>,
 }
@@ -263,8 +266,9 @@ fn read<T>(
 }
 
 /// A MySQL `DATETIME`, such as `2017-09-01 12:34:56`, in UTC as Rails keeps
-/// it, as `2017-09-01T12:34:56Z`. Fractions of a second are dropped.
-fn timestamp(value: &str) -> Option<String> {
+/// it. Fractions of a second are dropped, and a date that doesn't exist,
+/// such as `2017-02-30`, isn't a time.
+fn timestamp(value: &str) -> Option<Timestamp> {
     let (date_time, rest) = (value.get(..19)?, value.get(19..)?);
     let valid = date_time.bytes().enumerate().all(|(i, byte)| match i {
         4 | 7 => byte == b'-',
@@ -277,7 +281,11 @@ fn timestamp(value: &str) -> Option<String> {
         || rest
             .strip_prefix('.')
             .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
-    (valid && fraction).then(|| format!("{}T{}Z", &date_time[..10], &date_time[11..]))
+    if !(valid && fraction) {
+        return None;
+    }
+    let at = format!("{}T{}Z", &date_time[..10], &date_time[11..]);
+    Timestamp::new(at.parse().ok()?).ok()
 }
 
 /// Whether a token is in v1's form: 32 lowercase hex digits, a UUID without
@@ -354,7 +362,7 @@ async fn import_in(
             }
         };
         let existing = sqlx::query!(
-            r#"SELECT p.account_id, t.source AS "source?: TokenSource"
+            r#"SELECT p.account_id AS "account_id: [u8; 16]", t.source AS "source?: TokenSource"
                FROM personal_accounts p LEFT JOIN tokens t USING (account_id)
                WHERE p.github_id = ?1"#,
             github_id
@@ -363,7 +371,7 @@ async fn import_in(
         .await?;
         let (id, source) = if let Some(existing) = existing {
             summary.updated += 1;
-            let id = AccountId(existing.account_id);
+            let id = AccountId::from_bytes(existing.account_id);
             update(connection, id, user).await?;
             (id, existing.source)
         } else {
@@ -373,7 +381,7 @@ async fn import_in(
         if source == Some(TokenSource::V2) {
             summary.kept_v2_tokens += 1;
         } else {
-            set_v1_token(connection, id, hash.as_ref(), &user.created_at).await?;
+            set_v1_token(connection, id, hash.as_ref(), user.created_at).await?;
         }
     }
     Ok(summary)
@@ -386,48 +394,54 @@ async fn insert(
     github_id: i64,
     user: &User,
 ) -> sqlx::Result<AccountId> {
-    let id = sqlx::query_scalar!(
-        "INSERT INTO accounts (kind, rate_burst, rate_per_second, created_at, updated_at)
-         VALUES ('personal', ?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
-         RETURNING id",
+    let id = AccountId::generate();
+    let bytes = &id.to_bytes()[..];
+    let created_at = user.created_at.as_millis();
+    let now = now()?;
+    sqlx::query!(
+        "INSERT INTO accounts (id, kind, rate_burst, rate_per_second, created_at, updated_at)
+         VALUES (?1, 'personal', ?2, ?3, ?4, ?5)",
+        bytes,
         Limit::PERSONAL.burst,
         Limit::PERSONAL.per_second,
-        user.created_at,
+        created_at,
+        now,
     )
-    .fetch_one(&mut *connection)
+    .execute(&mut *connection)
     .await?;
     sqlx::query!(
         "INSERT INTO personal_accounts (account_id, kind, github_id, name, email)
          VALUES (?1, 'personal', ?2, ?3, ?4)",
-        id,
+        bytes,
         github_id,
         user.name,
         user.email,
     )
     .execute(&mut *connection)
     .await?;
-    Ok(AccountId(id))
+    Ok(id)
 }
 
 /// Updates the account of a v1 user. One its owner has signed in to on v2
 /// keeps its name and email from GitHub.
 async fn update(connection: &mut SqliteConnection, id: AccountId, user: &User) -> sqlx::Result<()> {
+    let bytes = &id.to_bytes()[..];
+    let created_at = user.created_at.as_millis();
+    let now = now()?;
     sqlx::query!(
         "UPDATE personal_accounts SET name = ?2, email = ?3
          WHERE account_id = ?1 AND github_login IS NULL",
-        id.0,
+        bytes,
         user.name,
         user.email,
     )
     .execute(&mut *connection)
     .await?;
     sqlx::query!(
-        "UPDATE accounts SET
-             created_at = min(created_at, ?2),
-             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-         WHERE id = ?1",
-        id.0,
-        user.created_at,
+        "UPDATE accounts SET created_at = min(created_at, ?2), updated_at = ?3 WHERE id = ?1",
+        bytes,
+        created_at,
+        now,
     )
     .execute(&mut *connection)
     .await?;
@@ -440,15 +454,17 @@ async fn set_v1_token(
     connection: &mut SqliteConnection,
     id: AccountId,
     hash: Option<&[u8; 32]>,
-    created_at: &str,
+    created_at: Timestamp,
 ) -> sqlx::Result<()> {
+    let bytes = &id.to_bytes()[..];
     if let Some(hash) = hash {
+        let created_at = created_at.as_millis();
         let hash = &hash[..];
         sqlx::query!(
             "INSERT INTO tokens (account_id, hash, source, created_at) VALUES (?1, ?2, 'v1', ?3)
              ON CONFLICT (account_id) DO UPDATE SET
                  hash = excluded.hash, source = excluded.source, created_at = excluded.created_at",
-            id.0,
+            bytes,
             hash,
             created_at,
         )
@@ -457,7 +473,7 @@ async fn set_v1_token(
     } else {
         sqlx::query!(
             "DELETE FROM tokens WHERE account_id = ?1 AND source = 'v1'",
-            id.0
+            bytes
         )
         .execute(connection)
         .await?;
@@ -470,6 +486,10 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    fn at(time: &str) -> Timestamp {
+        Timestamp::new(time.parse().unwrap()).unwrap()
+    }
 
     #[test]
     fn reads_mysql_exports() {
@@ -488,21 +508,21 @@ mod tests {
                     id: 1,
                     name: Some("Bucky \"B\" Badger".to_owned()),
                     email: Some("bucky@example.com".to_owned()),
-                    created_at: "2017-09-01T12:34:56Z".to_owned(),
+                    created_at: at("2017-09-01T12:34:56Z"),
                     api_token: Some("0123456789abcdef0123456789abcdef".to_owned()),
                 },
                 User {
                     id: 2,
                     name: None,
                     email: None,
-                    created_at: "2018-01-02T03:04:05Z".to_owned(),
+                    created_at: at("2018-01-02T03:04:05Z"),
                     api_token: None,
                 },
                 User {
                     id: 3,
                     name: Some("Back\\slash,\nnewline".to_owned()),
                     email: None,
-                    created_at: "2019-01-01T00:00:00Z".to_owned(),
+                    created_at: at("2019-01-01T00:00:00Z"),
                     api_token: None,
                 },
             ]
@@ -552,6 +572,9 @@ mod tests {
             "2017/09/01 12:34:56",
             "2017-09-01 12:34:56.",
             "2017-09-01 12:34:56+01",
+            "2017-02-30 12:34:56",
+            "2017-09-01 24:00:00",
+            "1969-12-31 23:59:59",
         ] {
             assert_eq!(
                 error(&format!("1,a,b,{time},t\n")),
@@ -586,7 +609,7 @@ mod tests {
             id: 1,
             name: None,
             email: None,
-            created_at: "2017-09-01T12:34:56Z".to_owned(),
+            created_at: at("2017-09-01T12:34:56Z"),
             api_token: None,
         };
         let identity = Identity {

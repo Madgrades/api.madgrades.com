@@ -47,14 +47,10 @@ struct IndexPage {
 }
 
 impl IndexPage {
-    /// The date, `YYYY-MM-DD`, the signed-in account's token was made, if it
-    /// has one.
-    fn token_date(&self) -> Option<&str> {
-        self.account
-            .as_ref()?
-            .token_created_at
-            .as_deref()
-            .map(|at| at.get(..10).unwrap_or(at))
+    /// The date, `YYYY-MM-DD` in UTC, the signed-in account's token was
+    /// made, if it has one.
+    fn token_date(&self) -> Option<String> {
+        Some(self.account.as_ref()?.token_created_at?.date().to_string())
     }
 }
 
@@ -192,7 +188,7 @@ pub(super) async fn create_token(
             return server_error();
         }
     }
-    tracing::info!(account = account.id.0, "created a token");
+    tracing::info!(account = %account.id, "created a token");
     match state.accounts.get(account.id).await {
         Ok(Some(account)) => index_page(&state, Some((account, session)), Some(&token)),
         Ok(None) => expired_form(),
@@ -295,7 +291,7 @@ async fn finish_sign_in(
             return server_error();
         }
     };
-    tracing::info!(account = account.0, "signed in");
+    tracing::info!(%account, "signed in");
     (session.save(jar), Redirect::to("/")).into_response()
 }
 

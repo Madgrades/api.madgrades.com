@@ -398,10 +398,16 @@ async fn signs_in_and_makes_tokens() {
     assert!(page.body.contains("Make a token"));
     let csrf = Browser::csrf(&page);
 
-    let account = browser
-        .state
-        .accounts()
-        .get(madgrades_api::accounts::AccountId(1))
+    let accounts = browser.state.accounts();
+    let id = sqlx::query_scalar!(
+        r#"SELECT account_id AS "account_id: [u8; 16]" FROM personal_accounts
+           WHERE github_id = 1234"#
+    )
+    .fetch_one(accounts.db().pool())
+    .await
+    .unwrap();
+    let account = accounts
+        .get(uuid::Uuid::from_bytes(id).into())
         .await
         .unwrap()
         .unwrap();

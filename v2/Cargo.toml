@@ -19,6 +19,7 @@ csv = "1.4.0"
 flate2 = "1.1.11"
 getrandom = "0.4.4"
 governor = { version = "0.10.4", default-features = false, features = ["std", "dashmap"] }
+jiff = { version = "1.0.3", default-features = false, features = ["std"] }
 moka = { version = "0.12.16", features = ["future"] }
 oauth2 = { version = "5.0.0", default-features = false }
 prost = "0.14.6"
@@ -40,6 +41,7 @@ tonic-web = "0.14.9"
 tower = { version = "0.5.3", default-features = false }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+uuid = { version = "1.29.3", features = ["v7"] }
 
 [build-dependencies]
 prost = "0.14.6"

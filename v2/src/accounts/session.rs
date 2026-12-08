@@ -1,7 +1,7 @@
 //! Who's signed in, kept in a signed cookie, and the sign-in in progress,
 //! kept in an encrypted one.
 //!
-//! The session cookie holds the account's ID, when the session started, and a
+//! The session cookie holds the account's ID, a UUID, when the session started, and a
 //! random CSRF token that forms posting to the server must include. It's
 //! signed, so it can't be forged or changed, and it's `HttpOnly`, `Secure`
 //! and `SameSite=Lax`. A session lasts [`SESSION_LENGTH`], checked on the
@@ -57,7 +57,7 @@ impl Session {
     pub(crate) fn from_jar(jar: &SignedCookieJar) -> Option<Self> {
         let cookie = jar.get(SESSION)?;
         let mut parts = cookie.value().splitn(3, '.');
-        let account = AccountId(parts.next()?.parse().ok()?);
+        let account: AccountId = parts.next()?.parse().ok()?;
         let started: u64 = parts.next()?.parse().ok()?;
         let csrf = parts.next()?.to_owned();
         let age = now().checked_sub(started)?;
@@ -70,7 +70,9 @@ impl Session {
 
     /// Adds the session's cookie to `jar`.
     pub(crate) fn save(&self, jar: SignedCookieJar) -> SignedCookieJar {
-        let value = format!("{}.{}.{}", self.account.0, self.started, self.csrf);
+        // None of the parts has a `.`: a hyphenated UUID, a number and unpadded
+        // URL-safe base64.
+        let value = format!("{}.{}.{}", self.account, self.started, self.csrf);
         jar.add(cookie(SESSION, value, "/", SESSION_LENGTH))
     }
 
@@ -152,7 +154,8 @@ mod tests {
     #[test]
     fn round_trips_a_session() {
         let key = Key::generate();
-        let session = Session::new(AccountId(42)).unwrap();
+        let id = AccountId::generate();
+        let session = Session::new(id).unwrap();
         let jar = session.save(SignedCookieJar::new(key.clone()));
         let cookie = jar.get(SESSION).unwrap();
         assert_eq!(cookie.http_only(), Some(true));
@@ -164,7 +167,7 @@ mod tests {
         assert!(session.check_csrf(&session.csrf));
         assert!(!session.check_csrf("forged"));
         assert!(!session.check_csrf(""));
-        assert_ne!(Session::new(AccountId(42)).unwrap().csrf, session.csrf);
+        assert_ne!(Session::new(id).unwrap().csrf, session.csrf);
 
         assert_eq!(Session::from_jar(&Session::clear(jar)), None);
     }
@@ -174,20 +177,28 @@ mod tests {
         let key = Key::generate();
         let expired = Session {
             started: now() - SESSION_LENGTH.as_secs(),
-            ..Session::new(AccountId(1)).unwrap()
+            ..Session::new(AccountId::generate()).unwrap()
         };
         let jar = expired.save(SignedCookieJar::new(key.clone()));
         assert_eq!(Session::from_jar(&jar), None);
 
         let future = Session {
             started: now() + 60,
-            ..Session::new(AccountId(1)).unwrap()
+            ..Session::new(AccountId::generate()).unwrap()
         };
         let jar = future.save(SignedCookieJar::new(key.clone()));
         assert_eq!(Session::from_jar(&jar), None);
 
-        for value in ["", "1", "1.2", "x.2.csrf", "1.x.csrf"] {
-            let jar = SignedCookieJar::new(key.clone()).add(Cookie::new(SESSION, value));
+        let id = AccountId::generate();
+        let malformed = [
+            String::new(),
+            id.to_string(),
+            format!("{id}.2"),
+            "1.2.csrf".to_owned(),
+            format!("{id}.x.csrf"),
+        ];
+        for value in malformed {
+            let jar = SignedCookieJar::new(key.clone()).add(Cookie::new(SESSION, value.clone()));
             assert_eq!(Session::from_jar(&jar), None, "{value}");
         }
     }

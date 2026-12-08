@@ -1,12 +1,12 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT account_id FROM site_accounts WHERE allowed_origin = ?1",
+  "query": "SELECT account_id AS \"account_id: [u8; 16]\" FROM site_accounts\n           WHERE allowed_origin = ?1",
   "describe": {
     "columns": [
       {
-        "name": "account_id",
+        "name": "account_id: [u8; 16]",
         "ordinal": 0,
-        "type_info": "Integer",
+        "type_info": "Blob",
         "origin": {
           "Table": {
             "table": "site_accounts",
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "f20ef2dfa30fb57c30e653fbe758fa74445b81780ce269a7f5e809120d548920"
+  "hash": "6b92296df61b3b491d4bee98b30596598ca8d3fea21a2c6809ad856d75ece7b3"
 }
