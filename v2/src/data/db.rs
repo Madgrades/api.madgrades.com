@@ -395,10 +395,20 @@ impl Database {
                 Box::pin(async move { start_deadline(connection).await.map(|()| true) })
             })
             .connect_lazy_with(options);
-        Ok(Self {
+        let db = Self {
             statements,
-            ..Self::with_pool(path, version, pool)
-        })
+            ..Self::with_pool(path.clone(), version, pool)
+        };
+        // Search reads the vocabularies on every query, so they're built
+        // before the first.
+        db.vocabularies
+            .load(db.pool())
+            .await
+            .map_err(|error| OpenError {
+                path,
+                source: sqlx::Error::Protocol(error.to_string()),
+            })?;
+        Ok(db)
     }
 
     /// A database of `pool`'s connections, which [`search::prepare`] has
