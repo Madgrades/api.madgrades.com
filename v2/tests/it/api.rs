@@ -1,8 +1,6 @@
 //! Tests the API's gRPC services over a socket, as clients call them: with
 //! gRPC over HTTP/2, and with gRPC-Web over HTTP/1.1.
 
-mod support;
-
 use std::{net::SocketAddr, time::Duration};
 
 use madgrades_api::{
@@ -36,7 +34,10 @@ impl Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let data_dir = TempDir::new().unwrap();
-        assert_eq!(support::write_release(data_dir.path()).await, VERSION);
+        assert_eq!(
+            crate::support::write_release(data_dir.path()).await,
+            VERSION
+        );
         let config = Config {
             addr,
             updates: Updates {
