@@ -6,7 +6,7 @@ The next version of the [Madgrades](https://madgrades.com) API, a Rust server th
 
 The API is defined in Protocol Buffers following Google's [API Improvement Proposals](https://aip.dev), and served with [gRPC](https://grpc.io), and [gRPC-Web](https://github.com/grpc/grpc-web) for browsers, on one port with its docs and the pages where people get API tokens. The server supports gRPC reflection, so [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/) and `grpcurl` can call it without the `.proto` files. The server reads the course data from [madgrades-course-db](https://github.com/Madgrades/madgrades-course-db)'s releases. The [design](docs/design.md) describes where it's headed.
 
-The server is early: it reports which version of the data it serves and documents the API at `/docs`, and its other methods return `UNIMPLEMENTED` for now.
+It serves courses, their offerings, subjects, instructors, terms and grades, with search, from course-db's latest release, which it downloads and keeps up to date itself, and documents the API at `/docs`.
 
 ## Install
 
@@ -18,13 +18,13 @@ docker build -t madgrades-api .
 
 ## Usage
 
-Run the image, with the data's version in `MADGRADES_DATA_VERSION`:
+Run the image, with a volume for its data:
 
 ```sh
-docker run -p 8080:8080 -e MADGRADES_DATA_VERSION=v2026.1 madgrades-api
+docker run -p 8080:8080 -v madgrades-data:/data madgrades-api
 ```
 
-Then ask it for the version, with gRPC over HTTP/2 without TLS:
+On its first start, the server downloads course-db's latest release into `/data`, and its methods return `UNAVAILABLE` until that's done. Then ask it for the data's version, the release's tag, with gRPC over HTTP/2 without TLS:
 
 ```sh
 buf curl --protocol grpc --http2-prior-knowledge \
@@ -34,7 +34,7 @@ buf curl --protocol grpc --http2-prior-knowledge \
 ```json
 {
   "name": "version",
-  "dataVersion": "v2026.1"
+  "dataVersion": "<the release's tag>"
 }
 ```
 

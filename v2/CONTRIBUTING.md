@@ -6,17 +6,28 @@ The dev container in `.devcontainer/v2/` has everything the server needs: Rust, 
 
 ## Running
 
-From `v2/`, start the server with `cargo run`. It listens on `0.0.0.0:8080`, which `MADGRADES_ADDR` changes, and reports the data version in `MADGRADES_DATA_VERSION`. It takes gRPC over HTTP/2 without TLS, which `buf curl` sends with `--http2-prior-knowledge` and `grpcurl` with `-plaintext`, and gRPC-Web over HTTP/1.1 or HTTP/2:
+From `v2/`, start the server with `cargo run`. It listens on `0.0.0.0:8080`, which `MADGRADES_ADDR` changes. It takes gRPC over HTTP/2 without TLS, which `buf curl` sends with `--http2-prior-knowledge` and `grpcurl` with `-plaintext`, and gRPC-Web over HTTP/1.1 or HTTP/2:
 
 ```sh
-MADGRADES_DATA_VERSION=v2026.1 cargo run
+cargo run
 buf curl --protocol grpc --http2-prior-knowledge \
   http://localhost:8080/madgrades.v2.VersionService/GetVersion
 grpcurl -plaintext localhost:8080 list
 ```
 
+The server serves the newest course-db release in `data/course-db/`, or downloads the latest from GitHub into it when there's none, which takes a minute; until then the data's methods return `UNAVAILABLE`. To work offline, put a release there yourself as `data/course-db/<tag>.sqlite`, such as the dev database, which has the test fixture's course data, and turn the checks off with `MADGRADES_UPDATE_INTERVAL=0`:
+
+```sh
+cargo xtask dev-db
+mkdir -p data/course-db && cp target/sqlx/dev.sqlite data/course-db/dev.sqlite
+MADGRADES_UPDATE_INTERVAL=0 cargo run
+```
+
 The server keeps accounts in `api.sqlite`, which it creates in the current directory and migrates when it starts. These variables configure it. Over plain HTTP, as on `localhost`, all of them are optional, but when `MADGRADES_BASE_URL` is `https`, the server refuses to start without the GitHub app and the cookie key:
 
+- `MADGRADES_DATA_DIR`: the directory the server keeps course-db's releases in, in its `course-db/` folder, `data` by default.
+- `MADGRADES_UPDATE_INTERVAL`: how many seconds apart the server checks for a new course-db release, 3600 by default. With 0, it stops checking once it has a release.
+- `MADGRADES_GITHUB_TOKEN`: a GitHub token the server checks course-db's releases with, which raises GitHub's rate limit of 60 calls an hour per address. It needs no scopes, since the releases are public. Without it, the server checks without one.
 - `MADGRADES_API_DB`: the path to `api.sqlite`, or `:memory:` for a database that's gone when the server stops.
 - `MADGRADES_BACKUP_DIR`: a directory to back `api.sqlite` up to when the server starts and every day after. Without it, there are no backups.
 - `MADGRADES_BACKUPS_KEPT`: how many backups to keep, 7 by default.
@@ -110,7 +121,7 @@ cargo llvm-cov --fail-under-lines 90
 
 The tests in `tests/` send requests to the router from `madgrades_api::app` without a socket, call the services over a socket with tonic's generated clients and with gRPC-Web over HTTP/1.1, and run the built binary to check its configuration and its shutdown. Coverage includes the binary, so new code needs tests to keep lines above 90%.
 
-Calls to the gRPC services under `/madgrades.v2.*` need an API token unless `PUBLIC_PREFIXES` in `src/accounts/auth.rs` lists them. Tests make one with `state.accounts().create_test_token()` on an `AppState` whose `api_db` is `:memory:`. The sign-in tests in `tests/accounts.rs` run against a local stand-in for GitHub's OAuth and REST endpoints, which `config::GitHub`'s URLs point to.
+Calls to the gRPC services under `/madgrades.v2.*` need an API token unless `PUBLIC_PREFIXES` in `src/accounts/auth.rs` lists them. Tests make one with `state.accounts().create_test_token()` on an `AppState` whose `api_db` is `:memory:`. An `AppState` has no course data until `serve` opens a release from its data directory, so tests that serve write the fixture there with `tests/support`'s `write_release` and set no update interval, so nothing calls GitHub; tests inside the crate swap the fixture into `state.course_db()` instead. The sign-in tests in `tests/accounts.rs` run against a local stand-in for GitHub's OAuth and REST endpoints, which `config::GitHub`'s URLs point to.
 
 To add a table or change one in `api.sqlite`, add the next numbered file to `migrations/`, such as `0002_<what>.sql`; `sqlx::migrate!` embeds them all in the binary. Never change a migration that's been merged: servers that have applied it won't apply it again, and sqlx refuses to start when an applied migration's checksum changes. Tables are `STRICT`, and a column that only applies to some rows belongs in its own table, as each kind of account's details do.
 
@@ -126,7 +137,7 @@ It makes the database at `target/sqlx/dev.sqlite` and runs `cargo sqlx prepare -
 
 ## Changing the API
 
-The `.proto` files in `proto/` define the API, and their comments are its reference, so every message, field and method needs one, in Markdown, and every method's comment has an example request and response. Follow the [AIPs](https://aip.dev): resources have a `name`, methods are the standard Get and List or custom methods, and each has a `google.api.http` GET mapping. Each service has a module in `src/services/` that implements the trait tonic generates for it, and `src/services/mod.rs` routes it. A method whose responses only depend on the course data can cache them with `ResponseCache::get_or_load`, as `VersionService` does.
+The `.proto` files in `proto/` define the API, and their comments are its reference, so every message, field and method needs one, in Markdown, and every method's comment has an example request and response. Follow the [AIPs](https://aip.dev): resources have a `name`, methods are the standard Get and List or custom methods, and each has a `google.api.http` GET mapping. Each service has a module in `src/services/` that implements the trait tonic generates for it, and `src/services.rs` routes it. A method parses its request first, its names with `services::names` and a List's or search's fields with `ListRequest::parse` or `SearchRequest::parse`, and then answers through `services::respond`, which reads the current course data, caches the response by the data's version, and returns `UNAVAILABLE` before there's any. Errors from the data become gRPC codes in `services::status`. The services' tests call them over gRPC against the fixture with `services::testing::Server`, and the matrix in `src/services.rs` checks every method's authorization.
 
 The server's Rust types, its gRPC services and its docs pages are generated from `proto/descriptor.binpb`, a descriptor set built from the `.proto` files and their imports with their comments, so the build needs neither buf nor protoc. Reflection serves it too. After changing a `.proto` file, rebuild it from `proto/` and commit it with the change:
 

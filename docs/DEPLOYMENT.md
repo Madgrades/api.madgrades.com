@@ -21,6 +21,7 @@ chats or logs, or keep the only copy in a file.
 | `SECRET_KEY_BASE` | v1, Rails sessions |
 | `MYSQL_*` | v1 and MariaDB |
 | `MADGRADES_COOKIE_KEY` | v2, its cookies (to add with v2) |
+| `MADGRADES_GITHUB_TOKEN` | v2, checking course-db's releases with a higher rate limit (optional, to add with v2) |
 
 ## Deploying
 
