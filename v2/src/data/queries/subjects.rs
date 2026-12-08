@@ -16,7 +16,8 @@ use crate::data::{Database, Error, Result};
 pub struct Subject {
     /// The subject's code, such as `266`.
     pub code: String,
-    /// The subject's name, such as `COMPUTER SCIENCES`.
+    /// The subject's name from the catalog, such as `Computer Sciences`, or
+    /// else as the grade reports print it, such as `COMPUTER SCIENCES`.
     pub display_name: String,
     /// The subject's abbreviation, such as `COMP SCI`.
     pub abbreviation: String,
@@ -54,7 +55,8 @@ impl From<Row> for Subject {
 /// subject with an index per sort, so a page in any order is an index scan.
 /// Every condition reads only `g`, so SQLite skips the join to `s` until it
 /// reads the page's rows, and [`COUNT`] counts the same rows.
-const SELECT: &str = "SELECT g.subject_code AS code, coalesce(s.name, '') AS display_name, \
+const SELECT: &str = "SELECT g.subject_code AS code, \
+    coalesce(s.display_name, s.name, '') AS display_name, \
     coalesce(s.abbreviation, '') AS abbreviation, g.graded AS graded, \
     g.grade_reports AS grade_reports, g.gpa AS gpa \
     FROM subject_grades g LEFT JOIN subjects s USING (subject_code)";
@@ -89,7 +91,8 @@ pub async fn get(db: &Database, code: &str) -> Result<Subject> {
     // [`SELECT`] with the macros' type overrides.
     let row = sqlx::query_as!(
         Row,
-        r#"SELECT s.subject_code AS "code!", coalesce(s.name, '') AS "display_name!: String",
+        r#"SELECT s.subject_code AS "code!",
+               coalesce(s.display_name, s.name, '') AS "display_name!: String",
                coalesce(s.abbreviation, '') AS "abbreviation!: String",
                coalesce(g.graded, 0) AS "graded!: i64",
                coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
@@ -130,7 +133,7 @@ mod tests {
         let db = database().await;
         let subject = get(&db, "266").await.unwrap();
         assert_eq!(subject.abbreviation, "COMP SCI");
-        assert_eq!(subject.display_name, "COMPUTER SCIENCES");
+        assert_eq!(subject.display_name, "Computer Sciences");
         assert_eq!(subject.grades.graded, 4948);
         assert_eq!(subject.grades.grade_reports, 28);
         assert!(subject.grades.gpa.is_some());

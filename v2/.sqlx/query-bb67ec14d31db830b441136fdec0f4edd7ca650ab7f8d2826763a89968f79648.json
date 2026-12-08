@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT s.subject_code AS \"code!\", coalesce(s.name, '') AS \"display_name!: String\",\n               coalesce(s.abbreviation, '') AS \"abbreviation!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM subjects s LEFT JOIN subject_grades g USING (subject_code)\n           WHERE s.subject_code = ?1",
+  "query": "SELECT s.subject_code AS \"code!\",\n               coalesce(s.display_name, s.name, '') AS \"display_name!: String\",\n               coalesce(s.abbreviation, '') AS \"abbreviation!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM subjects s LEFT JOIN subject_grades g USING (subject_code)\n           WHERE s.subject_code = ?1",
   "describe": {
     "columns": [
       {
@@ -62,5 +62,5 @@
       true
     ]
   },
-  "hash": "b1c01df5d976992bec651cabfaefccdbb640cdc38d501f0a3db05e33c51e9f6b"
+  "hash": "bb67ec14d31db830b441136fdec0f4edd7ca650ab7f8d2826763a89968f79648"
 }
