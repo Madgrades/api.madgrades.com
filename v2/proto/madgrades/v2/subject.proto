@@ -144,7 +144,8 @@ message ListSubjectsRequest {
   // on `graded`, at least that many A to F grades in all, and on
   // `average_graded`, at least that many per grade report on average.
   // For example, `abbreviation = "COMP SCI"`, or
-  // `graded >= 1000 AND average_graded >= 20` for the explore page.
+  // `graded >= 1000 AND average_graded >= 20` for the explore page. Each
+  // field can appear once.
   string filter = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the subjects, as a comma-separated list of `name`, `gpa` and
@@ -167,7 +168,8 @@ message ListSubjectsResponse {
 
 // The request message for `SearchSubjects`.
 message SearchSubjectsRequest {
-  // The words to search for, such as `comp sci`.
+  // The words to search for, such as `comp sci`: at most 200 bytes and 10
+  // different words.
   string query = 1 [(google.api.field_behavior) = REQUIRED];
 
   // The most subjects to return. The server returns at most 100, and 20 if

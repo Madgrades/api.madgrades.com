@@ -124,7 +124,7 @@ message ListTermsRequest {
 
   // Which terms to return, in the [AIP-160](https://aip.dev/160) syntax with
   // equality joined by `AND`, on `season` and `year`. For example,
-  // `season = SEASON_FALL AND year = 2024`.
+  // `season = SEASON_FALL AND year = 2024`. Each field can appear once.
   string filter = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the terms, as a comma-separated list of fields, each followed

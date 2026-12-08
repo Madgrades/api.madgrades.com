@@ -21,7 +21,7 @@ mod term;
 mod testing;
 mod version;
 
-use std::{convert::Infallible, sync::Arc};
+use std::{convert::Infallible, sync::Arc, time::Duration};
 
 use axum::Router;
 use tonic::{Response, Status, body::Body, server::NamedService};
@@ -42,6 +42,16 @@ use crate::{
     },
 };
 
+/// The largest request message the services decode. The largest request, a
+/// BatchGet of 100 names, is a few KB, so this leaves room while keeping a
+/// call from making the server buffer and parse megabytes.
+const MAX_REQUEST_BYTES: usize = 64 * 1024;
+
+/// The longest a method may take to read the course data. Every real request
+/// takes milliseconds; this bounds the rest, together with the per-statement
+/// deadline on the course data's connections.
+const REQUEST_TIME: Duration = Duration::from_secs(10);
+
 /// The routes for every service and for reflection.
 #[expect(
     clippy::expect_used,
@@ -54,41 +64,48 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     };
     let reflection_v1 = reflection()
         .build_v1()
-        .expect("the embedded descriptor set is valid");
+        .expect("the embedded descriptor set is valid")
+        .max_decoding_message_size(MAX_REQUEST_BYTES);
     let reflection_v1alpha = reflection()
         .build_v1alpha()
-        .expect("the embedded descriptor set is valid");
+        .expect("the embedded descriptor set is valid")
+        .max_decoding_message_size(MAX_REQUEST_BYTES);
 
     let router = Router::new();
     let router = route(
         router,
         CourseServiceServer::new(course::CourseService {
             state: state.clone(),
-        }),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
     );
     let router = route(
         router,
         InstructorServiceServer::new(instructor::InstructorService {
             state: state.clone(),
-        }),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
     );
     let router = route(
         router,
         SubjectServiceServer::new(subject::SubjectService {
             state: state.clone(),
-        }),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
     );
     let router = route(
         router,
         TermServiceServer::new(term::TermService {
             state: state.clone(),
-        }),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
     );
     let router = route(
         router,
         VersionServiceServer::new(version::VersionService {
             state: state.clone(),
-        }),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
     );
     let router = route(router, reflection_v1);
     route(router, reflection_v1alpha)
@@ -121,8 +138,9 @@ where
 ///
 /// # Errors
 ///
-/// Returns `UNAVAILABLE` before the server has any course data, or `load`'s
-/// error.
+/// Returns `UNAVAILABLE` before the server has any course data,
+/// `DEADLINE_EXCEEDED` if `load` takes longer than [`REQUEST_TIME`], or
+/// `load`'s error.
 async fn respond<Req, Resp>(
     state: &AppState,
     method: &'static str,
@@ -137,7 +155,11 @@ where
     let version: Arc<str> = db.version().into();
     let response = state
         .cache
-        .get_or_load(&version, method, request, load(&db))
+        .get_or_load(&version, method, request, async {
+            tokio::time::timeout(REQUEST_TIME, load(&db))
+                .await
+                .unwrap_or_else(|_| Err(status::too_slow()))
+        })
         .await?;
     Ok(Response::new(response))
 }

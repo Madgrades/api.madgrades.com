@@ -11,6 +11,7 @@ use std::{
     fmt,
     path::{Path, PathBuf},
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 use arc_swap::ArcSwapOption;
@@ -24,6 +25,16 @@ use super::search;
 /// The most connections a database opens. Reads are short, so a few serve
 /// many requests, and a request waits for one when all are busy.
 const MAX_CONNECTIONS: u32 = 8;
+
+/// The longest one statement may run before SQLite stops it. The slowest
+/// real query takes tens of milliseconds on the full release; this stops one
+/// a request made expensive before it holds a connection for long.
+pub const STATEMENT_TIME: Duration = Duration::from_secs(2);
+
+/// How many SQLite virtual machine steps run between checks of the deadline:
+/// often enough to stop within about a millisecond of it, rarely enough that
+/// reading the clock costs nothing measurable.
+const STEPS_PER_CHECK: i32 = 10_000;
 
 /// The tables and columns the server reads, which a file must have to be
 /// served.
@@ -179,7 +190,12 @@ impl Database {
         version: impl Into<String>,
     ) -> Result<Self, OpenError> {
         let path = path.into();
-        let options = SqliteConnectOptions::new().filename(&path).read_only(true);
+        // The file is downloaded, so functions in its schema, such as in a
+        // view or trigger, aren't trusted to run.
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .read_only(true)
+            .pragma("trusted_schema", "OFF");
         // Check the file with one connection first: a pool would retry a file
         // that isn't a database until it timed out.
         check(&options).await.map_err(|source| OpenError {
@@ -188,7 +204,17 @@ impl Database {
         })?;
         let pool = SqlitePoolOptions::new()
             .max_connections(MAX_CONNECTIONS)
-            .after_connect(|connection, _| Box::pin(configure(connection)))
+            .after_connect(|connection, _| {
+                Box::pin(async move {
+                    configure(connection).await?;
+                    start_deadline(connection).await
+                })
+            })
+            // Every request acquires a connection per statement, so a deadline
+            // set on acquiring one is a deadline for its statement.
+            .before_acquire(|connection, _| {
+                Box::pin(async move { start_deadline(connection).await.map(|()| true) })
+            })
             .connect_lazy_with(options);
         Ok(Self::with_pool(path, version, pool))
     }
@@ -242,10 +268,22 @@ impl fmt::Debug for Database {
     }
 }
 
-/// Checks that the database `options` opens has the tables and columns the
-/// server reads, and that a connection can be configured.
+/// Checks that the database `options` opens is intact, has the tables and
+/// columns the server reads, and that a connection can be configured.
 async fn check(options: &SqliteConnectOptions) -> sqlx::Result<()> {
     let mut connection = SqliteConnection::connect_with(options).await?;
+    // A truncated or corrupt download fails here, before it's swapped in,
+    // rather than in the middle of requests. quick_check reads every page
+    // without checking indexes against tables: under a second on a release.
+    let problems: Vec<String> = sqlx::query_scalar("PRAGMA quick_check")
+        .fetch_all(&mut connection)
+        .await?;
+    if problems != ["ok"] {
+        return Err(sqlx::Error::Protocol(format!(
+            "it's corrupt: {}",
+            problems.join("; ")
+        )));
+    }
     for (table, columns) in SCHEMA {
         // The names are the constants above, not input.
         let sql = format!("SELECT {} FROM {table} LIMIT 0", columns.join(", "));
@@ -264,6 +302,21 @@ async fn configure(connection: &mut SqliteConnection) -> sqlx::Result<()> {
     sqlx::query!("PRAGMA query_only = true")
         .execute(connection)
         .await?;
+    Ok(())
+}
+
+/// Makes SQLite stop `connection`'s statements after [`STATEMENT_TIME`] from
+/// now, with `SQLITE_INTERRUPT`, which reads as [`Error::TooSlow`].
+/// Dropping a request doesn't stop its statement, so this is what frees a
+/// connection from a runaway query.
+///
+/// [`Error::TooSlow`]: super::Error::TooSlow
+async fn start_deadline(connection: &mut SqliteConnection) -> sqlx::Result<()> {
+    let deadline = Instant::now() + STATEMENT_TIME;
+    connection
+        .lock_handle()
+        .await?
+        .set_progress_handler(STEPS_PER_CHECK, move || Instant::now() < deadline);
     Ok(())
 }
 
@@ -311,7 +364,13 @@ impl fmt::Debug for CourseDb {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unnecessary_self_imports,
+    reason = "googletest's matches_pattern! expands to one"
+)]
 mod tests {
+    use googletest::prelude::*;
+
     use super::*;
     use crate::data::{Error, testing};
 
@@ -374,6 +433,42 @@ mod tests {
                 .into();
             assert!(matches!(error, Error::Sqlite(_)), "{write}: {error}");
         }
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn stops_a_statement_past_its_deadline() {
+        let db = testing::database().await;
+        // Counts forever, but for the deadline.
+        let forever = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n) \
+            SELECT count(*) FROM n";
+        let started = Instant::now();
+        let error: Error = sqlx::query_scalar::<_, i64>(forever)
+            .fetch_one(db.pool())
+            .await
+            .unwrap_err()
+            .into();
+        expect_that!(error, matches_pattern!(Error::TooSlow));
+        expect_that!(started.elapsed(), ge(STATEMENT_TIME));
+        expect_that!(started.elapsed(), lt(STATEMENT_TIME * 3));
+        // The connection goes back to the pool, and its next statement gets a
+        // deadline of its own.
+        let one: i64 = sqlx::query_scalar("SELECT 1")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        expect_that!(one, eq(1));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn does_not_trust_the_schema() {
+        let db = testing::database().await;
+        let trusted: i64 = sqlx::query_scalar("PRAGMA trusted_schema")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        expect_that!(trusted, eq(0));
     }
 
     #[tokio::test]

@@ -91,3 +91,7 @@ unwrap_in_result = "warn"
 unused_result_ok = "warn"
 # A module with children is foo.rs next to foo/, never foo/mod.rs.
 mod_module_files = "deny"
+
+# An overflow fails the request instead of wrapping into a wrong answer.
+[profile.release]
+overflow-checks = true

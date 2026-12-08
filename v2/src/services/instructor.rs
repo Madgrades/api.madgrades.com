@@ -49,6 +49,7 @@ impl instructor_service_server::InstructorService for InstructorService {
     ) -> Result<Response<ListInstructorsResponse>, Status> {
         let request = request.into_inner();
         let list = ListRequest::parse(
+            "",
             request.page_size,
             &request.page_token,
             &request.order_by,

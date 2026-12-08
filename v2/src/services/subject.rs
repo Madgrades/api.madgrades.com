@@ -47,6 +47,7 @@ impl subject_service_server::SubjectService for SubjectService {
     ) -> Result<Response<ListSubjectsResponse>, Status> {
         let request = request.into_inner();
         let list = ListRequest::parse(
+            "",
             request.page_size,
             &request.page_token,
             &request.order_by,
@@ -279,5 +280,31 @@ mod tests {
             .unwrap_err();
         expect_that!(status.code(), eq(Code::InvalidArgument));
         expect_that!(status.message(), eq("query is required."));
+
+        let status = client
+            .search_subjects(server.request(SearchSubjectsRequest {
+                query: "math ".repeat(50),
+                ..SearchSubjectsRequest::default()
+            }))
+            .await
+            .unwrap_err();
+        expect_that!(status.code(), eq(Code::InvalidArgument));
+        expect_that!(status.message(), eq("query can be at most 200 bytes."));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn rejects_requests_larger_than_any_needs() {
+        let server = Server::start().await;
+        let mut client = SubjectServiceClient::new(server.channel().await);
+        let status = client
+            .search_subjects(server.request(SearchSubjectsRequest {
+                query: "x".repeat(super::super::MAX_REQUEST_BYTES),
+                ..SearchSubjectsRequest::default()
+            }))
+            .await
+            .unwrap_err();
+        expect_that!(status.code(), eq(Code::OutOfRange));
+        expect_that!(status.message(), contains_substring("too large"));
     }
 }

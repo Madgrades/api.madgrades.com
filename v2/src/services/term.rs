@@ -43,6 +43,7 @@ impl term_service_server::TermService for TermService {
     ) -> Result<Response<ListTermsResponse>, Status> {
         let request = request.into_inner();
         let list = ListRequest::parse(
+            "",
             request.page_size,
             &request.page_token,
             &request.order_by,

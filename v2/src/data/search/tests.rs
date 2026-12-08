@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use googletest::prelude::*;
 use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
 use tokio::runtime::Runtime;
 
@@ -251,9 +252,16 @@ fn initials(name: &str) -> String {
         .collect()
 }
 
+/// `query`, which the case's queries all are.
+fn query(query: &str) -> Query {
+    Query::parse(query).unwrap()
+}
+
 impl Search {
-    fn courses(&self, query: &str) -> Vec<String> {
-        self.runtime.block_on(courses(&self.db, query, 10)).unwrap()
+    fn courses(&self, text: &str) -> Vec<String> {
+        self.runtime
+            .block_on(courses(&self.db, &query(text), 10))
+            .unwrap()
     }
 
     fn course_titles(&self, query: &str) -> Vec<String> {
@@ -263,15 +271,15 @@ impl Search {
             .collect()
     }
 
-    fn subjects(&self, query: &str) -> Vec<String> {
+    fn subjects(&self, text: &str) -> Vec<String> {
         self.runtime
-            .block_on(subjects(&self.db, query, 10))
+            .block_on(subjects(&self.db, &query(text), 10))
             .unwrap()
     }
 
-    fn instructor_names(&self, query: &str) -> Vec<String> {
+    fn instructor_names(&self, text: &str) -> Vec<String> {
         self.runtime
-            .block_on(instructors(&self.db, query, 10))
+            .block_on(instructors(&self.db, &query(text), 10))
             .unwrap()
             .iter()
             .map(|id| self.instructors[id].clone())
@@ -467,9 +475,9 @@ fn splits_query_words_like_course_dbs_tokenizer() {
 #[tokio::test]
 async fn searches_the_fixture() {
     let db = crate::data::testing::database().await;
-    let courses = courses(&db, "cs 300", 10).await.unwrap();
-    let subjects = subjects(&db, "math", 10).await.unwrap();
-    let instructors = instructors(&db, "zzzzzz", 10).await.unwrap();
+    let courses = courses(&db, &query("cs 300"), 10).await.unwrap();
+    let subjects = subjects(&db, &query("math"), 10).await.unwrap();
+    let instructors = instructors(&db, &query("zzzzzz"), 10).await.unwrap();
     assert_eq!(courses[0], "07eabcce-fdab-3781-99ca-7dc2dc3544ae");
     assert_eq!(subjects, ["600"]);
     assert_eq!(instructors.len(), 0);
@@ -505,6 +513,55 @@ async fn pages_results() {
             "{error}"
         );
     }
+}
+
+#[gtest]
+fn limits_queries() {
+    let message = |text: &str| match Query::parse(text) {
+        Err(crate::data::Error::InvalidArgument(message)) => message,
+        other => panic!("{text}: expected INVALID_ARGUMENT, got {other:?}"),
+    };
+    let longest = "a".repeat(MAX_QUERY_BYTES);
+    expect_that!(Query::parse(&longest), ok(anything()));
+    expect_that!(
+        message(&format!("{longest}a")),
+        eq("query can be at most 200 bytes.")
+    );
+    let ten = "one two three four five six seven eight nine ten";
+    expect_that!(Query::parse(ten), ok(anything()));
+    expect_that!(
+        message(&format!("{ten} eleven")),
+        eq("query can have at most 10 different words.")
+    );
+}
+
+#[gtest]
+fn merges_repeated_words() {
+    let repeated = Query::parse("Calc calc CALC 2 calc2").unwrap();
+    expect_that!(
+        repeated,
+        eq(&Query(vec!["calc".to_owned(), "2".to_owned()]))
+    );
+    // So a long repeated query is one word, not twenty.
+    let many = "math ".repeat(20);
+    expect_that!(Query::parse(&many), ok(eq(&Query(vec!["math".to_owned()]))));
+}
+
+#[gtest]
+#[tokio::test]
+async fn rejects_another_querys_page_token() {
+    let db = crate::data::testing::database().await;
+    let request = SearchRequest::parse("math", 1, "").unwrap();
+    let first = page(&request, async |q, n| courses(&db, q, n).await)
+        .await
+        .unwrap();
+    let token = first.next_page_token.unwrap();
+    expect_that!(SearchRequest::parse("math", 1, &token), ok(anything()));
+    let error = SearchRequest::parse("history", 1, &token).unwrap_err();
+    expect_that!(
+        error.to_string(),
+        contains_substring("page_token is for a request with other fields")
+    );
 }
 
 #[test]

@@ -419,7 +419,8 @@ message ListCoursesRequest {
   // `subjects`, and `>=` on `graded`, at least that many A to F grades in
   // all, and on `average_graded`, at least that many per grade report on
   // average. For example, `subjects:"subjects/266" AND number = "577"`, or
-  // `graded >= 1000 AND average_graded >= 20` for the explore page.
+  // `graded >= 1000 AND average_graded >= 20` for the explore page. Each
+  // field can appear once.
   string filter = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the courses, as a comma-separated list of `name`, `gpa` and
@@ -442,7 +443,8 @@ message ListCoursesResponse {
 
 // The request message for `SearchCourses`.
 message SearchCoursesRequest {
-  // The words to search for, such as `cs 577` or `algorithms`.
+  // The words to search for, such as `cs 577` or `algorithms`: at most 200
+  // bytes and 10 different words.
   string query = 1 [(google.api.field_behavior) = REQUIRED];
 
   // The most courses to return. The server returns at most 100, and 20 if
@@ -506,7 +508,8 @@ message ListCourseOfferingsRequest {
   // Which course offerings to return, in the [AIP-160](https://aip.dev/160)
   // syntax with restrictions joined by `AND`: equality on `term` and `number`,
   // and `:` (has) on `subjects`. For example,
-  // `term = "terms/1252" AND subjects:"subjects/266"`.
+  // `term = "terms/1252" AND subjects:"subjects/266"`. Each field can appear
+  // once.
   string filter = 4 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the course offerings, as a comma-separated list of `term` and

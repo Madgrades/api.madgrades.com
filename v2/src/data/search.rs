@@ -9,7 +9,14 @@
 //!
 //! When a query finds fewer than [`FEW`] results, each word of four or more
 //! letters also matches the indexed words one typo away, a letter added,
-//! removed, changed or two swapped.
+//! removed, changed or two swapped, which a [`TypoIndex`] finds without
+//! reading the whole vocabulary.
+//!
+//! A query has at most [`MAX_QUERY_BYTES`] and [`MAX_WORDS`] distinct words,
+//! since each word adds terms to the FTS5 query, whose cost grows faster than
+//! its terms.
+
+mod typos;
 
 use std::{
     collections::HashMap,
@@ -18,11 +25,23 @@ use std::{
 };
 
 use sqlx::{AssertSqlSafe, SqliteConnection, SqlitePool};
+use tokio::task::spawn_blocking;
 
+use self::typos::TypoIndex;
 use super::{
     Database, Error, Result,
-    queries::{Page, list::Paging},
+    queries::{
+        Page,
+        list::{Paging, page_token::RequestKey},
+    },
 };
+
+/// The longest query, in bytes: several times a long course title.
+pub const MAX_QUERY_BYTES: usize = 200;
+
+/// The most distinct words a query can have. A course's number, subject and
+/// a few title words are well under it.
+pub const MAX_WORDS: usize = 10;
 
 /// Below this many results, a query is retried with typos corrected.
 pub const FEW: usize = 5;
@@ -64,13 +83,49 @@ const INSTRUCTORS: Index = Index {
 
 const INDEXES: [&Index; 3] = [&COURSES, &SUBJECTS, &INSTRUCTORS];
 
+/// A search's query, as its distinct words in the order they first appear.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Query(Vec<String>);
+
+impl Query {
+    /// Parses a search's `query`, which can't be empty, longer than
+    /// [`MAX_QUERY_BYTES`] or have more than [`MAX_WORDS`] distinct words. A
+    /// query of only punctuation has no words, and finds nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if it isn't valid.
+    pub fn parse(query: &str) -> Result<Self> {
+        if query.trim().is_empty() {
+            return Err(Error::InvalidArgument("query is required.".to_owned()));
+        }
+        if query.len() > MAX_QUERY_BYTES {
+            return Err(Error::InvalidArgument(format!(
+                "query can be at most {MAX_QUERY_BYTES} bytes."
+            )));
+        }
+        let mut words: Vec<String> = Vec::new();
+        for word in query_words(query) {
+            if !words.contains(&word) {
+                words.push(word);
+            }
+        }
+        if words.len() > MAX_WORDS {
+            return Err(Error::InvalidArgument(format!(
+                "query can have at most {MAX_WORDS} different words."
+            )));
+        }
+        Ok(Self(words))
+    }
+}
+
 /// Courses whose number, subjects or titles match any of `query`'s words,
 /// more matches first, up to `limit` of them.
 ///
 /// # Errors
 ///
 /// Returns an error if SQLite fails.
-pub async fn courses(db: &Database, query: &str, limit: usize) -> Result<Vec<String>> {
+pub async fn courses(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
     search(db, &COURSES, query, " OR ", limit).await
 }
 
@@ -80,7 +135,7 @@ pub async fn courses(db: &Database, query: &str, limit: usize) -> Result<Vec<Str
 /// # Errors
 ///
 /// Returns an error if SQLite fails.
-pub async fn subjects(db: &Database, query: &str, limit: usize) -> Result<Vec<String>> {
+pub async fn subjects(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
     search(db, &SUBJECTS, query, " AND ", limit).await
 }
 
@@ -90,7 +145,7 @@ pub async fn subjects(db: &Database, query: &str, limit: usize) -> Result<Vec<St
 /// # Errors
 ///
 /// Returns an error if SQLite fails.
-pub async fn instructors(db: &Database, query: &str, limit: usize) -> Result<Vec<String>> {
+pub async fn instructors(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
     search(db, &INSTRUCTORS, query, " AND ", limit).await
 }
 
@@ -102,27 +157,25 @@ pub const DEFAULT_PAGE_SIZE: usize = 20;
 /// [`SearchRequest::parse`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchRequest {
-    query: String,
+    query: Query,
     paging: Paging,
 }
 
 impl SearchRequest {
-    /// Parses a search's `query`, which can't be empty, `page_size`, with 0
-    /// for [`DEFAULT_PAGE_SIZE`] and at most
+    /// Parses a search's `query`, as [`Query::parse`] does, `page_size`,
+    /// with 0 for [`DEFAULT_PAGE_SIZE`] and at most
     /// [`MAX_PAGE_SIZE`](super::queries::list::MAX_PAGE_SIZE), and
-    /// `page_token`, the previous page's `next_page_token` or empty for the
-    /// first.
+    /// `page_token`, the previous page's `next_page_token` for the same
+    /// query or empty for the first.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] if any of them isn't valid.
     pub fn parse(query: &str, page_size: i32, page_token: &str) -> Result<Self> {
-        if query.trim().is_empty() {
-            return Err(Error::InvalidArgument("query is required.".to_owned()));
-        }
+        let key = RequestKey::of(&["search", query]);
         Ok(Self {
-            query: query.to_owned(),
-            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE)?,
+            query: Query::parse(query)?,
+            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?,
         })
     }
 }
@@ -139,34 +192,36 @@ impl SearchRequest {
 /// Returns `search`'s error.
 pub async fn page(
     request: &SearchRequest,
-    search: impl AsyncFnOnce(&str, usize) -> Result<Vec<String>>,
+    search: impl AsyncFnOnce(&Query, usize) -> Result<Vec<String>>,
 ) -> Result<Page<String>> {
     let paging = request.paging;
-    let found = search(&request.query, (paging.offset + paging.limit + 1).max(FEW)).await?;
+    let found = search(&request.query, paging.end().max(FEW)).await?;
     Ok(paging.page(found.into_iter().skip(paging.offset).collect()))
 }
 
-/// The words of each search table's index, loaded the first time a query
-/// needs its typos corrected, and kept for as long as its database.
+/// Each search table's [`TypoIndex`] of its words, built the first time a
+/// query needs its typos corrected, and kept for as long as its database.
 #[derive(Default)]
-pub struct Vocabularies(Mutex<HashMap<&'static str, Arc<[String]>>>);
+pub struct Vocabularies(Mutex<HashMap<&'static str, Arc<TypoIndex>>>);
 
 impl Vocabularies {
-    async fn get(&self, pool: &SqlitePool, table: &'static str) -> Result<Arc<[String]>> {
-        if let Some(words) = self.lock().get(table) {
-            return Ok(Arc::clone(words));
+    async fn get(&self, pool: &SqlitePool, table: &'static str) -> Result<Arc<TypoIndex>> {
+        if let Some(index) = self.lock().get(table) {
+            return Ok(Arc::clone(index));
         }
         // The table's name is one of the constants above, not input.
         let sql = format!("SELECT term FROM temp.{table}_vocabulary");
         let words: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
             .fetch_all(pool)
             .await?;
-        let words: Arc<[String]> = words.into();
-        self.lock().insert(table, Arc::clone(&words));
-        Ok(words)
+        // Building takes tens of milliseconds for the largest vocabulary, too
+        // long to hold a runtime worker.
+        let index = Arc::new(spawn_blocking(move || TypoIndex::new(words)).await?);
+        self.lock().insert(table, Arc::clone(&index));
+        Ok(index)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Arc<[String]>>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Arc<TypoIndex>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -196,11 +251,11 @@ pub async fn prepare(conn: &mut SqliteConnection) -> sqlx::Result<()> {
 async fn search(
     db: &Database,
     index: &'static Index,
-    query: &str,
+    query: &Query,
     operator: &str,
     limit: usize,
 ) -> Result<Vec<String>> {
-    let words = query_words(query);
+    let words = &query.0;
     if words.is_empty() {
         return Ok(Vec::new());
     }
@@ -214,14 +269,13 @@ async fn search(
     if found.len() >= FEW.min(limit) {
         return Ok(found);
     }
-    let vocabulary = db.vocabularies().get(db.pool(), index.table).await?;
+    let typo_index = db.vocabularies().get(db.pool(), index.table).await?;
     let corrected = words.iter().map(|word| {
         let typos: Vec<String> = if word.chars().count() < 4 || is_number(word) {
             Vec::new()
         } else {
-            vocabulary
-                .iter()
-                .filter(|indexed| one_typo_apart(word, indexed))
+            typo_index
+                .one_typo_from(word)
                 .map(|typo| format!("\"{typo}\""))
                 .collect()
         };
@@ -317,21 +371,35 @@ fn class(c: char) -> Option<Class> {
 }
 
 /// Whether `a` becomes `b` with one letter added, removed or changed, or two
-/// adjacent letters swapped.
+/// adjacent letters swapped. It compares in place, without allocating, since
+/// it runs for every candidate a [`TypoIndex`] finds.
 pub(crate) fn one_typo_apart(a: &str, b: &str) -> bool {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    if a == b || a.len().abs_diff(b.len()) > 1 {
-        return false;
-    }
-    let prefix = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
-    let (x, y) = (&a[prefix..], &b[prefix..]);
-    match x.len().cmp(&y.len()) {
-        std::cmp::Ordering::Equal => {
-            x[1..] == y[1..] || (x.len() >= 2 && x[0] == y[1] && x[1] == y[0] && x[2..] == y[2..])
+    // Skip the common prefix by characters, so a letter's bytes aren't split.
+    let prefix: usize = a
+        .chars()
+        .zip(b.chars())
+        .take_while(|(x, y)| x == y)
+        .map(|(x, _)| x.len_utf8())
+        .sum();
+    let (a, b) = (&a[prefix..], &b[prefix..]);
+    let (mut a_rest, mut b_rest) = (a.chars(), b.chars());
+    let (a_first, b_first) = (a_rest.next(), b_rest.next());
+    let (a_rest, b_rest) = (a_rest.as_str(), b_rest.as_str());
+    match (a_first, b_first) {
+        // The same word.
+        (None, None) => false,
+        // A last letter added or removed.
+        (Some(_), None) | (None, Some(_)) => a_rest.is_empty() && b_rest.is_empty(),
+        (Some(a_first), Some(b_first)) => {
+            let swapped = || {
+                let (mut a_next, mut b_next) = (a_rest.chars(), b_rest.chars());
+                a_next.next() == Some(b_first)
+                    && b_next.next() == Some(a_first)
+                    && a_next.as_str() == b_next.as_str()
+            };
+            // Changed, added to `b`, removed from `b`, or swapped.
+            a_rest == b_rest || a_rest == b || b_rest == a || swapped()
         }
-        std::cmp::Ordering::Greater => x[1..] == *y,
-        std::cmp::Ordering::Less => y[1..] == *x,
     }
 }
 
