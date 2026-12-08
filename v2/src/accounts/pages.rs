@@ -23,11 +23,13 @@ const PAGE_HEADERS: [(HeaderName, &str); 4] = [
     // Pages can show a token or a CSRF token, so nothing should keep them.
     (header::CACHE_CONTROL, "no-store"),
     // GitHub's avatar host is the only image source: the header and the
-    // profile show the account's avatar.
+    // profile show the account's avatar. The only script is this server's
+    // copy button, so no inline script can run.
     (
         header::CONTENT_SECURITY_POLICY,
         "default-src 'none'; style-src 'unsafe-inline'; \
-         img-src https://avatars.githubusercontent.com; form-action 'self'; \
+         img-src https://avatars.githubusercontent.com; script-src 'self'; \
+         form-action 'self'; \
          frame-ancestors 'none'; base-uri 'none'",
     ),
     (header::REFERRER_POLICY, "no-referrer"),
@@ -37,13 +39,15 @@ const PAGE_HEADERS: [(HeaderName, &str); 4] = [
 /// The links in a page's header after Docs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Nav {
-    /// Someone's signed in: a link to their account, with their avatar and
-    /// login.
+    /// Someone's signed in: a menu under their avatar and login, with their
+    /// profile, their tokens and signing out.
     SignedIn {
         /// Their GitHub login.
         login: String,
         /// Their GitHub avatar's URL.
         avatar: String,
+        /// The session's CSRF token, for the menu's sign-out form.
+        csrf: String,
     },
     /// Nobody's signed in: a link to sign in with GitHub.
     SignedOut,
@@ -56,12 +60,14 @@ pub(crate) enum Nav {
 }
 
 impl Nav {
-    /// The header for `account`, or for nobody.
-    fn new(state: &AppState, account: Option<&Account>) -> Self {
-        match account {
-            Some(account) => Self::SignedIn {
+    /// The header for `signed_in`, an account and its session's CSRF
+    /// token, or for nobody.
+    fn new(state: &AppState, signed_in: Option<(&Account, &str)>) -> Self {
+        match signed_in {
+            Some((account, csrf)) => Self::SignedIn {
                 login: account.github_login.clone(),
                 avatar: avatar_url(account.github_id),
+                csrf: csrf.to_owned(),
             },
             None if state.accounts.github.is_some() => Self::SignedOut,
             None => Self::SignInOff,
@@ -95,7 +101,7 @@ struct ErrorPage<'a> {
 }
 
 /// Renders a page with [`PAGE_HEADERS`].
-fn page(status: StatusCode, template: &impl Template) -> Response {
+pub(crate) fn page(status: StatusCode, template: &impl Template) -> Response {
     let mut response = match template.render() {
         Ok(html) => (status, Html(html)).into_response(),
         Err(error) => {
@@ -157,6 +163,18 @@ async fn signed_in(
     }
 }
 
+/// The header for a page anyone can see, such as the docs: the signed-in
+/// account's menu, or a link to sign in.
+pub(crate) async fn nav(state: &AppState, jar: &SignedCookieJar) -> Result<Nav, Response> {
+    let signed_in = signed_in(state, jar).await?;
+    Ok(Nav::new(
+        state,
+        signed_in
+            .as_ref()
+            .map(|(account, session)| (account, session.csrf.as_str())),
+    ))
+}
+
 /// The signed-in account for a page only they can see, or a redirect to
 /// sign in.
 async fn require_signed_in(
@@ -204,7 +222,12 @@ pub(super) async fn index(State(state): State<AppState>, jar: SignedCookieJar) -
     page(
         StatusCode::OK,
         &IndexPage {
-            nav: Nav::new(&state, account.as_ref().map(|(account, _)| account)),
+            nav: Nav::new(
+                &state,
+                account
+                    .as_ref()
+                    .map(|(account, session)| (account, session.csrf.as_str())),
+            ),
             base_url,
         },
     )

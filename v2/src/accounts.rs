@@ -6,7 +6,7 @@ pub mod api_tokens;
 pub(crate) mod auth;
 mod github;
 mod last_used;
-mod pages;
+pub(crate) mod pages;
 mod session;
 pub mod site_key;
 mod store;
@@ -255,6 +255,7 @@ pub(crate) fn routes() -> Router<AppState> {
             post(pages::tokens::regenerate),
         )
         .route("/account/tokens/{id}/delete", post(pages::tokens::delete))
+        .route("/account/copy.js", get(pages::tokens::copy_script))
         .route(SIGN_IN_PATH, get(pages::sign_in::start))
         .route(CALLBACK_PATH, get(pages::sign_in::callback))
         .route("/auth/sign-out", post(pages::sign_in::sign_out))
