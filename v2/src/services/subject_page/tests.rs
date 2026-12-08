@@ -1,0 +1,205 @@
+//! `SubjectPageService` over gRPC, against the course-db fixture.
+
+use googletest::prelude::*;
+use tonic::Code;
+
+use crate::{
+    proto::madgrades::v2::{
+        ShowSubjectPageRequest, ShowSubjectPageResponse,
+        subject_page_service_client::SubjectPageServiceClient,
+    },
+    services::testing::Server,
+};
+
+/// COMP SCI, with four courses in the fixture.
+const COMP_SCI: &str = "subjects/266";
+
+fn request(name: &str) -> ShowSubjectPageRequest {
+    ShowSubjectPageRequest {
+        name: name.to_owned(),
+        ..ShowSubjectPageRequest::default()
+    }
+}
+
+async fn show(server: &Server, request: ShowSubjectPageRequest) -> ShowSubjectPageResponse {
+    let mut client = SubjectPageServiceClient::new(server.channel().await);
+    client
+        .show_subject_page(server.site_request(request))
+        .await
+        .unwrap()
+        .into_inner()
+}
+
+fn course_numbers(page: &ShowSubjectPageResponse) -> Vec<String> {
+    page.courses.iter().map(|c| c.number.clone()).collect()
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_a_subjects_grades_terms_and_courses() {
+    let server = Server::start().await;
+    let page = show(&server, request(COMP_SCI)).await;
+
+    expect_that!(
+        page.subject.as_ref().map(|s| s.abbreviation.as_str()),
+        some(eq("COMP SCI"))
+    );
+    expect_that!(
+        page.grades.as_ref().map(|g| (g.a, g.f)),
+        some(eq((1757, 53)))
+    );
+    expect_that!(
+        page.first_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1244"))
+    );
+    expect_that!(
+        page.last_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1252"))
+    );
+    let series: Vec<_> = page
+        .gpa_series
+        .iter()
+        .map(|p| p.term.as_ref().unwrap().name.clone())
+        .collect();
+    expect_that!(series, elements_are![eq("terms/1244"), eq("terms/1252")]);
+    // The most A to F grades given first, each with the course's own totals.
+    expect_that!(
+        course_numbers(&page),
+        elements_are![eq("300"), eq("400"), eq("252"), eq("540")]
+    );
+    expect_that!(
+        (page.courses[0].graded, page.courses[0].grade_reports),
+        eq((1555, 8))
+    );
+    expect_that!(page.total_size, eq(4));
+    expect_that!(page.next_page_token, eq(""));
+}
+
+#[gtest]
+#[tokio::test]
+async fn sorts_courses_as_asked() {
+    let server = Server::start().await;
+    for (order_by, numbers) in [
+        ("gpa desc", ["540", "252", "400", "300"]),
+        ("gpa", ["300", "400", "252", "540"]),
+        ("average_graded", ["252", "540", "400", "300"]),
+        ("graded", ["540", "252", "400", "300"]),
+    ] {
+        let page = show(
+            &server,
+            ShowSubjectPageRequest {
+                order_by: order_by.to_owned(),
+                ..request(COMP_SCI)
+            },
+        )
+        .await;
+        expect_that!(
+            course_numbers(&page),
+            eq(&numbers.map(str::to_owned).to_vec()),
+            "{order_by}"
+        );
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn pages_and_skips_through_courses() {
+    let server = Server::start().await;
+    let first = show(
+        &server,
+        ShowSubjectPageRequest {
+            page_size: 2,
+            ..request(COMP_SCI)
+        },
+    )
+    .await;
+    expect_that!(course_numbers(&first), elements_are![eq("300"), eq("400")]);
+    expect_that!(first.total_size, eq(4));
+
+    let second = show(
+        &server,
+        ShowSubjectPageRequest {
+            page_size: 2,
+            page_token: first.next_page_token.clone(),
+            ..request(COMP_SCI)
+        },
+    )
+    .await;
+    expect_that!(course_numbers(&second), elements_are![eq("252"), eq("540")]);
+    expect_that!(second.next_page_token, eq(""));
+    // The rest of the page is the same as the first page's.
+    expect_that!(second.subject, eq(&first.subject));
+    expect_that!(second.gpa_series, eq(&first.gpa_series));
+
+    let skipped = show(
+        &server,
+        ShowSubjectPageRequest {
+            page_size: 2,
+            skip: 3,
+            ..request(COMP_SCI)
+        },
+    )
+    .await;
+    expect_that!(course_numbers(&skipped), elements_are![eq("540")]);
+}
+
+#[gtest]
+#[tokio::test]
+async fn rejects_a_missing_subject_and_bad_requests() {
+    let server = Server::start().await;
+    let mut client = SubjectPageServiceClient::new(server.channel().await);
+    let first = show(
+        &server,
+        ShowSubjectPageRequest {
+            page_size: 1,
+            ..request(COMP_SCI)
+        },
+    )
+    .await;
+    for (request, code) in [
+        (request("subjects/999"), Code::NotFound),
+        (request("courses/1"), Code::InvalidArgument),
+        (request(""), Code::InvalidArgument),
+        (
+            ShowSubjectPageRequest {
+                order_by: "number".to_owned(),
+                ..request(COMP_SCI)
+            },
+            Code::InvalidArgument,
+        ),
+        // A token is for the subject and order it was made for.
+        (
+            ShowSubjectPageRequest {
+                page_token: first.next_page_token.clone(),
+                ..request("subjects/600")
+            },
+            Code::InvalidArgument,
+        ),
+        (
+            ShowSubjectPageRequest {
+                page_size: -1,
+                ..request(COMP_SCI)
+            },
+            Code::InvalidArgument,
+        ),
+    ] {
+        let name = format!("{request:?}");
+        let status = client
+            .show_subject_page(server.site_request(request))
+            .await
+            .unwrap_err();
+        expect_that!(status.code(), eq(code), "{name}: {status:?}");
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn is_only_for_the_site_key() {
+    let server = Server::start().await;
+    let mut client = SubjectPageServiceClient::new(server.channel().await);
+    let status = client
+        .show_subject_page(server.request(request(COMP_SCI)))
+        .await
+        .unwrap_err();
+    expect_that!(status.code(), eq(Code::PermissionDenied));
+}

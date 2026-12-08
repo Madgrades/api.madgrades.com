@@ -293,6 +293,7 @@ async fn reflection_lists_the_services() {
         "madgrades.v2.InstructorPageService",
         "madgrades.v2.InstructorService",
         "madgrades.v2.SearchPageService",
+        "madgrades.v2.SubjectPageService",
         "madgrades.v2.SubjectService",
         "madgrades.v2.TermService",
         "madgrades.v2.VersionService",
