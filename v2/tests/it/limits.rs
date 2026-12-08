@@ -198,16 +198,70 @@ async fn a_trusted_proxy_gives_the_client_address() {
 }
 
 #[tokio::test]
-async fn calls_without_a_token_are_not_counted() {
+async fn calls_without_a_token_are_limited_per_address() {
     let state = state(false).await;
     let token = state.accounts().create_test_token().await.unwrap();
-    set_limits(&state, 1, 1).await;
-    for _ in 0..3 {
-        let response = send(&state, GET_VERSION, "mg_not-a-token", "192.0.2.1:1", &[]).await;
+    let call = || send(&state, GET_VERSION, "mg_not-a-token", "192.0.2.1:1", &[]);
+    for _ in 0..100 {
+        let response = call().await;
         assert!(response.reached_the_service(), "{:?}", response.headers);
-        let response = send(&state, SEARCH_COURSES, "mg_not-a-token", "192.0.2.1:1", &[]).await;
-        assert_eq!(response.grpc_status(), Some("16"));
     }
+    // The bucket refills at 10 a second while the calls run, so it takes a
+    // few more to empty it.
+    let mut response = call().await;
+    for _ in 0..1000 {
+        if !response.reached_the_service() {
+            break;
+        }
+        response = call().await;
+    }
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.grpc_status(), Some("8"));
+    assert_eq!(response.headers[header::RETRY_AFTER], "1");
+    assert_eq!(
+        response.headers["grpc-message"],
+        "This address is sending too many requests. Try again in 1 s."
+    );
+    // A call that needs a token never gets that far without a valid one.
+    let response = send(&state, SEARCH_COURSES, "mg_not-a-token", "192.0.2.1:1", &[]).await;
+    assert_eq!(response.grpc_status(), Some("16"));
+    // A token's calls count against the token, and another address has its
+    // own bucket.
     let response = send(&state, SEARCH_COURSES, token.as_str(), "192.0.2.1:1", &[]).await;
     assert!(response.reached_the_service(), "{:?}", response.headers);
+    let response = send(&state, GET_VERSION, "mg_not-a-token", "192.0.2.2:1", &[]).await;
+    assert!(response.reached_the_service(), "{:?}", response.headers);
+}
+
+#[tokio::test]
+async fn pages_are_limited_per_address() {
+    let state = state(false).await;
+    let get = |path: &'static str| {
+        let state = state.clone();
+        async move {
+            let mut request = Request::get(path).body(Body::empty()).unwrap();
+            let peer: SocketAddr = "192.0.2.1:1".parse().unwrap();
+            request.extensions_mut().insert(ConnectInfo(peer));
+            madgrades_api::app(state).oneshot(request).await.unwrap()
+        }
+    };
+    for _ in 0..100 {
+        assert_eq!(get("/").await.status(), StatusCode::OK);
+    }
+    // The bucket refills at 10 a second while the requests run, so it takes
+    // a few more to empty it. `/v1` counts too, even with no v1 server to
+    // forward to.
+    let mut response = get("/v1/courses").await;
+    for _ in 0..1000 {
+        if response.status() != StatusCode::NOT_FOUND {
+            break;
+        }
+        response = get("/v1/courses").await;
+    }
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()[header::RETRY_AFTER], "1");
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("Slow down"));
 }

@@ -101,17 +101,20 @@ fn bearer_token(headers: &HeaderMap) -> Option<&str> {
     (scheme.eq_ignore_ascii_case("bearer") && !token.is_empty()).then_some(token)
 }
 
+/// Whether a request is a gRPC or gRPC-Web call, by its content type, such
+/// as `application/grpc-web+proto`.
+pub(crate) fn is_grpc(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .is_some_and(|value| value.as_bytes().starts_with(b"application/grpc"))
+}
+
 /// The content type for a gRPC response to a request: the request's own if
-/// it's a gRPC or gRPC-Web one, such as `application/grpc-web+proto`, or
-/// `application/grpc`.
+/// it's a gRPC or gRPC-Web one, or `application/grpc`.
 fn grpc_content_type(headers: &HeaderMap) -> HeaderValue {
     headers
         .get(header::CONTENT_TYPE)
-        .filter(|value| {
-            value
-                .to_str()
-                .is_ok_and(|value| value.starts_with("application/grpc"))
-        })
+        .filter(|_| is_grpc(headers))
         .cloned()
         .unwrap_or_else(|| HeaderValue::from_static("application/grpc"))
 }

@@ -21,17 +21,29 @@ use axum::{
 use axum_extra::extract::cookie::Key;
 use oauth2::url::Url;
 
-use self::github::GitHub;
 pub(crate) use self::pages::error_page;
 pub use self::{
     auth::{PROTECTED_PREFIXES, PUBLIC_PREFIXES, needs_token, require_token},
     store::{Account, AccountId, Caller, GitHubUser, Kind, Limit, TokenSource},
     token::Token,
 };
+use self::{github::GitHub, session::CookieNames};
 use crate::{
     AppState, Config,
     api_db::{self, ApiDb},
 };
+
+/// Where signing in with GitHub starts.
+const SIGN_IN_PATH: &str = "/auth/github";
+
+/// Where GitHub sends the browser back to finish signing in.
+const CALLBACK_PATH: &str = "/auth/github/callback";
+
+/// Whether `path` is one of the sign-in routes, which have their own rate
+/// limit since each callback calls GitHub.
+pub(crate) fn is_sign_in(path: &str) -> bool {
+    path == SIGN_IN_PATH || path == CALLBACK_PATH
+}
 
 /// Accounts, their tokens, and signing in.
 #[derive(Clone, Debug)]
@@ -39,6 +51,7 @@ pub struct Accounts {
     db: ApiDb,
     github: Option<Arc<GitHub>>,
     cookie_key: Key,
+    cookie_names: CookieNames,
     base_url: Url,
 }
 
@@ -61,7 +74,7 @@ impl Accounts {
     /// Returns an error if the HTTP client for GitHub can't be made.
     pub fn with_db(db: ApiDb, config: &Config) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let github = if let Some(app) = &config.github {
-            let redirect_url = config.base_url.join("auth/github/callback")?;
+            let redirect_url = config.base_url.join(CALLBACK_PATH)?;
             Some(Arc::new(GitHub::new(app, redirect_url)?))
         } else {
             tracing::warn!("sign-in is off, since the configuration has no github_app");
@@ -79,6 +92,7 @@ impl Accounts {
             db,
             github,
             cookie_key,
+            cookie_names: CookieNames::for_base_url(&config.base_url),
             base_url: config.base_url.clone(),
         })
     }
@@ -169,7 +183,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(pages::index))
         .route("/account/token", post(pages::create_token))
-        .route("/auth/github", get(pages::sign_in))
-        .route("/auth/github/callback", get(pages::callback))
+        .route(SIGN_IN_PATH, get(pages::sign_in))
+        .route(CALLBACK_PATH, get(pages::callback))
         .route("/auth/sign-out", post(pages::sign_out))
 }

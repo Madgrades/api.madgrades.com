@@ -63,9 +63,16 @@ async fn v1() -> SocketAddr {
 
 /// Serves the API forwarding to `v1_url`, and returns its address.
 async fn server(v1_url: Option<String>) -> SocketAddr {
+    server_with(v1_url, false).await
+}
+
+/// Serves the API forwarding to `v1_url`, behind a proxy if
+/// `trusted_proxy`, and returns its address.
+async fn server_with(v1_url: Option<String>, trusted_proxy: bool) -> SocketAddr {
     let config = Config {
         api_db: ":memory:".into(),
         v1_url: v1_url.map(|url| Url::parse(&url).unwrap()),
+        trusted_proxy,
         ..Config::default()
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -137,10 +144,56 @@ async fn forwards_v1_root_assets_bodies_and_statuses() {
          Content-Length: 5\r\nConnection: close\r\n\r\nhello",
     )
     .await;
+    // Without a trusted proxy, the client is the connection, whatever it
+    // says.
     assert!(
-        posted.ends_with("for=10.0.0.1, 127.0.0.1 host=a body=hello"),
+        posted.ends_with("for=127.0.0.1 host=a body=hello"),
         "{posted}"
     );
+}
+
+#[tokio::test]
+async fn forwards_the_client_a_trusted_proxy_saw() {
+    let addr = server_with(Some(format!("http://{}", v1().await)), true).await;
+    let response = send(
+        addr,
+        "GET /v1/terms HTTP/1.1\r\nHost: a\r\nX-Forwarded-For: 203.0.113.9, 192.0.2.1\r\n\
+         Connection: close\r\n\r\n",
+    )
+    .await;
+    // The proxy appended 192.0.2.1; the address before it is the client's
+    // own claim, and the connection is the proxy's.
+    assert!(
+        response.ends_with("/v1/terms auth=- for=192.0.2.1 host=a body="),
+        "{response}"
+    );
+}
+
+#[tokio::test]
+async fn forwards_nothing_outside_v1_and_assets() {
+    let addr = server(Some(format!("http://{}", v1().await))).await;
+    for path in [
+        "/v1/../regenerate_api_token",
+        "/v1/%2e%2e/regenerate_api_token",
+        "/v1/.%2E/signout",
+        "/v1/courses/%2e%2e/%2e%2e/signout",
+        "/v1/..%2fsignout",
+        "/assets/%2e%2e/regenerate_api_token",
+        "/assets/../signout",
+    ] {
+        let response = send(
+            addr,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: a\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+        )
+        .await;
+        assert!(
+            response.starts_with("HTTP/1.1 404 Not Found\r\n"),
+            "{path}: {response}"
+        );
+        assert!(!response.contains("x-v1: yes"), "{path}: {response}");
+    }
 }
 
 #[tokio::test]

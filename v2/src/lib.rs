@@ -21,10 +21,10 @@ use std::{error::Error, future::Future, io, net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
-    extract::Request,
-    http::{HeaderValue, StatusCode, header},
-    middleware,
-    response::Response,
+    extract::{Request, State},
+    http::{HeaderValue, StatusCode, header, uri::Authority},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
 };
 use tokio::net::TcpListener;
 
@@ -47,6 +47,9 @@ pub struct AppState {
     limits: Arc<Limits>,
     cache: ResponseCache,
     v1: Option<V1>,
+    /// The only host the server answers for, `base_uri`'s, when it's served
+    /// over https. Locally, it answers for any.
+    host: Option<Arc<str>>,
 }
 
 impl AppState {
@@ -85,7 +88,14 @@ impl AppState {
             accounts,
             limits: Arc::new(Limits::new(config.trusted_proxy)),
             cache: ResponseCache::default(),
-            v1: config.v1_url.clone().map(V1::new).transpose()?,
+            v1: config
+                .v1_url
+                .clone()
+                .map(|url| V1::new(url, config.trusted_proxy))
+                .transpose()?,
+            host: (config.base_url.scheme() == "https")
+                .then(|| config.base_url.host_str().map(Arc::from))
+                .flatten(),
         })
     }
 
@@ -113,14 +123,18 @@ impl AppState {
 ///
 /// Every call to the services needs an API token except those
 /// [`accounts::needs_token`] lists as public, since the token check is a
-/// layer over the whole router. Inside it, the rate limits count each call
-/// with a token.
+/// layer over the whole router. Inside it, the rate limits count every
+/// request: a call with a token against its caller's limit, anything else
+/// against its address's. Outside it, a request for another host is
+/// refused.
 pub fn app(state: AppState) -> Router {
+    // v1 checks its own tokens, and none of its paths needs one of v2's.
     let v1 = state.v1.clone().map_or_default(v1::routes);
     Router::new()
         .merge(accounts::routes())
         .merge(services::routes(&state))
         .merge(docs::routes())
+        .merge(v1)
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(
             state.clone(),
@@ -130,9 +144,31 @@ pub fn app(state: AppState) -> Router {
             state.clone(),
             accounts::require_token,
         ))
+        .layer(middleware::from_fn_with_state(state.clone(), require_host))
         .with_state(state)
-        // v1 checks its own tokens.
-        .merge(v1)
+}
+
+/// Middleware that refuses a request for a host other than the server's
+/// with `421 Misdirected Request` and no body, when the server has a host.
+/// The firewall in front lets in any Cloudflare address, and any Cloudflare
+/// customer can send requests from those, naming any host.
+async fn require_host(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    match &state.host {
+        Some(host) if !request_host(&request).is_some_and(|got| got.eq_ignore_ascii_case(host)) => {
+            StatusCode::MISDIRECTED_REQUEST.into_response()
+        }
+        _ => next.run(request).await,
+    }
+}
+
+/// The host a request is for, without a port: its URI's, as HTTP/2 sends
+/// it, or else its `Host` header's.
+fn request_host(request: &Request) -> Option<String> {
+    if let Some(host) = request.uri().host() {
+        return Some(host.to_owned());
+    }
+    let value = request.headers().get(header::HOST)?.to_str().ok()?;
+    Some(value.parse::<Authority>().ok()?.host().to_owned())
 }
 
 /// Serves the API on `listener` until `shutdown` completes, then waits for
@@ -171,12 +207,12 @@ pub async fn serve(
 /// The response for a path nothing serves: a gRPC `UNIMPLEMENTED` status for
 /// a gRPC or gRPC-Web call, since it names a service the server doesn't
 /// have, or a page for anything else.
-async fn not_found(request: Request) -> Response {
+pub(crate) async fn not_found(request: Request) -> Response {
     let path = request.uri().path();
     let grpc_content_type = request
         .headers()
         .get(header::CONTENT_TYPE)
-        .filter(|value| value.as_bytes().starts_with(b"application/grpc"));
+        .filter(|_| accounts::auth::is_grpc(request.headers()));
     if let Some(content_type) = grpc_content_type {
         let status = tonic::Status::unimplemented(format!("There's no service at {path}."));
         let mut response = status.into_http::<axum::body::Body>();
