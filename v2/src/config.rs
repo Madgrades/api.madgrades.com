@@ -178,16 +178,11 @@ impl Config {
             kept,
         });
         let base_url = match var(BASE_URL) {
-            Some(value) => match Url::parse(&value) {
-                Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => url,
-                _ => {
-                    return Err(ConfigError {
-                        name: BASE_URL,
-                        value: Value::Shown(value),
-                        expected: "an http or https URL such as https://api.madgrades.com",
-                    });
-                }
-            },
+            Some(value) => http_url(
+                BASE_URL,
+                value,
+                "an http or https URL such as https://api.madgrades.com",
+            )?,
             None => url("http://localhost:8080"),
         };
         let github = match (var(GITHUB_CLIENT_ID), var(GITHUB_CLIENT_SECRET)) {
@@ -221,19 +216,15 @@ impl Config {
             },
             None => None,
         };
-        let v1_url = match var(V1_URL) {
-            Some(value) => match Url::parse(&value) {
-                Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Some(url),
-                _ => {
-                    return Err(ConfigError {
-                        name: V1_URL,
-                        value: Value::Shown(value),
-                        expected: "an http or https URL such as http://api-v1:80",
-                    });
-                }
-            },
-            None => None,
-        };
+        let v1_url = var(V1_URL)
+            .map(|value| {
+                http_url(
+                    V1_URL,
+                    value,
+                    "an http or https URL such as http://api-v1:80",
+                )
+            })
+            .transpose()?;
         // Over HTTPS, the server is in production, where starting without
         // sign-in or with sessions that end on restart is a mistake.
         if base_url.scheme() == "https" {
@@ -259,6 +250,19 @@ impl Config {
             cookie_key,
             v1_url,
         })
+    }
+}
+
+/// Parses `value`, the value of the variable `name`, as an http or https URL
+/// with a host, or returns an error saying it should be `expected`.
+fn http_url(name: &'static str, value: String, expected: &'static str) -> Result<Url, ConfigError> {
+    match Url::parse(&value) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Ok(url),
+        _ => Err(ConfigError {
+            name,
+            value: Value::Shown(value),
+            expected,
+        }),
     }
 }
 

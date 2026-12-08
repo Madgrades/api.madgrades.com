@@ -8,6 +8,7 @@
 pub mod accounts;
 pub mod api_db;
 pub mod config;
+pub mod data;
 mod docs;
 pub mod error;
 pub mod proto;
@@ -65,7 +66,7 @@ impl AppState {
 /// [`accounts::needs_token`] lists as public, since the token check is a
 /// layer over the whole router.
 pub fn app(state: AppState) -> Router {
-    let v1 = state.v1.clone().map(v1::routes).unwrap_or_default();
+    let v1 = state.v1.clone().map_or_default(v1::routes);
     Router::new()
         .route("/v2/version", get(version::get_version))
         .merge(accounts::routes())

@@ -21,6 +21,7 @@ The server keeps accounts in `api.sqlite`, which it creates in the current direc
 - `MADGRADES_BASE_URL`: the URL people reach the server at, `http://localhost:8080` by default. GitHub sends people back to it after they sign in.
 - `MADGRADES_GITHUB_CLIENT_ID` and `MADGRADES_GITHUB_CLIENT_SECRET`: the GitHub OAuth app people sign in with. Without them, sign-in is off.
 - `MADGRADES_COOKIE_KEY`: the key that signs and encrypts cookies, at least 64 bytes in base64. Without it, the server makes one when it starts, so everyone is signed out when it restarts.
+- `MADGRADES_V1_URL`: the URL of the v1 server, such as `http://api-v1:80`. The server forwards `/v1` and `/assets` to it. Without it, the server doesn't serve `/v1`.
 
 ### Signing in locally
 

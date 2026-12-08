@@ -75,9 +75,18 @@ async fn forward(State(v1): State<V1>, request: Request) -> Response {
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(addr)| addr.ip());
+    let too_large = || (StatusCode::PAYLOAD_TOO_LARGE, "Request body too large.").into_response();
+    // A body whose stated length is too large is refused before it's read.
+    let stated_length = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok()?.parse::<u64>().ok());
+    if stated_length.is_some_and(|length| length > MAX_BODY as u64) {
+        return too_large();
+    }
     let (parts, body) = request.into_parts();
     let Ok(body) = axum::body::to_bytes(body, MAX_BODY).await else {
-        return (StatusCode::PAYLOAD_TOO_LARGE, "Request body too large.").into_response();
+        return too_large();
     };
     let mut url = (*v1.url).clone();
     url.set_path(parts.uri.path());
