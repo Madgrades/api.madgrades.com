@@ -1,6 +1,7 @@
 //! The API's gRPC services, a module each, and gRPC reflection, routed under
 //! their package paths such as `/madgrades.v2.CourseService/`. Each takes
-//! gRPC and gRPC-Web.
+//! gRPC and gRPC-Web, and the API's services take [`connect`]'s unary calls
+//! too, from any origin ([`cors`]).
 //!
 //! A method parses its request into typed values once, as it arrives: names
 //! in [`names`], and lists and searches in the data's [`ListRequest`] and
@@ -12,6 +13,8 @@
 
 #[cfg(test)]
 mod budget;
+pub(crate) mod connect;
+pub(crate) mod cors;
 mod course;
 mod course_page;
 mod grades;
@@ -187,12 +190,12 @@ mod tests {
     use axum::{
         body::Body,
         extract::ConnectInfo,
-        http::{Request, Version, header},
+        http::{Request, StatusCode, Version, header},
     };
     use googletest::prelude::*;
     use tower::ServiceExt;
 
-    use super::testing;
+    use super::{connect, testing};
     use crate::{
         AppState, Config,
         accounts::site_key::{self, Origin},
@@ -221,10 +224,17 @@ mod tests {
         let app = crate::app(state.clone());
         let mut statuses = Vec::new();
         for method in API.methods() {
-            for (content_type, version) in [
-                ("application/grpc", Version::HTTP_2),
-                ("application/grpc-web+proto", Version::HTTP_11),
-            ] {
+            for (peer, (content_type, version, body)) in [
+                // An empty message, uncompressed, in gRPC's framing.
+                ("application/grpc", Version::HTTP_2, &[0u8; 5][..]),
+                ("application/grpc-web+proto", Version::HTTP_11, &[0u8; 5]),
+                // An empty message as Connect sends it.
+                ("application/proto", Version::HTTP_11, b""),
+                ("application/json", Version::HTTP_11, b"{}"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 let mut request = Request::post(format!("/{method}"))
                     .version(version)
                     .header(header::CONTENT_TYPE, content_type);
@@ -239,19 +249,45 @@ mod tests {
                             .header(header::ORIGIN, origin);
                     }
                 }
-                // An empty message, uncompressed.
-                let mut request = request.body(Body::from(vec![0u8; 5])).unwrap();
-                let peer: SocketAddr = "192.0.2.1:1234".parse().unwrap();
+                let mut request = request.body(Body::from(body)).unwrap();
+                // Each protocol calls from its own address, since the site
+                // key's bucket, per address, holds fewer calls than all of
+                // them.
+                let peer: SocketAddr = format!("192.0.2.{}:1234", peer + 1).parse().unwrap();
                 request.extensions_mut().insert(ConnectInfo(peer));
                 let response = app.clone().oneshot(request).await.unwrap();
-                let status = response
-                    .headers()
-                    .get("grpc-status")
-                    .map(|status| status.to_str().unwrap().to_owned());
+                let status = if content_type.starts_with("application/grpc") {
+                    response
+                        .headers()
+                        .get("grpc-status")
+                        .map(|status| status.to_str().unwrap().to_owned())
+                } else {
+                    connect_status(response).await
+                };
                 statuses.push((method.to_owned(), content_type, status));
             }
         }
         statuses
+    }
+
+    /// The gRPC code, as a number, of a Connect response that's an error,
+    /// checking that its HTTP status is the one Connect gives the code.
+    async fn connect_status(response: axum::http::Response<Body>) -> Option<String> {
+        let http = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        if http == StatusCode::OK {
+            return None;
+        }
+        let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let name = error["code"].as_str().unwrap();
+        let code = (0..=16)
+            .map(tonic::Code::from_i32)
+            .find(|&code| connect::connect_code(code).0 == name)
+            .unwrap();
+        assert_eq!(connect::connect_code(code).1, http, "{name}");
+        Some((code as i32).to_string())
     }
 
     /// Whether `method` is a page service's, which only the site key may call.

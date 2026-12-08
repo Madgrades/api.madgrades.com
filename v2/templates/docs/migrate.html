@@ -25,14 +25,14 @@
 <table class="reference">
 <thead><tr><th></th><th>v1</th><th>v2</th></tr></thead>
 <tbody>
-<tr><td>Protocol</td><td>JSON over HTTP <code>GET</code></td><td><a href="https://github.com/grpc/grpc-web">gRPC-Web</a> (and gRPC) with protobuf messages, as an HTTP <code>POST</code></td></tr>
-<tr><td>URL</td><td><code>/v1/courses/{id}</code></td><td><code>/madgrades.v2.CourseService/GetCourse</code>, with the ID in the request</td></tr>
+<tr><td>Protocol</td><td>JSON over HTTP <code>GET</code></td><td>JSON over HTTP <code>POST</code>, with the <a href="https://connectrpc.com/docs/protocol/">Connect protocol</a>. gRPC and gRPC-Web clients work too.</td></tr>
+<tr><td>URL</td><td><code>/v1/courses/{id}</code></td><td><code>/madgrades.v2.CourseService/GetCourse</code>, with the ID in the JSON body: <code>{"name": "courses/{id}"}</code></td></tr>
 <tr><td>Token</td><td><code>Authorization: Token token=&lt;token&gt;</code></td><td><code>Authorization: Bearer &lt;token&gt;</code></td></tr>
 <tr><td>IDs</td><td>Bare IDs: <code>1f36cc02-…</code>, <code>266</code>, <code>5444001</code></td><td>Resource names: <code>courses/{id}</code>, <code>subjects/266</code>, <code>instructors/0005444001</code>, <code>terms/1252</code></td></tr>
 <tr><td>Paging</td><td><code>page</code> and <code>per_page</code></td><td><code>page_size</code>, <code>page_token</code> and <code>skip</code></td></tr>
 <tr><td>Filtering</td><td>Query parameters such as <code>subject=266</code></td><td>A <code>filter</code> string in <a href="https://aip.dev/160">AIP-160</a> syntax</td></tr>
 <tr><td>Sorting</td><td><code>sort</code> and <code>order</code></td><td>An <code>order_by</code> string, such as <code>gpa desc</code></td></tr>
-<tr><td>Errors</td><td>HTTP status and <code>{"error": …}</code></td><td>A gRPC status code and message</td></tr>
+<tr><td>Errors</td><td>HTTP status and <code>{"error": …}</code></td><td>HTTP status and <code>{"code": "not_found", "message": …}</code></td></tr>
 </tbody>
 </table>
 
@@ -47,36 +47,36 @@
 <p>A <code>filter</code> is restrictions joined by <code>AND</code>: <code>=</code> on a field, <code>:</code> (has) on a list, such as <code>subjects:"subjects/266"</code>, and <code>&gt;=</code> on totals. To match any of several values, as v1's comma-separated lists did, put one field's restrictions in a group joined by <code>OR</code>: <code>(subjects:"subjects/266" OR subjects:"subjects/600")</code>. <code>order_by</code> is a comma-separated list of fields, each optionally followed by <code>desc</code>. Each method's page in the reference lists the fields it takes. A field it doesn't take is <code>INVALID_ARGUMENT</code>, where v1 ignored it.</p>
 
 <h3>Errors</h3>
-<p>v2 answers gRPC-Web calls with HTTP 200 and puts the outcome in the <code>grpc-status</code> and <code>grpc-message</code> headers or trailers. Clients turn them into errors:</p>
+<p>An error is an HTTP status and a JSON body with a code and a message, such as <code>{"code": "not_found", "message": "courses/x doesn't exist."}</code>. The codes are gRPC's canonical ones; gRPC and gRPC-Web clients get the same code as a status.</p>
 <table class="reference">
-<thead><tr><th>v1</th><th>v2 status</th><th>When</th></tr></thead>
+<thead><tr><th>v1</th><th>v2</th><th>When</th></tr></thead>
 <tbody>
-<tr><td><code>401</code> <code>{"error": "Unauthorized"}</code></td><td><code>UNAUTHENTICATED</code> (16)</td><td>No token, a token not sent as <code>Bearer</code>, or a token that isn't valid</td></tr>
-<tr><td><code>404</code></td><td><code>NOT_FOUND</code> (5)</td><td>No resource has that name</td></tr>
-<tr><td>Ignored, or <code>500</code></td><td><code>INVALID_ARGUMENT</code> (3)</td><td>A malformed name, <code>filter</code>, <code>order_by</code> or <code>page_token</code>, or an empty search</td></tr>
-<tr><td><code>429</code></td><td><code>RESOURCE_EXHAUSTED</code> (8)</td><td>Over the rate limit. Wait the seconds in the <code>retry-after</code> header.</td></tr>
-<tr><td></td><td><code>PERMISSION_DENIED</code> (7)</td><td>The madgrades.com site key, used from another origin</td></tr>
-<tr><td></td><td><code>UNAVAILABLE</code> (14)</td><td>The server is loading the course data. Retry in a minute.</td></tr>
+<tr><td><code>401</code> <code>{"error": "Unauthorized"}</code></td><td><code>401</code> <code>unauthenticated</code></td><td>No token, a token not sent as <code>Bearer</code>, or a token that isn't valid</td></tr>
+<tr><td><code>404</code></td><td><code>404</code> <code>not_found</code></td><td>No resource has that name</td></tr>
+<tr><td>Ignored, or <code>500</code></td><td><code>400</code> <code>invalid_argument</code></td><td>A malformed name, <code>filter</code>, <code>order_by</code> or <code>page_token</code>, an empty search, or JSON that isn't the request</td></tr>
+<tr><td><code>429</code></td><td><code>429</code> <code>resource_exhausted</code></td><td>Over the rate limit. Wait the seconds in the <code>Retry-After</code> header.</td></tr>
+<tr><td></td><td><code>403</code> <code>permission_denied</code></td><td>The madgrades.com site key, used from another origin</td></tr>
+<tr><td></td><td><code>503</code> <code>unavailable</code></td><td>The server is loading the course data. Retry in a minute.</td></tr>
 </tbody>
 </table>
 
 <h2 id="calling">Calling v2</h2>
-<p>v2 has no plain JSON endpoints, so <code>curl</code> alone can't call it (<a href="https://github.com/Madgrades/api.madgrades.com/issues/199">#199</a>). Use one of these:</p>
-<ul>
-  <li><a href="https://buf.build/docs/reference/cli/buf/curl/"><code>buf curl</code></a> from a shell. It takes and prints JSON.</li>
-  <li><a href="https://connectrpc.com/docs/web/getting-started/">Connect-ES</a> in TypeScript and JavaScript, with its gRPC-Web transport, or any gRPC-Web client.</li>
-  <li>A few lines of gRPC-Web framing over HTTP, as the <a href="#python">Python example</a> does.</li>
-</ul>
-<p>At <code>api.madgrades.com</code>, use gRPC-Web, and give <code>buf curl</code> the API's schema: native gRPC, which <code>grpcurl</code>, <code>grpcio</code> and server reflection need, doesn't get through yet (<a href="https://github.com/Madgrades/api.madgrades.com/issues/198">#198</a>). The schema is <code>descriptor.binpb</code>, built from the <a href="https://github.com/Madgrades/api.madgrades.com/tree/main/v2/proto"><code>.proto</code> files</a>. The examples on this page use this setup:</p>
-<pre><code class="language-sh">curl -sSfLO https://raw.githubusercontent.com/Madgrades/api.madgrades.com/main/v2/proto/descriptor.binpb
-export MADGRADES_TOKEN="mg_your_token_here"
-mg() {
-  buf curl --schema descriptor.binpb --protocol grpcweb \
-    --header "Authorization: Bearer $MADGRADES_TOKEN" \
-    --data "$2" "https://api.madgrades.com/madgrades.v2.$1"
-}</code></pre>
-<p>In JSON, fields are in lowerCamelCase, such as <code>pageSize</code> and <code>nextPageToken</code>, and a field at its default (<code>0</code>, an empty string or list, or an unset <code>gpa</code>) is left out. Read a missing field as its default.</p>
-<p>From a browser, v1 allowed calls from any website. v2 doesn't send CORS headers yet (<a href="https://github.com/Madgrades/api.madgrades.com/issues/154">#154</a>), so call it from your server for now, which also keeps your token private.</p>
+<p>Call a method with a <code>POST</code> of its request as JSON to <code>https://api.madgrades.com/madgrades.v2.{Service}/{Method}</code>, with <code>Content-Type: application/json</code> and your token. The response is the method's response message as JSON. That's the <a href="https://connectrpc.com/docs/protocol/">Connect protocol</a>, so <code>curl</code>, <code>fetch</code>, <code>requests</code> or any HTTP client can call v2 with no generated code.</p>
+<p>The commands on this page read your token from the <code>MADGRADES_TOKEN</code> environment variable. Set it once in your shell:</p>
+<pre><code class="language-sh">export MADGRADES_TOKEN="mg_your_token_here"</code></pre>
+<p>Then get a course:</p>
+<pre><code class="language-sh">curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"}' \
+  https://api.madgrades.com/madgrades.v2.CourseService/GetCourse</code></pre>
+<p>In JSON, fields are in lowerCamelCase, such as <code>pageSize</code> and <code>nextPageToken</code>; requests may use the <code>.proto</code> names, such as <code>page_size</code>, too. A field at its default (<code>0</code>, an empty string or list, or an unset <code>gpa</code>) is left out of a response, so read a missing field as its default. 64-bit integers are strings, and enums are their values' names, such as <code>SEASON_FALL</code>.</p>
+<p>Like v1, a call can be a <code>GET</code>, with the request URL-encoded in the query, which lets HTTP caches keep responses: <code>GET /madgrades.v2.CourseService/GetCourse?encoding=json&amp;message=%7B%22name%22%3A%22courses%2F641b1ff9-9047-3bfe-ada1-1cb95eb9c07a%22%7D</code>. <code>curl -G --data-urlencode</code> builds it:</p>
+<pre><code class="language-sh">curl -G -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  --data-urlencode encoding=json \
+  --data-urlencode 'message={"name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"}' \
+  https://api.madgrades.com/madgrades.v2.CourseService/GetCourse</code></pre>
+<p>Clients generated from the <a href="https://github.com/Madgrades/api.madgrades.com/tree/main/v2/proto"><code>.proto</code> files</a>, such as <a href="https://connectrpc.com/docs/web/getting-started/">Connect-ES</a>, speak the same protocol, with JSON or binary protobuf, and gRPC-Web and gRPC clients work too.</p>
+<p>From a browser, any website can call v2, as v1 allowed. Keep your token private: a token in a public page's code is anyone's to use.</p>
 
 <h2 id="tokens">Tokens and rate limits</h2>
 <ul>
@@ -92,33 +92,33 @@ mg() {
   <li><strong>Legacy IDs keep working.</strong> <code>GetCourse</code>, <code>GetCourseGrades</code>, <code>GetCourseOffering</code>, <code>GetCourseOfferingGrades</code> and <code>ListCourseOfferings</code>' <code>parent</code> accept a v1 ID in place of the current one. The call succeeds, with no error or redirect, and returns the resource under its current <code>name</code>, which can differ from the name you sent. Several v1 IDs can lead to one course. Save the <code>name</code> you get back.</li>
   <li><strong>Subjects</strong> keep their codes: v1's <code>266</code> is <code>subjects/266</code>.</li>
   <li><strong>Terms</strong> keep their codes: v1's <code>1252</code> is <code>terms/1252</code>.</li>
-  <li><strong>Instructors</strong> keep their employee IDs, as 10 digits: v1's <code>5444001</code> is <code>instructors/0005444001</code>. Pad v1's number with zeros on the left; without them, v2 returns <code>NOT_FOUND</code> (<a href="https://github.com/Madgrades/api.madgrades.com/issues/201">#201</a>).</li>
+  <li><strong>Instructors</strong> keep their employee IDs, as 10 digits: v1's <code>5444001</code> is <code>instructors/0005444001</code>. Pad v1's number with zeros on the left; without them, v2 returns <code>not_found</code> (<a href="https://github.com/Madgrades/api.madgrades.com/issues/201">#201</a>).</li>
   <li><strong>Sections</strong> have no IDs in v2 (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>). A section is its course offering's name and its number, such as <code>001</code>.</li>
 </ul>
 
 <h2 id="endpoints">Endpoints</h2>
-<p>Each v2 method is called at <code>/madgrades.v2.{Service}/{Method}</code>.</p>
+<p>Each v2 method is a <code>POST</code> to <code>https://api.madgrades.com/madgrades.v2.{Service}/{Method}</code>, with its request as JSON.</p>
 <table class="reference">
 <thead><tr><th>v1</th><th>v2</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><code>GET /v1/courses</code></td><td><a href="/docs/course#ListCourses"><code>CourseService/ListCourses</code></a></td><td><code>subject</code>, <code>instructor</code> and <code>number</code> become <code>filter</code> restrictions on <code>subjects</code>, <code>instructors</code> and <code>number</code>. <code>sort=number</code> is <code>order_by: "number"</code>; v2 can't sort by title (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>).</td></tr>
-<tr><td><code>GET /v1/courses?query=…</code></td><td><a href="/docs/course#SearchCourses"><code>CourseService/SearchCourses</code></a></td><td>Takes the same <code>filter</code> as <code>ListCourses</code>, and <code>order_by</code> of <code>number</code> or <code>number desc</code>. Best match first otherwise.</td></tr>
-<tr><td><code>GET /v1/courses/:id</code></td><td><a href="/docs/course#GetCourse"><code>CourseService/GetCourse</code></a>, then <a href="/docs/courseOffering#ListCourseOfferings"><code>ListCourseOfferings</code></a></td><td>v1 included the course's offerings; in v2, list them with the course as <code>parent</code>.</td></tr>
-<tr><td><code>GET /v1/courses/:id/grades</code></td><td><a href="/docs/courseGrades#GetCourseGrades"><code>CourseService/GetCourseGrades</code></a></td><td>Name <code>courses/{id}/grades</code>. Adds GPAs and each instructor's totals.</td></tr>
-<tr><td><code>GET /v1/course_offerings/:id</code></td><td><a href="/docs/courseOffering#GetCourseOffering"><code>CourseService/GetCourseOffering</code></a></td><td>Name <code>courses/{course}/offerings/{id}</code>, so you need the course's ID too. The offering's grades are <a href="/docs/courseOfferingGrades#GetCourseOfferingGrades"><code>GetCourseOfferingGrades</code></a>.</td></tr>
-<tr><td><code>GET /v1/sections/:id</code></td><td><a href="/docs/courseOffering#GetCourseOffering"><code>CourseService/GetCourseOffering</code></a></td><td>No section IDs (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>); a section is in its offering's <code>sections</code>, with its meetings and instructors.</td></tr>
-<tr><td><code>GET /v1/instructors</code></td><td><a href="/docs/instructor#ListInstructors"><code>InstructorService/ListInstructors</code></a></td><td></td></tr>
-<tr><td><code>GET /v1/instructors?query=…</code></td><td><a href="/docs/instructor#SearchInstructors"><code>InstructorService/SearchInstructors</code></a></td><td>v1's <code>/v1/instructors/search</code> route never worked; use this.</td></tr>
-<tr><td><code>GET /v1/instructors/:id</code></td><td><a href="/docs/instructor#GetInstructor"><code>InstructorService/GetInstructor</code></a></td><td>v1 listed every section the instructor teaches. v2 has the graded ones in <code>GetInstructorGrades</code>, and no list yet of sections without grades, such as this term's (<a href="https://github.com/Madgrades/api.madgrades.com/issues/200">#200</a>).</td></tr>
-<tr><td><code>GET /v1/instructors/:id/grades</code></td><td><a href="/docs/instructorGrades#GetInstructorGrades"><code>InstructorService/GetInstructorGrades</code></a></td><td>Name <code>instructors/{id}/grades</code>.</td></tr>
-<tr><td><code>GET /v1/subjects</code></td><td><a href="/docs/subject#ListSubjects"><code>SubjectService/ListSubjects</code></a></td><td></td></tr>
-<tr><td><code>GET /v1/subjects?query=…</code></td><td><a href="/docs/subject#SearchSubjects"><code>SubjectService/SearchSubjects</code></a></td><td>No <code>total_size</code> (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>).</td></tr>
-<tr><td><code>GET /v1/subjects/:id</code></td><td><a href="/docs/subject#GetSubject"><code>SubjectService/GetSubject</code></a></td><td>Name <code>subjects/{code}</code>.</td></tr>
-<tr><td><code>GET /v1/terms</code></td><td><a href="/docs/term#ListTerms"><code>TermService/ListTerms</code></a></td><td>Newest first. Needs a token, where v1's didn't.</td></tr>
-<tr><td><code>GET /v1/explore/courses</code></td><td><a href="/docs/course#ListCourses"><code>CourseService/ListCourses</code></a></td><td><code>min_gpa_total=N</code> is <code>graded &gt;= N</code>, <code>min_count_avg=N</code> is <code>average_graded &gt;= N</code>. <code>sort</code> <code>gpa_total</code>, <code>count_avg</code> and <code>gpa</code> are <code>order_by</code> <code>graded</code>, <code>average_graded</code> and <code>gpa</code>; add <code>desc</code>, v1's default.</td></tr>
-<tr><td><code>GET /v1/explore/subjects</code></td><td><a href="/docs/subject#ListSubjects"><code>SubjectService/ListSubjects</code></a></td><td>The same filters and sorts as courses.</td></tr>
-<tr><td><code>GET /v1/explore/instructors</code></td><td><a href="/docs/instructor#ListInstructors"><code>InstructorService/ListInstructors</code></a></td><td>The same filters and sorts, and <code>subjects:</code> for the subjects they taught in. For v1's <code>instructor=</code> list, use <a href="/docs/instructor#BatchGetInstructors"><code>BatchGetInstructors</code></a>.</td></tr>
-<tr><td><code>GET /v1/revision</code></td><td><a href="/docs/version#GetVersion"><code>VersionService/GetVersion</code></a></td><td>The course data's release, not the code's revision.</td></tr>
+<tr><td><code>GET /v1/courses</code></td><td><a href="/docs/course#ListCourses"><code>POST /madgrades.v2.CourseService/ListCourses</code></a></td><td><code>subject</code>, <code>instructor</code> and <code>number</code> become <code>filter</code> restrictions on <code>subjects</code>, <code>instructors</code> and <code>number</code>. <code>sort=number</code> is <code>order_by: "number"</code>; v2 can't sort by title (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>).</td></tr>
+<tr><td><code>GET /v1/courses?query=…</code></td><td><a href="/docs/course#SearchCourses"><code>POST /madgrades.v2.CourseService/SearchCourses</code></a></td><td>Takes the same <code>filter</code> as <code>ListCourses</code>, and <code>order_by</code> of <code>number</code> or <code>number desc</code>. Best match first otherwise.</td></tr>
+<tr><td><code>GET /v1/courses/:id</code></td><td><a href="/docs/course#GetCourse"><code>POST /madgrades.v2.CourseService/GetCourse</code></a>, then <a href="/docs/courseOffering#ListCourseOfferings"><code>ListCourseOfferings</code></a></td><td>v1 included the course's offerings; in v2, list them with the course as <code>parent</code>.</td></tr>
+<tr><td><code>GET /v1/courses/:id/grades</code></td><td><a href="/docs/courseGrades#GetCourseGrades"><code>POST /madgrades.v2.CourseService/GetCourseGrades</code></a></td><td>Name <code>courses/{id}/grades</code>. Adds GPAs and each instructor's totals.</td></tr>
+<tr><td><code>GET /v1/course_offerings/:id</code></td><td><a href="/docs/courseOffering#GetCourseOffering"><code>POST /madgrades.v2.CourseService/GetCourseOffering</code></a></td><td>Name <code>courses/{course}/offerings/{id}</code>, so you need the course's ID too. The offering's grades are <a href="/docs/courseOfferingGrades#GetCourseOfferingGrades"><code>GetCourseOfferingGrades</code></a>.</td></tr>
+<tr><td><code>GET /v1/sections/:id</code></td><td><a href="/docs/courseOffering#GetCourseOffering"><code>POST /madgrades.v2.CourseService/GetCourseOffering</code></a></td><td>No section IDs (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>); a section is in its offering's <code>sections</code>, with its meetings and instructors.</td></tr>
+<tr><td><code>GET /v1/instructors</code></td><td><a href="/docs/instructor#ListInstructors"><code>POST /madgrades.v2.InstructorService/ListInstructors</code></a></td><td></td></tr>
+<tr><td><code>GET /v1/instructors?query=…</code></td><td><a href="/docs/instructor#SearchInstructors"><code>POST /madgrades.v2.InstructorService/SearchInstructors</code></a></td><td>v1's <code>/v1/instructors/search</code> route never worked; use this.</td></tr>
+<tr><td><code>GET /v1/instructors/:id</code></td><td><a href="/docs/instructor#GetInstructor"><code>POST /madgrades.v2.InstructorService/GetInstructor</code></a></td><td>v1 listed every section the instructor teaches. v2 has the graded ones in <code>GetInstructorGrades</code>, and no list yet of sections without grades, such as this term's (<a href="https://github.com/Madgrades/api.madgrades.com/issues/200">#200</a>).</td></tr>
+<tr><td><code>GET /v1/instructors/:id/grades</code></td><td><a href="/docs/instructorGrades#GetInstructorGrades"><code>POST /madgrades.v2.InstructorService/GetInstructorGrades</code></a></td><td>Name <code>instructors/{id}/grades</code>.</td></tr>
+<tr><td><code>GET /v1/subjects</code></td><td><a href="/docs/subject#ListSubjects"><code>POST /madgrades.v2.SubjectService/ListSubjects</code></a></td><td></td></tr>
+<tr><td><code>GET /v1/subjects?query=…</code></td><td><a href="/docs/subject#SearchSubjects"><code>POST /madgrades.v2.SubjectService/SearchSubjects</code></a></td><td>No <code>total_size</code> (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>).</td></tr>
+<tr><td><code>GET /v1/subjects/:id</code></td><td><a href="/docs/subject#GetSubject"><code>POST /madgrades.v2.SubjectService/GetSubject</code></a></td><td>Name <code>subjects/{code}</code>.</td></tr>
+<tr><td><code>GET /v1/terms</code></td><td><a href="/docs/term#ListTerms"><code>POST /madgrades.v2.TermService/ListTerms</code></a></td><td>Newest first. Needs a token, where v1's didn't.</td></tr>
+<tr><td><code>GET /v1/explore/courses</code></td><td><a href="/docs/course#ListCourses"><code>POST /madgrades.v2.CourseService/ListCourses</code></a></td><td><code>min_gpa_total=N</code> is <code>graded &gt;= N</code>, <code>min_count_avg=N</code> is <code>average_graded &gt;= N</code>. <code>sort</code> <code>gpa_total</code>, <code>count_avg</code> and <code>gpa</code> are <code>order_by</code> <code>graded</code>, <code>average_graded</code> and <code>gpa</code>; add <code>desc</code>, v1's default.</td></tr>
+<tr><td><code>GET /v1/explore/subjects</code></td><td><a href="/docs/subject#ListSubjects"><code>POST /madgrades.v2.SubjectService/ListSubjects</code></a></td><td>The same filters and sorts as courses.</td></tr>
+<tr><td><code>GET /v1/explore/instructors</code></td><td><a href="/docs/instructor#ListInstructors"><code>POST /madgrades.v2.InstructorService/ListInstructors</code></a></td><td>The same filters and sorts, and <code>subjects:</code> for the subjects they taught in. For v1's <code>instructor=</code> list, use <a href="/docs/instructor#BatchGetInstructors"><code>BatchGetInstructors</code></a>.</td></tr>
+<tr><td><code>GET /v1/revision</code></td><td><a href="/docs/version#GetVersion"><code>POST /madgrades.v2.VersionService/GetVersion</code></a></td><td>The course data's release, not the code's revision.</td></tr>
 </tbody>
 </table>
 
@@ -188,13 +188,19 @@ mg() {
 </ul>
 
 <h2 id="examples">Examples</h2>
-<p>Each runs with the <a href="#calling">setup</a> above. The token is a placeholder; use your own.</p>
+<p>Each command reads your token from <code>MADGRADES_TOKEN</code>, as <a href="#calling">Calling v2</a> sets it.</p>
 
 <h3>Find a course and its grades</h3>
 <p>v1: <code>GET /v1/courses?query=comp%20sci%20577</code>, then <code>GET /v1/courses/:id/grades</code>.</p>
-<pre><code class="language-sh">mg CourseService/SearchCourses '{"query": "comp sci 577", "pageSize": 1}'
-mg CourseService/GetCourseGrades \
-  '{"name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades"}'</code></pre>
+<pre><code class="language-sh">curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "comp sci 577", "pageSize": 1}' \
+  https://api.madgrades.com/madgrades.v2.CourseService/SearchCourses
+
+curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/grades"}' \
+  https://api.madgrades.com/madgrades.v2.CourseService/GetCourseGrades</code></pre>
 <pre><code class="language-json">{
   "courses": [
     {
@@ -215,26 +221,43 @@ mg CourseService/GetCourseGrades \
 
 <h3>Rank courses, as the explore page does</h3>
 <p>v1: <code>GET /v1/explore/courses?min_gpa_total=1000&amp;min_count_avg=20&amp;sort=gpa</code>. For the next page, send the same request with the <code>nextPageToken</code> as <code>pageToken</code>.</p>
-<pre><code class="language-sh">mg CourseService/ListCourses '{
+<pre><code class="language-sh">curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
   "filter": "graded >= 1000 AND average_graded >= 20",
   "orderBy": "gpa desc",
   "pageSize": 10
-}'</code></pre>
+}' \
+  https://api.madgrades.com/madgrades.v2.CourseService/ListCourses</code></pre>
 
 <h3>A subject's courses in one term, with times and instructors</h3>
 <p>v1 had no single call for this. <code>courses/-</code> lists every course's offerings, and <code>BatchGetInstructors</code> gets the instructors' names.</p>
-<pre><code class="language-sh">mg CourseService/ListCourseOfferings '{
+<pre><code class="language-sh">curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
   "parent": "courses/-",
   "filter": "term = \"terms/1252\" AND subjects:\"subjects/266\"",
   "pageSize": 100
-}'
-mg InstructorService/BatchGetInstructors '{"names": ["instructors/0003382449"]}'</code></pre>
+}' \
+  https://api.madgrades.com/madgrades.v2.CourseService/ListCourseOfferings
+
+curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"names": ["instructors/0003382449"]}' \
+  https://api.madgrades.com/madgrades.v2.InstructorService/BatchGetInstructors</code></pre>
 
 <h3>Update IDs saved from v1</h3>
 <p>Get each saved course by its v1 ID and save the <code>name</code> that comes back. Pad instructor IDs to 10 digits.</p>
-<pre><code class="language-sh">mg CourseService/GetCourse '{"name": "courses/1f36cc02-0eee-3fcf-be09-1ad17aecf83c"}'
+<pre><code class="language-sh">curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "courses/1f36cc02-0eee-3fcf-be09-1ad17aecf83c"}' \
+  https://api.madgrades.com/madgrades.v2.CourseService/GetCourse
 # "name": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"
-mg InstructorService/GetInstructor '{"name": "instructors/0005444001"}'</code></pre>
+
+curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "instructors/0005444001"}' \
+  https://api.madgrades.com/madgrades.v2.InstructorService/GetInstructor</code></pre>
 
 <h3 id="typescript">TypeScript</h3>
 <p>With <a href="https://connectrpc.com/docs/web/getting-started/">Connect-ES</a>. Generate the client from the API's <code>.proto</code> files with this <code>buf.gen.yaml</code> and <code>buf generate</code>:</p>
@@ -248,16 +271,16 @@ plugins:
     include_imports: true
     opt: [target=ts, import_extension=js]</code></pre>
 <pre><code class="language-sh">npm install @connectrpc/connect @connectrpc/connect-node @bufbuild/protobuf</code></pre>
-<p>Then, in Node (in a browser, use <code>@connectrpc/connect-web</code>'s <code>createGrpcWebTransport</code> once v2 allows your origin):</p>
+<p>Then, in Node (in a browser, import <code>createConnectTransport</code> from <code>@connectrpc/connect-web</code> instead):</p>
 <pre><code class="language-ts">import { Code, ConnectError, createClient, type Interceptor } from "@connectrpc/connect";
-import { createGrpcWebTransport } from "@connectrpc/connect-node";
+import { createConnectTransport } from "@connectrpc/connect-node";
 import { CourseService } from "./gen/madgrades/v2/course_pb.js";
 
 const auth: Interceptor = (next) =&gt; (req) =&gt; {
   req.header.set("authorization", `Bearer ${process.env.MADGRADES_TOKEN}`);
   return next(req);
 };
-const transport = createGrpcWebTransport({
+const transport = createConnectTransport({
   baseUrl: "https://api.madgrades.com",
   httpVersion: "1.1",
   interceptors: [auth],
@@ -282,7 +305,7 @@ do {
   pageToken = page.nextPageToken;
 } while (pageToken);
 
-// Errors are ConnectErrors with a gRPC status code.
+// Errors are ConnectErrors with the status code.
 try {
   await courses.getCourse({ name: "courses/00000000-0000-0000-0000-000000000000" });
 } catch (err) {
@@ -291,72 +314,39 @@ try {
 }</code></pre>
 
 <h3 id="python">Python</h3>
-<p>With only the <code>protobuf</code> package and the standard library: it reads the schema from <code>descriptor.binpb</code>, from the setup, and frames each call as gRPC-Web.</p>
-<pre><code class="language-sh">pip install protobuf</code></pre>
-<pre><code class="language-python">import os
-import struct
+<p>With only the standard library: each call is a <code>POST</code> of JSON.</p>
+<pre><code class="language-python">import json
+import os
 import urllib.error
-import urllib.parse
 import urllib.request
-
-from google.protobuf import descriptor_pb2, descriptor_pool, json_format, message_factory
 
 API = "https://api.madgrades.com"
 TOKEN = os.environ["MADGRADES_TOKEN"]
 
-# The API's schema, from descriptor.binpb.
-pool = descriptor_pool.DescriptorPool()
-with open("descriptor.binpb", "rb") as f:
-    for file in descriptor_pb2.FileDescriptorSet.FromString(f.read()).file:
-        pool.Add(file)
-
 
 class MadgradesError(Exception):
-    def __init__(self, status, message):
-        super().__init__(f"{status}: {message}")
-        self.status = status
+    def __init__(self, code, message):
+        super().__init__(f"{code}: {message}")
+        self.code = code
 
 
 def call(method, request):
-    """Calls a method such as "CourseService/GetCourse" with gRPC-Web."""
-    service, name = method.split("/")
-    rpc = pool.FindServiceByName(f"madgrades.v2.{service}").methods_by_name[name]
-    body = json_format.ParseDict(request, message_factory.GetMessageClass(rpc.input_type)())
-    data = body.SerializeToString()
+    """Calls a method such as "CourseService/GetCourse" with a JSON request."""
     http = urllib.request.Request(
         f"{API}/madgrades.v2.{method}",
-        data=b"\x00" + struct.pack("&gt;I", len(data)) + data,
+        data=json.dumps(request).encode(),
         headers={
-            "content-type": "application/grpc-web+proto",
+            "content-type": "application/json",
             "authorization": f"Bearer {TOKEN}",
             "user-agent": "madgrades-example/1.0",
         },
     )
     try:
         with urllib.request.urlopen(http) as response:
-            payload, headers = response.read(), dict(response.headers)
+            return json.load(response)
     except urllib.error.HTTPError as error:
-        raise MadgradesError("HTTP", error.code) from error
-    # The body is frames: 1 flag byte, a 4-byte length, then the bytes.
-    # Flag 0 is the response message, flag 0x80 the trailers.
-    message, offset = None, 0
-    while offset &lt; len(payload):
-        flag, length = payload[offset], struct.unpack("&gt;I", payload[offset + 1 : offset + 5])[0]
-        frame = payload[offset + 5 : offset + 5 + length]
-        offset += 5 + length
-        if flag &amp; 0x80:
-            for line in frame.decode().splitlines():
-                key, _, value = line.partition(":")
-                headers[key.strip().lower()] = value.strip()
-        else:
-            message = frame
-    headers = {key.lower(): value for key, value in headers.items()}
-    status = int(headers.get("grpc-status", "0"))
-    if status != 0:
-        raise MadgradesError(status, urllib.parse.unquote(headers.get("grpc-message", "")))
-    reply = message_factory.GetMessageClass(rpc.output_type)()
-    reply.ParseFromString(message or b"")
-    return json_format.MessageToDict(reply)
+        body = json.load(error)
+        raise MadgradesError(body["code"], body.get("message", "")) from error
 
 
 # Search, then get the top match's grades.
@@ -375,21 +365,28 @@ while True:
         print(c["number"], c.get("title", ""))
     token = page.get("nextPageToken", "")
     if not token:
-        break</code></pre>
+        break
+
+# Errors carry the code.
+try:
+    call("CourseService/GetCourse", {"name": "courses/00000000-0000-0000-0000-000000000000"})
+except MadgradesError as error:
+    if error.code != "not_found":
+        raise
+    print("no such course")</code></pre>
 
 <h2 id="checklist">Checklist</h2>
 <ul>
   <li>Get a token, or find your v1 one on <a href="/account/tokens">your tokens page</a>, and send it as <code>Authorization: Bearer</code>.</li>
-  <li>Pick a client: Connect-ES or another gRPC-Web client, <code>buf curl</code>, or gRPC-Web framing over HTTP.</li>
+  <li>Send each call as a <code>POST</code> of JSON, or use a client generated from the <code>.proto</code> files, such as Connect-ES.</li>
   <li>Move each v1 call to its method in the <a href="#endpoints">table</a>.</li>
   <li>Convert saved IDs: add the collection, such as <code>subjects/</code> and <code>terms/</code>; pad instructor IDs to 10 digits; and get each course and offering once to save its current name.</li>
   <li>Page with <code>page_token</code> or <code>skip</code> instead of <code>page</code>.</li>
   <li>Turn query parameters into <code>filter</code> and <code>order_by</code>.</li>
-  <li>Handle gRPC status codes, and wait out <code>RESOURCE_EXHAUSTED</code> for its <code>retry-after</code>.</li>
+  <li>Handle the error codes, and wait out <code>429</code> <code>resource_exhausted</code> for its <code>Retry-After</code>.</li>
   <li>Read missing JSON fields as their defaults.</li>
   <li>Use <code>graded</code> where you used <code>total</code> for A to F grades, and round GPAs yourself.</li>
   <li>Expect more terms, summers without grades and older terms without instructors, and check the totals and rankings you show.</li>
-  <li>From a website, call v2 from your server until it allows your origin.</li>
   <li>Stop calling <code>/v1</code> before it's turned off.</li>
 </ul>
 {% endblock %}

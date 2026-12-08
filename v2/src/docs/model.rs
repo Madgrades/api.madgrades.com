@@ -68,7 +68,7 @@ pub(crate) struct Method {
     /// The method's full gRPC name, such as
     /// `madgrades.v2.CourseService/GetCourse`.
     pub(super) grpc: String,
-    /// A `buf curl` command that calls the method.
+    /// A `curl` command that calls the method with Connect and JSON.
     pub(super) example: String,
     pub(super) description: String,
     pub(super) request: Vec<Field>,
@@ -326,8 +326,8 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A `buf curl` command that calls `method`, with its request's required
-    /// fields. Resource names are written as their patterns, such as
+    /// A `curl` command that calls `method` with the Connect protocol, its
+    /// request as JSON with its required fields. Resource names are written as their patterns, such as
     /// `courses/{course}`, and other strings as their field's name.
     fn example(&self, method: &MethodDescriptor, grpc: &str) -> String {
         let fields: Vec<_> = method
@@ -348,13 +348,12 @@ impl<'a> Reader<'a> {
             })
             .collect();
 
-        let mut lines = vec!["buf curl --protocol grpc".to_owned()];
+        let mut lines = vec!["curl".to_owned()];
         if crate::accounts::needs_token(&format!("/{grpc}")) {
-            lines.push("--header \"Authorization: Bearer $MADGRADES_API_TOKEN\"".to_owned());
+            lines.push("-H \"Authorization: Bearer $MADGRADES_API_TOKEN\"".to_owned());
         }
-        if !fields.is_empty() {
-            lines.push(format!("--data '{{{}}}'", fields.join(", ")));
-        }
+        lines.push("-H \"Content-Type: application/json\"".to_owned());
+        lines.push(format!("-d '{{{}}}'", fields.join(", ")));
         lines.push(format!("{BASE_URL}/{grpc}"));
         lines.join(" \\\n  ")
     }
@@ -701,33 +700,36 @@ mod tests {
         };
         assert_eq!(
             example("course", "GetCourse"),
-            "buf curl --protocol grpc \\
-  --header \"Authorization: Bearer $MADGRADES_API_TOKEN\" \\
-  --data '{\"name\": \"courses/{course}\"}' \\
+            "curl \\
+  -H \"Authorization: Bearer $MADGRADES_API_TOKEN\" \\
+  -H \"Content-Type: application/json\" \\
+  -d '{\"name\": \"courses/{course}\"}' \\
   https://api.madgrades.com/madgrades.v2.CourseService/GetCourse"
         );
         assert_eq!(
             example("courseOffering", "ListCourseOfferings"),
-            "buf curl --protocol grpc \\
-  --header \"Authorization: Bearer $MADGRADES_API_TOKEN\" \\
-  --data '{\"parent\": \"courses/{course}\"}' \\
+            "curl \\
+  -H \"Authorization: Bearer $MADGRADES_API_TOKEN\" \\
+  -H \"Content-Type: application/json\" \\
+  -d '{\"parent\": \"courses/{course}\"}' \\
   https://api.madgrades.com/madgrades.v2.CourseService/ListCourseOfferings"
         );
         assert!(
             example("courseGrades", "GetCourseGrades")
-                .contains(r#"--data '{"name": "courses/{course}/grades"}'"#)
+                .contains(r#"-d '{"name": "courses/{course}/grades"}'"#)
         );
-        assert!(example("course", "SearchCourses").contains(r#"--data '{"query": "{query}"}'"#));
+        assert!(example("course", "SearchCourses").contains(r#"-d '{"query": "{query}"}'"#));
         assert!(
             example("instructor", "BatchGetInstructors")
-                .contains(r#"--data '{"names": ["instructors/{instructor}"]}'"#)
+                .contains(r#"-d '{"names": ["instructors/{instructor}"]}'"#)
         );
-        assert!(!example("course", "ListCourses").contains("--data"));
+        assert!(example("course", "ListCourses").contains("-d '{}'"));
         // VersionService needs no token.
         assert_eq!(
             example("version", "GetVersion"),
-            "buf curl --protocol grpc \\
-  --data '{\"name\": \"version\"}' \\
+            "curl \\
+  -H \"Content-Type: application/json\" \\
+  -d '{\"name\": \"version\"}' \\
   https://api.madgrades.com/madgrades.v2.VersionService/GetVersion"
         );
     }

@@ -6,10 +6,11 @@
   The Madgrades API serves the grade distributions, courses, instructors and
   subjects behind <a href="https://madgrades.com">madgrades.com</a>: each
   course's offerings by term, with their sections, meetings, instructors and
-  grades. It's a <a href="https://grpc.io">gRPC</a> API, which browsers can call
-  with gRPC-Web, and it supports reflection, so tools like
-  <a href="https://buf.build/docs/reference/cli/buf/curl/"><code>buf curl</code></a>
-  and <code>grpcurl</code> can call it without the <code>.proto</code> files.
+  grades. Call it with JSON over plain HTTP, from <code>curl</code>, any
+  language or a browser on any site, with the
+  <a href="https://connectrpc.com/docs/protocol/">Connect protocol</a>, or with
+  <a href="https://grpc.io">gRPC</a> and gRPC-Web clients generated from its
+  <code>.proto</code> files.
 </p>
 
 <h2>Quickstart</h2>
@@ -25,12 +26,11 @@
     {%- endmatch %}
   </li>
   <li>
-    Send it as <code>authorization</code> metadata with every call. With
-    <code>buf curl</code>, give it the API's schema, <code>descriptor.binpb</code>:
-<pre><code>curl -sSfLO https://raw.githubusercontent.com/Madgrades/api.madgrades.com/main/v2/proto/descriptor.binpb
-buf curl --schema descriptor.binpb --protocol grpcweb \
-  --header "Authorization: Bearer $MADGRADES_TOKEN" \
-  --data '{"query": "comp sci 577"}' \
+    Send it in an <code>Authorization: Bearer</code> header with every call,
+    a <code>POST</code> of the request as JSON to the method's path:
+<pre><code>curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "comp sci 577"}' \
   {{ base_url }}/madgrades.v2.CourseService/SearchCourses</code></pre>
   </li>
   <li>

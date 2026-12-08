@@ -40,9 +40,9 @@ async fn index_lists_services_and_resources() {
     assert!(html.contains(r#"<a href="/docs/courseOffering">CourseOffering</a>"#));
     assert!(html.contains(r#"<a href="/docs/course#SearchCourses">SearchCourses</a>"#));
     assert!(
-        html.contains("<td><code>madgrades.v2.CourseService/GetCourseOfferingGrades</code></td>")
+        html.contains("<td><code>/madgrades.v2.CourseService/GetCourseOfferingGrades</code></td>")
     );
-    assert!(html.contains("there are no REST or JSON endpoints"));
+    assert!(html.contains("<code>Content-Type: application/json</code>"));
     assert!(html.contains(r#"<a href="/#data">data and terms of use</a>"#));
     assert!(!html.contains("REST:"));
     assert!(
@@ -86,11 +86,12 @@ async fn resource_page_has_fields_and_methods() {
         r#"<td><code>parent</code></td>
 <td><a href="/docs/course"><code>Course name</code></a><br><span class="behavior">REQUIRED</span></td>"#
     ));
-    // A `buf curl` example, escaped for HTML.
+    // A `curl` example with Connect and JSON, escaped for HTML.
     assert!(html.contains(
-        r#"<pre><code class="language-sh">buf curl --protocol grpc \
-  --header &#34;Authorization: Bearer $MADGRADES_API_TOKEN&#34; \
-  --data &#39;{&#34;parent&#34;: &#34;courses/{course}&#34;}&#39; \
+        r#"<pre><code class="language-sh">curl \
+  -H &#34;Authorization: Bearer $MADGRADES_API_TOKEN&#34; \
+  -H &#34;Content-Type: application/json&#34; \
+  -d &#39;{&#34;parent&#34;: &#34;courses/{course}&#34;}&#39; \
   https://api.madgrades.com/madgrades.v2.CourseService/ListCourseOfferings</code></pre>"#
     ));
     // A field, with its behavior and its comment rendered from Markdown.
