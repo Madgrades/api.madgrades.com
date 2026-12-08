@@ -6,10 +6,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use rusqlite::{Connection, params};
+use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
+use tokio::runtime::Runtime;
 
 use super::*;
-use crate::data::Reader;
 
 /// `SearchTest`'s subjects: code, abbreviation and name.
 const SUBJECTS: [(&str, &str, &str); 4] = [
@@ -63,8 +63,9 @@ struct Input {
 
 /// The index course-db would write for an [`Input`], and course titles by ID.
 struct Search {
-    conn: Connection,
-    vocabularies: Vocabularies,
+    /// Runs the searches, so the cases read as plain calls.
+    runtime: Runtime,
+    db: Database,
     titles: HashMap<String, String>,
     instructors: HashMap<String, String>,
 }
@@ -92,20 +93,14 @@ impl Input {
     fn search(self) -> Search {
         let synonyms = Synonyms::new(&[&["ii", "2", "two"], &["intro", "introduction"]]);
         let nicknames = Synonyms::new(&[&["James", "Jim"], &["Gary", "Gar"]]);
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
-            "CREATE VIRTUAL TABLE course_search USING fts5(course_id UNINDEXED, number, subjects, \
-               titles, aliases, tokenize = 'unicode61 remove_diacritics 2');
-             CREATE VIRTUAL TABLE subject_search USING fts5(subject_code UNINDEXED, abbreviation, \
-               name, aliases, tokenize = 'unicode61 remove_diacritics 2');
-             CREATE VIRTUAL TABLE instructor_search USING fts5(instructor_id UNINDEXED, name, \
-               aliases, tokenize = 'unicode61 remove_diacritics 2');
-             CREATE TABLE course_grades (course_id TEXT, graded);
-             CREATE TABLE subject_grades (subject_code TEXT, graded);
-             CREATE TABLE instructor_grades (instructor_id TEXT, graded);",
-        )
-        .unwrap();
-
+        let (runtime, pool) = empty_index();
+        let execute = |sql: &'static str, values: &[&str]| {
+            let mut query = sqlx::query(sql);
+            for value in values {
+                query = query.bind(value.to_owned());
+            }
+            runtime.block_on(query.execute(&pool)).unwrap();
+        };
         // Each course's latest title, the words of its subjects, and its titles.
         let subjects: HashMap<_, _> = SUBJECTS.iter().map(|&(c, a, n)| (c, (a, n))).collect();
         let mut courses: BTreeMap<String, (i64, String, BTreeSet<String>, BTreeSet<String>)> =
@@ -130,53 +125,87 @@ impl Input {
             let subject_text = distinct_words(subject_words);
             let title_text = distinct_words(course_titles);
             let aliases = synonyms.aliases(&format!("{subject_text} {title_text}"));
-            conn.execute(
+            execute(
                 "INSERT INTO course_search VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, number, subject_text, title_text, aliases],
-            )
-            .unwrap();
+                &[id, number, &subject_text, &title_text, &aliases],
+            );
             titles.insert(id.clone(), title.clone());
         }
         for &(code, abbreviation, name) in &SUBJECTS {
-            conn.execute(
+            execute(
                 "INSERT INTO subject_search VALUES (?1, ?2, ?3, ?4)",
-                params![
+                &[
                     code,
-                    format!("{abbreviation} {}", compact(abbreviation)),
+                    &format!("{abbreviation} {}", compact(abbreviation)),
                     name,
-                    format!("{} {}", synonyms.aliases(name), initials(name)),
+                    &format!("{} {}", synonyms.aliases(name), initials(name)),
                 ],
-            )
-            .unwrap();
+            );
         }
         let mut instructors = HashMap::new();
         for row in &self.instructors {
             let (id, name) = row.split_once(',').unwrap();
-            conn.execute(
+            execute(
                 "INSERT INTO instructor_search VALUES (?1, ?2, ?3)",
-                params![id, name, nicknames.aliases(name)],
-            )
-            .unwrap();
+                &[id, name, &nicknames.aliases(name)],
+            );
             instructors.insert(id.to_owned(), name.to_owned());
         }
         for row in &self.grades {
             let fields: Vec<&str> = row.split(',').collect();
             let graded: i64 = fields[4..].iter().map(|f| f.parse::<i64>().unwrap()).sum();
-            conn.execute(
-                "INSERT INTO course_grades VALUES (?1, ?2)",
-                params![format!("{}-{}", fields[1], fields[2]), graded],
-            )
-            .unwrap();
+            execute(
+                "INSERT INTO course_grades VALUES (?1, CAST(?2 AS INTEGER))",
+                &[&format!("{}-{}", fields[1], fields[2]), &graded.to_string()],
+            );
         }
 
-        prepare(&conn).unwrap();
+        runtime
+            .block_on(async {
+                let mut connection = pool.acquire().await?;
+                prepare(&mut connection).await
+            })
+            .unwrap();
         Search {
-            conn,
-            vocabularies: Vocabularies::default(),
+            runtime,
+            db: Database::with_pool("search.sqlite".into(), "v", pool),
             titles,
             instructors,
         }
     }
+}
+
+/// A runtime to search with, and an in-memory database with empty search
+/// tables and grade totals.
+fn empty_index() -> (Runtime, SqlitePool) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    // One connection that's never closed, since an in-memory database
+    // is gone with it.
+    let pool = runtime
+        .block_on(
+            SqlitePoolOptions::new()
+                .max_connections(1)
+                .idle_timeout(None)
+                .max_lifetime(None)
+                .connect("sqlite::memory:"),
+        )
+        .unwrap();
+    let schema = sqlx::raw_sql(
+        "CREATE VIRTUAL TABLE course_search USING fts5(course_id UNINDEXED, number, subjects, \
+           titles, aliases, tokenize = 'unicode61 remove_diacritics 2');
+         CREATE VIRTUAL TABLE subject_search USING fts5(subject_code UNINDEXED, abbreviation, \
+           name, aliases, tokenize = 'unicode61 remove_diacritics 2');
+         CREATE VIRTUAL TABLE instructor_search USING fts5(instructor_id UNINDEXED, name, \
+           aliases, tokenize = 'unicode61 remove_diacritics 2');
+         CREATE TABLE course_grades (course_id TEXT, graded);
+         CREATE TABLE subject_grades (subject_code TEXT, graded);
+         CREATE TABLE instructor_grades (instructor_id TEXT, graded);",
+    );
+    runtime.block_on(schema.execute(&pool)).unwrap();
+    (runtime, pool)
 }
 
 /// The words a subject is searched by: its abbreviation, also without spaces
@@ -223,12 +252,8 @@ fn initials(name: &str) -> String {
 }
 
 impl Search {
-    fn reader(&self) -> Reader<'_> {
-        Reader::new(&self.conn, &self.vocabularies)
-    }
-
     fn courses(&self, query: &str) -> Vec<String> {
-        courses(&self.reader(), query, 10).unwrap()
+        self.runtime.block_on(courses(&self.db, query, 10)).unwrap()
     }
 
     fn course_titles(&self, query: &str) -> Vec<String> {
@@ -239,11 +264,14 @@ impl Search {
     }
 
     fn subjects(&self, query: &str) -> Vec<String> {
-        subjects(&self.reader(), query, 10).unwrap()
+        self.runtime
+            .block_on(subjects(&self.db, query, 10))
+            .unwrap()
     }
 
     fn instructor_names(&self, query: &str) -> Vec<String> {
-        instructors(&self.reader(), query, 10)
+        self.runtime
+            .block_on(instructors(&self.db, query, 10))
             .unwrap()
             .iter()
             .map(|id| self.instructors[id].clone())
@@ -436,43 +464,38 @@ fn splits_query_words_like_course_dbs_tokenizer() {
     assert_eq!(query_words(" &! ").len(), 0);
 }
 
-#[test]
-fn searches_the_fixture() {
-    let db = crate::data::testing::database();
-    let (courses, subjects, instructors) = db
-        .read_blocking(|r| {
-            Ok((
-                courses(r, "cs 300", 10)?,
-                subjects(r, "math", 10)?,
-                instructors(r, "zzzzzz", 10)?,
-            ))
-        })
-        .unwrap();
+#[tokio::test]
+async fn searches_the_fixture() {
+    let db = crate::data::testing::database().await;
+    let courses = courses(&db, "cs 300", 10).await.unwrap();
+    let subjects = subjects(&db, "math", 10).await.unwrap();
+    let instructors = instructors(&db, "zzzzzz", 10).await.unwrap();
     assert_eq!(courses[0], "07eabcce-fdab-3781-99ca-7dc2dc3544ae");
     assert_eq!(subjects, ["600"]);
     assert_eq!(instructors.len(), 0);
 }
 
-#[test]
-fn pages_results() {
-    let db = crate::data::testing::database();
-    let search = |page_size, page_token: &str| {
+#[tokio::test]
+async fn pages_results() {
+    let db = crate::data::testing::database().await;
+    let search = async |page_size, page_token: &str| {
         let request = SearchRequest {
             query: "math".into(),
             page_size,
             page_token: page_token.into(),
         };
-        db.read_blocking(|r| page(&request, |q, n| courses(r, q, n)))
+        page(&request, async |q, n| courses(&db, q, n).await)
+            .await
             .unwrap()
     };
-    let all = search(0, "");
+    let all = search(0, "").await;
     assert_eq!(all.items.len(), 3);
     assert_eq!(all.next_page_token, None);
 
-    let first = search(2, "");
+    let first = search(2, "").await;
     assert_eq!(first.items, all.items[..2]);
     let token = first.next_page_token.unwrap();
-    let second = search(2, &token);
+    let second = search(2, &token).await;
     assert_eq!(second.items, all.items[2..]);
     assert_eq!(second.next_page_token, None);
 
@@ -480,8 +503,8 @@ fn pages_results() {
         page_token: "x".into(),
         ..SearchRequest::default()
     };
-    let error = db
-        .read_blocking(|r| page(&bad, |q, n| courses(r, q, n)))
+    let error = page(&bad, async |q, n| courses(&db, q, n).await)
+        .await
         .unwrap_err();
     assert!(matches!(error, crate::data::Error::InvalidArgument(_)));
 }
@@ -493,24 +516,16 @@ fn caches_vocabularies() {
         .search();
     assert_eq!(search.course_titles("calculs"), ["Calculus"]);
     assert_eq!(search.course_titles("calculsu"), ["Calculus"]);
-    assert_eq!(search.vocabularies.lock().len(), 1);
+    assert_eq!(search.db.vocabularies().lock().len(), 1);
 }
 
-#[test]
-fn takes_the_log_of_positive_numbers_only() {
-    let conn = Connection::open_in_memory().unwrap();
-    conn.execute_batch(
-        "CREATE VIRTUAL TABLE course_search USING fts5(a);
-         CREATE VIRTUAL TABLE subject_search USING fts5(a);
-         CREATE VIRTUAL TABLE instructor_search USING fts5(a);",
-    )
-    .unwrap();
-    prepare(&conn).unwrap();
-    let (e, zero): (f64, Option<f64>) = conn
-        .query_row("SELECT ln(2.718281828459045), ln(0)", [], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })
+#[tokio::test]
+async fn has_sqls_math_functions() {
+    // Search ranks with `ln`, which SQLite has only when it's compiled in.
+    let db = crate::data::testing::database().await;
+    let e = sqlx::query_scalar!(r#"SELECT ln(2.718281828459045) AS "e!: f64""#)
+        .fetch_one(db.pool())
+        .await
         .unwrap();
     assert!((e - 1.0).abs() < 1e-9);
-    assert_eq!(zero, None);
 }

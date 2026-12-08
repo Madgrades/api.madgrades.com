@@ -4,19 +4,14 @@
 //! year ends in, counting from 1900, and its last digit is the season, 2 for
 //! fall, 4 for spring and 6 for summer. 1252 is Fall 2024.
 
-use rusqlite::{Connection, types::Value};
+use sqlx::FromRow;
 
-use super::{
-    list::{FilterField, ListRequest, Op, Page, Plan},
-    row,
-};
-use crate::data::{Error, Result};
+use super::list::{FilterField, ListRequest, Op, Page, Plan, Value};
+use crate::data::{Database, Error, Result};
 
 /// A season in which a term runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Season {
-    /// A code without a season this knows.
-    Unspecified,
     /// The fall semester.
     Fall,
     /// The spring semester.
@@ -32,8 +27,8 @@ pub struct Term {
     pub code: i64,
     /// The term's name, such as `Fall 2024`.
     pub display_name: String,
-    /// The term's season.
-    pub season: Season,
+    /// The term's season, or `None` for a code whose last digit isn't one.
+    pub season: Option<Season>,
     /// The calendar year the term starts in, such as `2024`.
     pub year: i64,
 }
@@ -44,10 +39,10 @@ impl Term {
     pub fn new(code: i64) -> Self {
         let year = 1900 + code / 10;
         let (season, year, display_name) = match code % 10 {
-            2 => (Season::Fall, year - 1, format!("Fall {}", year - 1)),
-            4 => (Season::Spring, year, format!("Spring {year}")),
-            6 => (Season::Summer, year, format!("Summer {year}")),
-            _ => (Season::Unspecified, year, code.to_string()),
+            2 => (Some(Season::Fall), year - 1, format!("Fall {}", year - 1)),
+            4 => (Some(Season::Spring), year, format!("Spring {year}")),
+            6 => (Some(Season::Summer), year, format!("Summer {year}")),
+            _ => (None, year, code.to_string()),
         };
         Self {
             code,
@@ -89,17 +84,22 @@ const FILTERS: &[FilterField] = &[
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if no offering is in such a term.
-pub fn get(conn: &Connection, code: &str) -> Result<Term> {
+pub async fn get(db: &Database, code: &str) -> Result<Term> {
     let not_found = || Error::NotFound(format!("terms/{code} doesn't exist."));
     let code: i64 = code.parse().map_err(|_| not_found())?;
-    row(
-        conn,
-        "SELECT term_code FROM offerings WHERE term_code = ?1 LIMIT 1",
-        [code],
-        |row| row.get(0),
-    )?
-    .map(Term::new)
-    .ok_or_else(not_found)
+    let found = sqlx::query_scalar!(
+        r#"SELECT term_code AS "term_code!" FROM offerings WHERE term_code = ?1 LIMIT 1"#,
+        code
+    )
+    .fetch_optional(db.pool())
+    .await?;
+    found.map(Term::new).ok_or_else(not_found)
+}
+
+/// A row of a list of terms.
+#[derive(FromRow)]
+struct Row {
+    term_code: i64,
 }
 
 /// Lists terms, newest first unless `request` sorts them by `name`, their
@@ -108,12 +108,14 @@ pub fn get(conn: &Connection, code: &str) -> Result<Term> {
 /// # Errors
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
-pub fn list(conn: &Connection, request: &ListRequest) -> Result<Page<Term>> {
-    Plan::new(request, ORDER, FILTERS, "name desc", "term_code")?.page(
-        conn,
-        "SELECT term_code FROM (SELECT DISTINCT term_code FROM offerings)",
-        |row| row.get(0).map(Term::new),
-    )
+pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Term>> {
+    let page = Plan::new(request, ORDER, FILTERS, "name desc", "term_code")?
+        .page::<Row>(
+            db,
+            "SELECT term_code FROM (SELECT DISTINCT term_code FROM offerings)",
+        )
+        .await?;
+    Ok(page.map(|row| Term::new(row.term_code)))
 }
 
 #[cfg(test)]
@@ -126,61 +128,58 @@ mod tests {
         let fall = Term::new(1252);
         assert_eq!(
             (fall.display_name.as_str(), fall.season, fall.year),
-            ("Fall 2024", Season::Fall, 2024)
+            ("Fall 2024", Some(Season::Fall), 2024)
         );
         let spring = Term::new(1254);
         assert_eq!(
             (spring.display_name.as_str(), spring.season, spring.year),
-            ("Spring 2025", Season::Spring, 2025)
+            ("Spring 2025", Some(Season::Spring), 2025)
         );
         assert_eq!(Term::new(1256).display_name, "Summer 2025");
         assert_eq!(Term::new(1072).display_name, "Fall 2006");
-        assert_eq!(Term::new(1253).season, Season::Unspecified);
+        assert_eq!(Term::new(1253).season, None);
         assert_eq!(Term::new(1253).display_name, "1253");
     }
 
-    #[test]
-    fn gets_a_term() {
-        let db = database();
-        assert_eq!(
-            db.read_blocking(|r| get(r, "1252")).unwrap(),
-            Term::new(1252)
-        );
+    #[tokio::test]
+    async fn gets_a_term() {
+        let db = database().await;
+        assert_eq!(get(&db, "1252").await.unwrap(), Term::new(1252));
         for missing in ["1262", "fall"] {
-            let error = db.read_blocking(|r| get(r, missing)).unwrap_err();
+            let error = get(&db, missing).await.unwrap_err();
             assert!(matches!(error, Error::NotFound(_)), "{missing}");
         }
     }
 
-    fn codes(request: &ListRequest) -> Vec<i64> {
-        let db = database();
-        let page = db.read_blocking(|r| list(r, request)).unwrap();
+    async fn codes(request: &ListRequest) -> Vec<i64> {
+        let db = database().await;
+        let page = list(&db, request).await.unwrap();
         page.items.into_iter().map(|t| t.code).collect()
     }
 
-    #[test]
-    fn lists_terms() {
-        assert_eq!(codes(&ListRequest::default()), [1252, 1244]);
+    #[tokio::test]
+    async fn lists_terms() {
+        assert_eq!(codes(&ListRequest::default()).await, [1252, 1244]);
         let oldest_first = ListRequest {
             order_by: "name".into(),
             ..ListRequest::default()
         };
-        assert_eq!(codes(&oldest_first), [1244, 1252]);
+        assert_eq!(codes(&oldest_first).await, [1244, 1252]);
         let fall = ListRequest {
             filter: "season = SEASON_FALL AND year = 2024".into(),
             ..ListRequest::default()
         };
-        assert_eq!(codes(&fall), [1252]);
+        assert_eq!(codes(&fall).await, [1252]);
         let spring = ListRequest {
             filter: "year = 2024".into(),
             ..ListRequest::default()
         };
-        assert_eq!(codes(&spring), [1252, 1244]);
+        assert_eq!(codes(&spring).await, [1252, 1244]);
         let bad = ListRequest {
             filter: "season = WINTER".into(),
             ..ListRequest::default()
         };
-        let db = database();
-        assert!(db.read_blocking(|r| list(r, &bad)).is_err());
+        let db = database().await;
+        assert!(list(&db, &bad).await.is_err());
     }
 }

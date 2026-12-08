@@ -232,7 +232,7 @@ impl Updater {
     /// Also removes temporary files a stopped download left.
     async fn newest_on_disk(&self) -> Result<Option<Database>, UpdateError> {
         let dir = self.dir.clone();
-        spawn_blocking(move || {
+        let releases = spawn_blocking(move || {
             fs::create_dir_all(&dir).map_err(io_error(format!("creating {}", dir.display())))?;
             let mut releases = Vec::new();
             let entries =
@@ -251,15 +251,16 @@ impl Updater {
                 }
             }
             releases.sort_by(|a, b| b.cmp(a));
-            for (_, tag, path) in releases {
-                match Database::open(&path, tag) {
-                    Ok(db) => return Ok(Some(db)),
-                    Err(error) => tracing::warn!(%error, "skipping a release on disk"),
-                }
-            }
-            Ok(None)
+            Ok::<_, UpdateError>(releases)
         })
-        .await?
+        .await??;
+        for (_, tag, path) in releases {
+            match Database::open(&path, tag).await {
+                Ok(db) => return Ok(Some(db)),
+                Err(error) => tracing::warn!(%error, "skipping a release on disk"),
+            }
+        }
+        Ok(None)
     }
 
     /// Downloads `release`, checks that it opens, and renames it into place.
@@ -281,23 +282,26 @@ impl Updater {
         self.releases.download(release, &mut out).await?;
         drop(out);
 
-        spawn_blocking(move || {
-            let mut sqlite = temporary_file(&dir)?;
+        let gunzip_tag = tag.clone();
+        let gunzip_dir = dir.clone();
+        let sqlite = spawn_blocking(move || {
+            let mut sqlite = temporary_file(&gunzip_dir)?;
             let mut decoder = GzDecoder::new(io::BufReader::new(gz.as_file()));
             io::copy(&mut decoder, sqlite.as_file_mut())
                 .and_then(|_| sqlite.as_file().sync_all())
-                .map_err(io_error(format!("gunzipping release {tag}")))?;
-            drop(gz);
-            // Check the file before it takes a release's name.
-            drop(Database::open(sqlite.path(), &tag)?);
-            let path = dir.join(format!("{tag}.sqlite"));
-            sqlite
-                .persist(&path)
-                .map_err(|e| e.error)
-                .map_err(io_error(format!("renaming release {tag} into place")))?;
-            Ok(Database::open(path, tag)?)
+                .map_err(io_error(format!("gunzipping release {gunzip_tag}")))?;
+            Ok::<_, UpdateError>(sqlite)
         })
-        .await?
+        .await??;
+        // Check the file before it takes a release's name, and close it, since
+        // its connections would open the old name.
+        Database::open(sqlite.path(), &tag).await?.close().await;
+        let path = dir.join(format!("{tag}.sqlite"));
+        sqlite
+            .persist(&path)
+            .map_err(|e| e.error)
+            .map_err(io_error(format!("renaming release {tag} into place")))?;
+        Ok(Database::open(path, tag).await?)
     }
 }
 
@@ -371,8 +375,8 @@ mod tests {
     }
 
     /// The fixture's database, gzipped like a release's.
-    fn release() -> Vec<u8> {
-        let fixture = testing::Fixture::new();
+    async fn release() -> Vec<u8> {
+        let fixture = testing::Fixture::new().await;
         gzip(&fs::read(fixture.path()).unwrap())
     }
 
@@ -390,10 +394,10 @@ mod tests {
         names
     }
 
-    fn put_release(dir: &Path, tag: &str, age: Duration) {
+    async fn put_release(dir: &Path, tag: &str, age: Duration) {
         fs::create_dir_all(dir).unwrap();
         let path = dir.join(format!("{tag}.sqlite"));
-        testing::write(&path);
+        testing::write(&path).await;
         fs::File::options()
             .write(true)
             .open(&path)
@@ -405,7 +409,7 @@ mod tests {
     #[tokio::test]
     async fn downloads_a_release_when_there_is_none() {
         let fake = FakeGitHub::default();
-        fake.release("db-1", Some(release()));
+        fake.release("db-1", Some(release().await));
         let data = tempfile::tempdir().unwrap();
         let updater = updater(&fake, data.path()).await;
         let dir = updater.dir().to_owned();
@@ -423,8 +427,8 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let updater = updater(&fake, data.path()).await;
         let dir = updater.dir().to_owned();
-        put_release(&dir, "db-old", Duration::from_secs(7200));
-        put_release(&dir, "db-new", Duration::from_secs(3600));
+        put_release(&dir, "db-old", Duration::from_secs(7200)).await;
+        put_release(&dir, "db-new", Duration::from_secs(3600)).await;
         fs::write(dir.join("db-broken.sqlite"), "not a database").unwrap();
         fs::write(dir.join(".stopped.tmp"), "partial").unwrap();
         fs::write(dir.join("notes.txt"), "").unwrap();
@@ -462,21 +466,24 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let updater = updater(&fake, data.path()).await;
         let dir = updater.dir().to_owned();
-        put_release(&dir, "db-1", Duration::ZERO);
+        put_release(&dir, "db-1", Duration::ZERO).await;
         let course_db = updater.clone().start(None).await.unwrap();
 
-        fake.release("db-1", Some(release()));
+        fake.release("db-1", Some(release().await));
         assert!(!updater.check(&course_db).await.unwrap());
 
-        fake.release("db-2", Some(release()));
+        fake.release("db-2", Some(release().await));
         let before = course_db.current();
         assert!(updater.check(&course_db).await.unwrap());
         assert_eq!(course_db.current().version(), "db-2");
         // The replaced release stays for the requests still reading it.
         assert_eq!(files(&dir), ["db-1.sqlite", "db-2.sqlite"]);
-        before.read_blocking(|_| Ok(())).unwrap();
+        sqlx::query!("SELECT 1 AS x")
+            .fetch_one(before.pool())
+            .await
+            .unwrap();
 
-        fake.release("db-3", Some(release()));
+        fake.release("db-3", Some(release().await));
         assert!(updater.check(&course_db).await.unwrap());
         assert_eq!(files(&dir), ["db-2.sqlite", "db-3.sqlite"]);
     }
@@ -486,7 +493,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let updater = updater(&fake, data.path()).await;
         let dir = updater.dir().to_owned();
-        put_release(&dir, "db-1", Duration::ZERO);
+        put_release(&dir, "db-1", Duration::ZERO).await;
         let course_db = updater.clone().start(None).await.unwrap();
 
         fake.release(tag, Some(asset));
@@ -514,7 +521,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_a_tag_that_isnt_a_file_name() {
-        let (error, files) = failed_check(release(), "../db-2").await;
+        let (error, files) = failed_check(release().await, "../db-2").await;
         assert_eq!(
             error.to_string(),
             "release tag \"../db-2\" isn't a valid file name"
@@ -527,7 +534,7 @@ mod tests {
         let fake = FakeGitHub::default();
         let data = tempfile::tempdir().unwrap();
         let updater = updater(&fake, data.path()).await;
-        put_release(updater.dir(), "db-1", Duration::ZERO);
+        put_release(updater.dir(), "db-1", Duration::ZERO).await;
         // The first check fails, and a later one swaps in db-2.
         fake.fail(StatusCode::INTERNAL_SERVER_ERROR);
         let course_db = updater
@@ -535,7 +542,7 @@ mod tests {
             .await
             .unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
-        fake.release("db-2", Some(release()));
+        fake.release("db-2", Some(release().await));
         fake.recover();
 
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -590,7 +597,7 @@ mod tests {
     #[tokio::test]
     async fn starts_from_settings() {
         let data = tempfile::tempdir().unwrap();
-        put_release(&data.path().join("course-db"), "db-1", Duration::ZERO);
+        put_release(&data.path().join("course-db"), "db-1", Duration::ZERO).await;
         let settings = Settings {
             data_dir: data.path().to_owned(),
             interval: None,

@@ -17,7 +17,7 @@ pub mod update;
 #[cfg(test)]
 pub(crate) mod testing;
 
-pub use db::{CourseDb, Database, Reader};
+pub use db::{CourseDb, Database};
 
 /// An error reading the course data.
 #[derive(Debug, thiserror::Error)]
@@ -30,10 +30,7 @@ pub enum Error {
     InvalidArgument(String),
     /// SQLite failed.
     #[error("SQLite failed: {0}")]
-    Sqlite(#[from] rusqlite::Error),
-    /// The task reading the database panicked.
-    #[error("reading the database panicked: {0}")]
-    Panic(#[from] tokio::task::JoinError),
+    Sqlite(#[from] sqlx::Error),
 }
 
 /// A result of reading the course data.

@@ -6,7 +6,10 @@ use std::{
     sync::Arc,
 };
 
-use rusqlite::Connection;
+use sqlx::{
+    AssertSqlSafe, Connection as _,
+    sqlite::{SqliteConnectOptions, SqliteConnection},
+};
 use tempfile::TempDir;
 
 use super::Database;
@@ -20,11 +23,21 @@ pub(crate) const SQL: &str = include_str!("../../tests/fixtures/course-db.sql");
 /// Writes the fixture's database to `path`, in one transaction: run one
 /// insert at a time, each waits for the disk, which takes seconds on a slow
 /// one.
-pub(crate) fn write(path: &Path) {
-    let mut connection = Connection::open(path).unwrap();
-    let transaction = connection.transaction().unwrap();
-    transaction.execute_batch(SQL).unwrap();
-    transaction.commit().unwrap();
+pub(crate) async fn write(path: &Path) {
+    let mut connection = SqliteConnection::connect_with(
+        &SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    let mut transaction = connection.begin().await.unwrap();
+    sqlx::raw_sql(AssertSqlSafe(SQL))
+        .execute(&mut *transaction)
+        .await
+        .unwrap();
+    transaction.commit().await.unwrap();
+    connection.close().await.unwrap();
 }
 
 /// The fixture's database, open, with the directory that holds it.
@@ -42,10 +55,10 @@ impl Deref for TestDatabase {
 }
 
 /// The fixture's database, opened.
-pub(crate) fn database() -> TestDatabase {
-    let fixture = Fixture::new();
+pub(crate) async fn database() -> TestDatabase {
+    let fixture = Fixture::new().await;
     TestDatabase {
-        db: Arc::new(fixture.database()),
+        db: Arc::new(fixture.database().await),
         _fixture: fixture,
     }
 }
@@ -58,14 +71,14 @@ pub(crate) struct Fixture {
 }
 
 impl Fixture {
-    pub(crate) fn new() -> Self {
-        Self::with_version(VERSION)
+    pub(crate) async fn new() -> Self {
+        Self::with_version(VERSION).await
     }
 
-    pub(crate) fn with_version(version: &str) -> Self {
+    pub(crate) async fn with_version(version: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(format!("{version}.sqlite"));
-        write(&path);
+        write(&path).await;
         Self {
             _dir: dir,
             path,
@@ -77,7 +90,7 @@ impl Fixture {
         &self.path
     }
 
-    pub(crate) fn database(&self) -> Database {
-        Database::open(&self.path, &self.version).unwrap()
+    pub(crate) async fn database(&self) -> Database {
+        Database::open(&self.path, &self.version).await.unwrap()
     }
 }

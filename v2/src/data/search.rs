@@ -17,10 +17,10 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use rusqlite::{Connection, functions::FunctionFlags, params};
+use sqlx::{AssertSqlSafe, SqliteConnection, SqlitePool};
 
 use super::{
-    Reader, Result,
+    Database, Result,
     queries::{Page, list::Paging},
 };
 
@@ -70,8 +70,8 @@ const INDEXES: [&Index; 3] = [&COURSES, &SUBJECTS, &INSTRUCTORS];
 /// # Errors
 ///
 /// Returns an error if SQLite fails.
-pub fn courses(reader: &Reader<'_>, query: &str, limit: usize) -> Result<Vec<String>> {
-    search(reader, &COURSES, query, " OR ", limit)
+pub async fn courses(db: &Database, query: &str, limit: usize) -> Result<Vec<String>> {
+    search(db, &COURSES, query, " OR ", limit).await
 }
 
 /// Subjects whose abbreviation or name match all of `query`'s words, up to
@@ -80,8 +80,8 @@ pub fn courses(reader: &Reader<'_>, query: &str, limit: usize) -> Result<Vec<Str
 /// # Errors
 ///
 /// Returns an error if SQLite fails.
-pub fn subjects(reader: &Reader<'_>, query: &str, limit: usize) -> Result<Vec<String>> {
-    search(reader, &SUBJECTS, query, " AND ", limit)
+pub async fn subjects(db: &Database, query: &str, limit: usize) -> Result<Vec<String>> {
+    search(db, &SUBJECTS, query, " AND ", limit).await
 }
 
 /// Instructors whose names, or their nicknames, match all of `query`'s words,
@@ -90,8 +90,8 @@ pub fn subjects(reader: &Reader<'_>, query: &str, limit: usize) -> Result<Vec<St
 /// # Errors
 ///
 /// Returns an error if SQLite fails.
-pub fn instructors(reader: &Reader<'_>, query: &str, limit: usize) -> Result<Vec<String>> {
-    search(reader, &INSTRUCTORS, query, " AND ", limit)
+pub async fn instructors(db: &Database, query: &str, limit: usize) -> Result<Vec<String>> {
+    search(db, &INSTRUCTORS, query, " AND ", limit).await
 }
 
 /// How many results a page of search results has unless asked for another
@@ -111,7 +111,7 @@ pub struct SearchRequest {
 }
 
 /// The page of results `request` asks for from `search`, such as
-/// [`courses`]: `db.read(|r| search::page(&request, |q, n| search::courses(r, q, n)))`.
+/// [`courses`]: `search::page(&request, async |q, n| search::courses(&db, q, n).await)`.
 ///
 /// `search` gets the query and how many results to find. That's never fewer
 /// than [`FEW`], so whether a query's typos are corrected doesn't depend on
@@ -121,12 +121,12 @@ pub struct SearchRequest {
 ///
 /// Returns [`Error::InvalidArgument`](super::Error::InvalidArgument) if
 /// `request`'s page size or token isn't valid, or `search`'s error.
-pub fn page(
+pub async fn page(
     request: &SearchRequest,
-    search: impl FnOnce(&str, usize) -> Result<Vec<String>>,
+    search: impl AsyncFnOnce(&str, usize) -> Result<Vec<String>>,
 ) -> Result<Page<String>> {
     let paging = Paging::new(request.page_size, &request.page_token, DEFAULT_PAGE_SIZE)?;
-    let found = search(&request.query, (paging.offset + paging.limit + 1).max(FEW))?;
+    let found = search(&request.query, (paging.offset + paging.limit + 1).max(FEW)).await?;
     Ok(paging.page(found.into_iter().skip(paging.offset).collect()))
 }
 
@@ -136,14 +136,16 @@ pub fn page(
 pub struct Vocabularies(Mutex<HashMap<&'static str, Arc<[String]>>>);
 
 impl Vocabularies {
-    fn get(&self, conn: &Connection, table: &'static str) -> Result<Arc<[String]>> {
+    async fn get(&self, pool: &SqlitePool, table: &'static str) -> Result<Arc<[String]>> {
         if let Some(words) = self.lock().get(table) {
             return Ok(Arc::clone(words));
         }
-        let words: Arc<[String]> = conn
-            .prepare(&format!("SELECT term FROM temp.{table}_vocabulary"))?
-            .query_map([], |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
+        // The table's name is one of the constants above, not input.
+        let sql = format!("SELECT term FROM temp.{table}_vocabulary");
+        let words: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
+            .fetch_all(pool)
+            .await?;
+        let words: Arc<[String]> = words.into();
         self.lock().insert(table, Arc::clone(&words));
         Ok(words)
     }
@@ -153,35 +155,30 @@ impl Vocabularies {
     }
 }
 
-/// Prepares a connection for searching: SQLite's `ln`, which rusqlite's
-/// bundled SQLite leaves out, and an `fts5vocab` table of each search table's
-/// words, for correcting typos.
+/// Prepares a connection for searching: an `fts5vocab` table of each search
+/// table's words, for correcting typos. Temporary tables belong to their
+/// connection, so each new one needs this.
 ///
 /// # Errors
 ///
 /// Returns an error if SQLite fails.
-pub fn prepare(conn: &Connection) -> rusqlite::Result<()> {
-    conn.create_scalar_function(
-        "ln",
-        1,
-        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| {
-            let x: f64 = ctx.get(0)?;
-            Ok((x > 0.0).then(|| x.ln()))
-        },
-    )?;
+pub async fn prepare(conn: &mut SqliteConnection) -> sqlx::Result<()> {
     for index in INDEXES {
         let table = index.table;
-        conn.execute_batch(&format!(
+        // The table's name is one of the constants above, not input.
+        let sql = format!(
             "CREATE VIRTUAL TABLE IF NOT EXISTS temp.{table}_vocabulary \
              USING fts5vocab(main, {table}, row)"
-        ))?;
+        );
+        sqlx::raw_sql(AssertSqlSafe(sql))
+            .execute(&mut *conn)
+            .await?;
     }
     Ok(())
 }
 
-fn search(
-    reader: &Reader<'_>,
+async fn search(
+    db: &Database,
     index: &'static Index,
     query: &str,
     operator: &str,
@@ -192,15 +189,16 @@ fn search(
         return Ok(Vec::new());
     }
     let found = run(
-        reader,
+        db.pool(),
         index,
         &join(words.iter().map(|w| term(w)), operator),
         limit,
-    )?;
+    )
+    .await?;
     if found.len() >= FEW.min(limit) {
         return Ok(found);
     }
-    let vocabulary = reader.vocabularies().get(reader, index.table)?;
+    let vocabulary = db.vocabularies().get(db.pool(), index.table).await?;
     let corrected = words.iter().map(|word| {
         let typos: Vec<String> = if word.chars().count() < 4 || is_number(word) {
             Vec::new()
@@ -213,10 +211,13 @@ fn search(
         };
         format!("({})", join(iter::once(term(word)).chain(typos), " OR "))
     });
-    run(reader, index, &join(corrected, operator), limit)
+    let corrected = join(corrected, operator);
+    run(db.pool(), index, &corrected, limit).await
 }
 
-fn run(conn: &Connection, index: &Index, query: &str, limit: usize) -> Result<Vec<String>> {
+/// The IDs that match an FTS5 query, best first. The SQL is the index's
+/// constants; the query and limit are bound parameters.
+async fn run(pool: &SqlitePool, index: &Index, query: &str, limit: usize) -> Result<Vec<String>> {
     let Index {
         table,
         id,
@@ -230,10 +231,11 @@ fn run(conn: &Connection, index: &Index, query: &str, limit: usize) -> Result<Ve
          WHERE {table} MATCH ?1 ORDER BY {rank}, s.{id} LIMIT ?2"
     );
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let ids = conn
-        .prepare_cached(&sql)?
-        .query_map(params![query, limit], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let ids = sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(query)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
     Ok(ids)
 }
 
