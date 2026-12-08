@@ -84,7 +84,11 @@
       padding: 0.5rem 1rem;
       text-decoration: none;
       cursor: pointer;
+      transition: background-color 120ms ease;
     }
+    /* A button darkens on hover, never underlines like a text link. */
+    .button:hover { background: color-mix(in srgb, var(--accent) 85%, black); text-decoration: none; }
+    @media (prefers-reduced-motion: reduce) { .button { transition: none; } }
     .link-button {
       font: inherit;
       color: var(--accent);
