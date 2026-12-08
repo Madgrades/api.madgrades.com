@@ -1,0 +1,108 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "madgrades/v2/course.proto";
+import "madgrades/v2/course_page.proto";
+import "madgrades/v2/subject.proto";
+import "madgrades/v2/term.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "SubjectPageProto";
+option java_package = "com.madgrades.v2";
+
+// madgrades.com's subject page, in one call: the subject page's view model,
+// read from course-db's materialized views. Only the site key may call it,
+// and its messages change with the site's page; the resource services are
+// the stable API.
+service SubjectPageService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Returns what the subject page shows for a subject: its grades, its GPA
+  // over time, and a page of its courses, by A to F grades given unless
+  // `order_by` says otherwise.
+  //
+  // Request to `madgrades.v2.SubjectPageService/ShowSubjectPage`:
+  //
+  // ```textproto
+  // name: "subjects/266"
+  // page_size: 2
+  // ```
+  //
+  // Response, a `madgrades.v2.ShowSubjectPageResponse`:
+  //
+  // ```textproto
+  // courses { name: "courses/3cf53300-f22c-301a-8aec-88f3a05b09b4" number: "302" title: "Introduction to Programming" graded: 17705 grade_reports: 456 gpa: 2.7931 }
+  // courses { name: "courses/cac576c6-784e-3f56-8a53-6000c77c9a70" number: "252" title: "Introduction to Computer Engineering" graded: 15166 grade_reports: 121 gpa: 3.2962 }
+  // next_page_token: "Cg..."
+  // total_size: 177
+  // subject { name: "subjects/266" display_name: "Computer Sciences" abbreviation: "COMP SCI" }
+  // grades { a: 91751 ab: 48598 b: 50277 bc: 21137 c: 16633 d: 5884 f: 4500 }
+  // first_term { name: "terms/972" display_name: "Fall 1996" season: SEASON_FALL year: 1996 }
+  // last_term { name: "terms/1264" display_name: "Spring 2026" season: SEASON_SPRING year: 2026 }
+  // gpa_series { term { name: "terms/1264" display_name: "Spring 2026" season: SEASON_SPRING year: 2026 } grades { a: 4203 ab: 1917 b: 1514 bc: 576 c: 337 d: 150 f: 90 } }
+  // ```
+  rpc ShowSubjectPage(ShowSubjectPageRequest) returns (ShowSubjectPageResponse) {
+    option (google.api.method_signature) = "name";
+  }
+}
+
+// The request message for `ShowSubjectPage`.
+message ShowSubjectPageRequest {
+  // The resource name of the subject, such as `subjects/266`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "api.madgrades.com/Subject"
+  ];
+
+  // How many courses to return, 50 by default and at most 100.
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // The `next_page_token` of the previous response, to read the next page
+  // of courses.
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // How many courses to pass over after `page_token`'s offset, or from the
+  // start without one ([AIP-158](https://aip.dev/158)).
+  int32 skip = 4 [(google.api.field_behavior) = OPTIONAL];
+
+  // The courses' order: `graded`, `gpa` or `average_graded` (A to F grades
+  // per grade report), each with an optional ` desc`; `graded desc` when
+  // empty.
+  string order_by = 5 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Everything madgrades.com's subject page shows, shaped as it shows it.
+// It's the site's view model: only the site key may read it, and its shape
+// follows the site's page rather than the API's compatibility rules.
+message ShowSubjectPageResponse {
+  // A page of the courses with an offering listed under the subject, each
+  // with its own totals, as the explore pages list a subject's courses.
+  repeated Course courses = 1;
+
+  // The token for the next page of courses, or empty on the last page.
+  string next_page_token = 2;
+
+  // How many courses the subject has.
+  int32 total_size = 3;
+
+  // The subject.
+  Subject subject = 4;
+
+  // The A to F grades of the grade reports listed under the subject, unset
+  // when there are none.
+  GpaGradeCounts grades = 5;
+
+  // The first term of the subject's grade reports, unset when it has none.
+  Term first_term = 6;
+
+  // The last term of the subject's grade reports, unset when it has none.
+  Term last_term = 7;
+
+  // The subject's GPA over time, oldest first: a point for each term with A
+  // to F grades.
+  repeated GpaPoint gpa_series = 8;
+}

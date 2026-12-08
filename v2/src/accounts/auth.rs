@@ -34,6 +34,7 @@ pub const PUBLIC_PREFIXES: &[&str] = &["/madgrades.v2.VersionService/", "/grpc.r
 pub const SITE_ONLY_PREFIXES: &[&str] = &[
     "/madgrades.v2.CoursePageService/",
     "/madgrades.v2.InstructorPageService/",
+    "/madgrades.v2.SubjectPageService/",
 ];
 
 /// Whether a request for `path` needs a token: it's under one of the
