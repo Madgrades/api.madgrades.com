@@ -1,6 +1,7 @@
 //! The API's docs, generated from the descriptor set the server embeds: an
 //! index of its services and resources at `/docs`, a page per resource at
-//! `/docs/{resource}`, and the guide to moving from v1 at
+//! `/docs/{resource}`, the page on connecting AI assistants to the MCP
+//! server at `/docs/mcp`, and the guide to moving from v1 at
 //! `/docs/migrate-from-v1`.
 
 mod model;
@@ -38,6 +39,7 @@ pub(crate) static API: LazyLock<Api> = LazyLock::new(|| {
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/docs", get(index))
+        .route("/docs/mcp", get(mcp))
         .route("/docs/migrate-from-v1", get(migrate))
         .route("/docs/{resource}", get(resource))
 }
@@ -63,6 +65,14 @@ struct MigratePage {
 }
 
 #[derive(Template)]
+#[template(path = "docs/mcp.html")]
+struct McpPage {
+    nav: Nav,
+    /// The MCP server's URL, at the server's own address.
+    mcp_url: String,
+}
+
+#[derive(Template)]
 #[template(path = "docs/not_found.html")]
 struct NotFoundPage<'a> {
     nav: Nav,
@@ -79,6 +89,18 @@ async fn index(State(state): State<AppState>, jar: SignedCookieJar) -> Response 
 async fn migrate(State(state): State<AppState>, jar: SignedCookieJar) -> Response {
     match nav(&state, &jar).await {
         Ok(nav) => page(StatusCode::OK, &MigratePage { nav }),
+        Err(response) => response,
+    }
+}
+
+async fn mcp(State(state): State<AppState>, jar: SignedCookieJar) -> Response {
+    let mcp_url = state
+        .accounts()
+        .base_url()
+        .join(crate::services::mcp::PATH)
+        .map_or_else(|_| crate::services::mcp::PATH.to_owned(), String::from);
+    match nav(&state, &jar).await {
+        Ok(nav) => page(StatusCode::OK, &McpPage { nav, mcp_url }),
         Err(response) => response,
     }
 }

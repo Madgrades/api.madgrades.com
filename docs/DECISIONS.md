@@ -239,6 +239,27 @@ a new entry, not an edit.
   filters of any size, so the site renders without processing data and
   drops its multi-call paths. The lists reuse the List methods'
   `ListRequest`, built by the server. #213.
+- **An MCP server at `api.madgrades.com/mcp`, with rmcp** (2026-12-08).
+  AI assistants (Claude, ChatGPT, Cursor) look up grades through MCP's
+  Streamable HTTP transport, served by api-v2 itself at `/mcp` rather than
+  a separate `mcp.madgrades.com`: same binary, host, certificate and
+  deploys, and its tools call the services in-process, so they read the
+  page methods' materialized views and the response cache. The official
+  Rust SDK, [rmcp](https://crates.io/crates/rmcp) 3.12, mounts as a tower
+  service in the axum router; it runs stateless (no sessions, as the
+  2026-07-28 protocol drops them) with JSON responses, so any instance
+  answers any request. Anonymous and read-only, limited per client network
+  in its own bucket of 120 calls refilling at 1 a second, and answered over
+  the limit with `429` and a JSON-RPC error for the request's ID. Tools
+  take what people say ("COMP SCI 300", "Fall 2024", "renault") and resolve
+  it through the search and page methods; a name that matches nothing is a
+  tool error with the closest matches, which the assistant reads and acts
+  on. Considered: implementing JSON-RPC by hand (the protocol's versions,
+  negotiation and schema generation are what the SDK keeps current), and
+  exposing the Connect API to assistants through OpenAPI (assistants'
+  connectors speak MCP, and the resource methods need several calls per
+  question). Sources: [MCP transports](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports),
+  [rmcp](https://github.com/modelcontextprotocol/rust-sdk). #189.
 
 ## Product
 

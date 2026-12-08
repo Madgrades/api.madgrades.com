@@ -54,6 +54,18 @@ async fn index_lists_services_and_resources() {
 }
 
 #[tokio::test]
+async fn mcp_page_shows_how_to_connect() {
+    let (status, content_type, html) = get("/docs/mcp").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(content_type, "text/html; charset=utf-8");
+    assert!(html.contains("claude mcp add --transport http madgrades http://localhost:8080/mcp"));
+    assert!(html.contains(r#""url": "http://localhost:8080/mcp""#));
+    assert!(html.contains("<code>compare_courses(courses)</code>"));
+    assert!(html.contains("not affiliated with or endorsed by UW–Madison"));
+    assert!(html.contains(r#"<a href="/docs/mcp" aria-current="page">MCP</a>"#));
+}
+
+#[tokio::test]
 async fn migration_guide_maps_v1_to_v2() {
     let (status, content_type, html) = get("/docs/migrate-from-v1").await;
     assert_eq!(status, StatusCode::OK);

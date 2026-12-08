@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+
+{% block mcp_link %} aria-current="page"{% endblock %}
+
+{% block title %}MCP · Madgrades API{% endblock %}
+
+{% block content %}
+<h1>MCP: Madgrades in AI assistants</h1>
+<p>Madgrades has an <a href="https://modelcontextprotocol.io">MCP</a> server, so AI assistants such as Claude, ChatGPT and Cursor can look up UW–Madison grade distributions while they answer, for questions like “Which CHEM 103 instructor has the highest GPA?” or “Compare MATH 221 and MATH 217.” It's free and read-only, and needs no account or token.</p>
+<p>Its URL, for any client that takes a remote MCP server over Streamable HTTP:</p>
+<pre><code>{{ mcp_url }}</code></pre>
+
+<ul>
+  <li><a href="#claude">Claude</a></li>
+  <li><a href="#chatgpt">ChatGPT</a></li>
+  <li><a href="#cursor">Cursor and VS Code</a></li>
+  <li><a href="#tools">Tools</a></li>
+  <li><a href="#limits">Rate limit</a></li>
+  <li><a href="#data">Data and terms of use</a></li>
+</ul>
+
+<h2 id="claude">Claude</h2>
+<p><strong>Claude Code:</strong></p>
+<pre><code class="language-sh">claude mcp add --transport http madgrades {{ mcp_url }}</code></pre>
+<p><strong>Claude Desktop and claude.ai:</strong> open Settings, then Connectors, choose <em>Add custom connector</em>, name it Madgrades and paste the URL above. It needs no authentication. Then turn it on for a chat from the tools menu.</p>
+
+<h2 id="chatgpt">ChatGPT</h2>
+<p>In ChatGPT's settings, open Apps &amp; Connectors and, under Advanced, turn on developer mode. Then create a connector named Madgrades with the URL above and no authentication, and pick it from a chat's tools. Workspaces may need an admin to allow custom connectors.</p>
+
+<h2 id="cursor">Cursor and VS Code</h2>
+<p><strong>Cursor:</strong> add it to <code>~/.cursor/mcp.json</code>, or <code>.cursor/mcp.json</code> in a project:</p>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "madgrades": {
+      "url": "{{ mcp_url }}"
+    }
+  }
+}</code></pre>
+<p><strong>VS Code:</strong> add it to <code>.vscode/mcp.json</code>:</p>
+<pre><code class="language-json">{
+  "servers": {
+    "madgrades": {
+      "type": "http",
+      "url": "{{ mcp_url }}"
+    }
+  }
+}</code></pre>
+<p><strong>Anything else:</strong> try it from a terminal with the <a href="https://github.com/modelcontextprotocol/inspector">MCP Inspector</a>:</p>
+<pre><code class="language-sh">npx @modelcontextprotocol/inspector --cli {{ mcp_url }} --transport http --method tools/list
+npx @modelcontextprotocol/inspector --cli {{ mcp_url }} --transport http \
+  --method tools/call --tool-name get_course --tool-arg 'course=COMP SCI 300'</code></pre>
+
+<h2 id="tools">Tools</h2>
+<p>Courses can be named the way people say them: a code such as <code>COMP SCI 300</code>, <code>cs 577</code> or <code>MATH 221</code>, or a title. Searches match typos. Every result has a link to its page on madgrades.com, a one-line summary, and the numbers as JSON. GPA is on UW–Madison's 4-point scale over A to F grades, and each GPA comes with <code>graded</code>, how many grades it rests on.</p>
+<table class="reference">
+<thead><tr><th>Tool</th><th>What it returns</th></tr></thead>
+<tbody>
+<tr><td><code>search_courses(query, limit)</code></td><td>Courses that match a code, title or topic, best first, with each one's GPA.</td></tr>
+<tr><td><code>get_course(course)</code></td><td>A course's title, cross-listings, grade distribution and GPA, every term with grades, and its top instructors with their GPA in it.</td></tr>
+<tr><td><code>get_course_grades(course, term, instructor)</code></td><td>A course's distribution in one term, from one instructor, or both, or its GPA term by term.</td></tr>
+<tr><td><code>search_instructors(query, limit)</code></td><td>Instructors that match a name, with each one's GPA.</td></tr>
+<tr><td><code>get_instructor(instructor)</code></td><td>An instructor's distribution and GPA, and every course they taught with their GPA in it.</td></tr>
+<tr><td><code>get_subject(subject, sort, limit)</code></td><td>A subject's distribution and GPA, and its courses with the most grades or the highest or lowest GPA.</td></tr>
+<tr><td><code>compare_courses(courses)</code></td><td>2 to 5 courses side by side.</td></tr>
+</tbody>
+</table>
+
+<h2 id="limits">Rate limit</h2>
+<p>Each address can make 60 calls a minute, with bursts of up to 120, apart from the API's own limits. A call over it gets <code>429 Too Many Requests</code>, a <code>Retry-After</code> header, and a JSON-RPC error with <code>retry_after_seconds</code>. For more, use the <a href="/docs">API</a> with a token.</p>
+
+{% include "data_terms.html" %}
+{% endblock %}
