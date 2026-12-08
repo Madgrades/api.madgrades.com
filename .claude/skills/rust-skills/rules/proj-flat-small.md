@@ -10,22 +10,20 @@ Over-organizing small projects adds navigation overhead without benefit. A proje
 
 ```
 src/
-├── core/
-│   └── mod.rs           # Just re-exports
+├── core.rs              # Just re-exports
+├── domain.rs
 ├── domain/
-│   ├── mod.rs
+│   ├── models.rs
 │   └── models/
-│       ├── mod.rs
 │       └── user.rs      # 50 lines
+├── infrastructure.rs
 ├── infrastructure/
-│   ├── mod.rs
+│   ├── database.rs
 │   └── database/
-│       ├── mod.rs
 │       └── connection.rs # 30 lines
+├── application.rs
 ├── application/
-│   ├── mod.rs
-│   └── services/
-│       └── mod.rs       # Empty
+│   └── services.rs      # Empty
 └── main.rs
 ```
 
@@ -80,8 +78,8 @@ src/
 ├── main.rs
 ├── config.rs
 ├── user.rs
+├── order.rs        # Module root: declares and re-exports its children
 ├── order/          # Now complex enough
-│   ├── mod.rs
 │   ├── model.rs
 │   └── item.rs
 └── database.rs
@@ -98,7 +96,7 @@ src/
 ## Signs of Over-Structure
 
 - Folders with 1-2 files
-- `mod.rs` files that only re-export
+- Parent module files (`foo.rs` next to `foo/`) that only re-export
 - Deep nesting for simple concepts
 - More lines in module declarations than code
 
@@ -116,18 +114,16 @@ Not:
 
 ```
 src/
+├── cli.rs
 ├── cli/
-│   └── commands/
-│       └── mod.rs
-├── config/
-│   └── mod.rs
+│   └── commands.rs
+├── config.rs
+├── presentation.rs
 └── presentation/
-    └── output/
-        └── mod.rs
+    └── output.rs
 ```
 
 ## See Also
 
 - [proj-mod-by-feature](./proj-mod-by-feature.md) - Feature organization
 - [proj-lib-main-split](./proj-lib-main-split.md) - Lib/main separation
-- [proj-mod-rs-dir](./proj-mod-rs-dir.md) - Multi-file modules

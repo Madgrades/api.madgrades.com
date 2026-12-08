@@ -90,17 +90,18 @@ my_app/
 │   ├── lib.rs        # Library root, re-exports
 │   ├── config.rs     # Configuration
 │   ├── database.rs   # Database connection
-│   └── handlers/     # Request handlers
-│       ├── mod.rs
+│   ├── handlers.rs   # Request handlers, declares submodules
+│   └── handlers/
 │       └── users.rs
 └── tests/
-    └── integration.rs  # Can access lib.rs!
+    └── it/
+        └── main.rs     # Can access lib.rs!
 ```
 
 ## Testing Benefits
 
 ```rust
-// tests/integration.rs - can test everything!
+// tests/it/main.rs - can test everything!
 use my_app::{Config, run, database};
 
 #[test]

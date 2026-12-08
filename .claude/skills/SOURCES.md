@@ -41,7 +41,7 @@ Pages read 2026-11-15:
 
 | Source | URL | Date | Used for |
 |---|---|---|---|
-| Rust Reference, Modules (module source filenames) | https://doc.rust-lang.org/reference/items/modules.html | current | `foo.rs` + `foo/` over `mod.rs`; `#[path]` caveats |
+| Rust Reference, Modules (module source filenames) | https://doc.rust-lang.org/reference/items/modules.html | current | `foo.rs` + `foo/`, never `mod.rs`; `#[path]` caveats |
 | Rust Reference, Visibility and privacy | https://doc.rust-lang.org/reference/visibility-and-privacy.html | current | `pub(crate)`, `pub(super)` |
 | Cargo Book, Package layout | https://doc.rust-lang.org/cargo/guide/project-layout.html | current | `tests/`, multi-file targets, naming |
 | Rust Book ch. 11.3, Test organization | https://doc.rust-lang.org/book/ch11-03-test-organization.html | current | `#[cfg(test)] mod tests`; `tests/<name>/main.rs` as one multi-file test crate |

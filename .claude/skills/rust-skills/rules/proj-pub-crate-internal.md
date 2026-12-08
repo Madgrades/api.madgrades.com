@@ -114,7 +114,7 @@ pub mod __test_helpers {
 ## Pattern: Feature Module Internals
 
 ```rust
-// src/user/mod.rs
+// src/user.rs (children live in src/user/)
 mod repository;  // Private
 mod service;     // Private
 

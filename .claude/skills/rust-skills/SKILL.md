@@ -1,6 +1,6 @@
 ---
 name: rust-skills
-description: Comprehensive Rust coding guidelines with 265 rules across 26 categories, covering ownership, error handling, async, concurrency, unsafe, API design, performance, testing and anti-patterns. Invoke with /rust-skills.
+description: Comprehensive Rust coding guidelines with 264 rules across 26 categories, covering ownership, error handling, async, concurrency, unsafe, API design, performance, testing and anti-patterns. Invoke with /rust-skills.
 disable-model-invocation: true
 license: MIT
 metadata:
@@ -16,7 +16,7 @@ metadata:
 
 # Rust Best Practices
 
-Comprehensive guide for writing high-quality, idiomatic, and highly optimized Rust code. Contains 265 rules across 26 categories, prioritized by impact to guide LLMs in code generation and refactoring. Current for Rust 1.96 (2024 edition).
+Comprehensive guide for writing high-quality, idiomatic, and highly optimized Rust code. Contains 264 rules across 26 categories, prioritized by impact to guide LLMs in code generation and refactoring. Current for Rust 1.96 (2024 edition).
 
 ## Project notes
 
@@ -63,7 +63,7 @@ Reference these guidelines when:
 | 21 | Documentation | MEDIUM | `doc-` | 12 |
 | 22 | Observability | MEDIUM | `obs-` | 7 |
 | 23 | Performance Patterns | MEDIUM | `perf-` | 13 |
-| 24 | Project Structure | LOW | `proj-` | 14 |
+| 24 | Project Structure | LOW | `proj-` | 13 |
 | 25 | Clippy & Linting | LOW | `lint-` | 13 |
 | 26 | Anti-patterns | REFERENCE | `anti-` | 15 |
 
@@ -308,7 +308,7 @@ Reference these guidelines when:
 
 - [`test-cfg-test-module`](rules/test-cfg-test-module.md) - Put unit tests in `#[cfg(test)] mod tests { }` within each module
 - [`test-use-super`](rules/test-use-super.md) - Use `use super::*;` in test modules to access parent module items
-- [`test-integration-dir`](rules/test-integration-dir.md) - Put integration tests in the `tests/` directory
+- [`test-integration-dir`](rules/test-integration-dir.md) - Put integration tests in one `tests/it/` crate, rooted at `tests/it/main.rs`
 - [`test-descriptive-names`](rules/test-descriptive-names.md) - Use descriptive test names that explain what is being tested
 - [`test-arrange-act-assert`](rules/test-arrange-act-assert.md) - Structure tests with clear Arrange, Act, Assert sections
 - [`test-proptest-properties`](rules/test-proptest-properties.md) - Use proptest for property-based testing
@@ -368,7 +368,6 @@ Reference these guidelines when:
 - [`proj-lib-main-split`](rules/proj-lib-main-split.md) - Keep `main.rs` minimal, logic in `lib.rs`
 - [`proj-mod-by-feature`](rules/proj-mod-by-feature.md) - Organize modules by feature, not type
 - [`proj-flat-small`](rules/proj-flat-small.md) - Keep small projects flat
-- [`proj-mod-rs-dir`](rules/proj-mod-rs-dir.md) - Use mod.rs for multi-file modules
 - [`proj-pub-crate-internal`](rules/proj-pub-crate-internal.md) - Use pub(crate) for internal APIs
 - [`proj-pub-super-parent`](rules/proj-pub-super-parent.md) - Use pub(super) for parent-only visibility
 - [`proj-pub-use-reexport`](rules/proj-pub-use-reexport.md) - Use pub use for clean public API

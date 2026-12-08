@@ -62,8 +62,7 @@ pub struct Session { /* ... */ }
 | Location | Purpose |
 |----------|---------|
 | `lib.rs` | Crate-level documentation (appears on crate root) |
-| `mod.rs` | Module documentation for directory modules |
-| `module.rs` | Module documentation for single-file modules |
+| `module.rs` | Module documentation, whether or not it has children in `module/` |
 
 ## Crate Root Example
 

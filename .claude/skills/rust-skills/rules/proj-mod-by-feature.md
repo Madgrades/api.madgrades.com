@@ -32,20 +32,20 @@ src/
 
 ```
 src/
+├── user.rs              # Declares submodules, re-exports public items
 ├── user/
-│   ├── mod.rs           # Re-exports public items
 │   ├── model.rs         # User struct, types
 │   ├── repository.rs    # Database operations
 │   ├── service.rs       # Business logic
 │   └── handler.rs       # HTTP handlers
+├── order.rs
 ├── order/
-│   ├── mod.rs
 │   ├── model.rs
 │   ├── repository.rs
 │   ├── service.rs
 │   └── handler.rs
+├── product.rs
 ├── product/
-│   ├── mod.rs
 │   ├── model.rs
 │   ├── repository.rs
 │   └── handler.rs
@@ -65,7 +65,7 @@ src/
 ## Module Structure
 
 ```rust
-// src/user/mod.rs
+// src/user.rs (children live in src/user/)
 mod model;
 mod repository;
 mod service;
@@ -83,8 +83,8 @@ pub(crate) use service::UserService;
 src/
 ├── user/
 ├── order/
+├── shared.rs
 ├── shared/              # Cross-cutting concerns
-│   ├── mod.rs
 │   ├── database.rs      # Connection pool
 │   ├── error.rs         # Common error types
 │   └── middleware.rs    # Auth, logging
@@ -97,8 +97,8 @@ Small modules don't need deep nesting:
 
 ```
 src/
+├── user.rs              # Contains User struct + simple functions
 ├── user/
-│   ├── mod.rs           # Contains User struct + simple functions
 │   └── repository.rs    # Only if complex enough
 ├── config.rs            # Simple enough for single file
 └── lib.rs
@@ -110,14 +110,14 @@ For larger features, nest further by concern:
 
 ```
 src/
+├── billing.rs
 ├── billing/
-│   ├── mod.rs
+│   ├── invoice.rs
 │   ├── invoice/
-│   │   ├── mod.rs
 │   │   ├── model.rs
 │   │   └── service.rs
+│   ├── payment.rs
 │   ├── payment/
-│   │   ├── mod.rs
 │   │   ├── model.rs
 │   │   └── processor.rs
 │   └── shared.rs

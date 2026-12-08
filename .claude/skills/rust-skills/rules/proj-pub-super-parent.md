@@ -9,7 +9,7 @@
 ## Bad
 
 ```rust
-// src/parser/mod.rs
+// src/parser.rs (children live in src/parser/)
 pub mod lexer;
 pub mod ast;
 
@@ -26,7 +26,7 @@ pub(crate) struct Token {  // Visible to entire crate
 ## Good
 
 ```rust
-// src/parser/mod.rs
+// src/parser.rs (children live in src/parser/)
 pub mod lexer;
 pub mod ast;
 
@@ -61,17 +61,17 @@ pub fn parse(tokens: Vec<Token>) -> Ast {
 ```
 src/
 ├── lib.rs           # crate root
+├── parser.rs        # pub(super) items visible here
 ├── parser/
-│   ├── mod.rs       # pub(super) items visible here
-│   ├── lexer.rs     # can use pub(super) from mod.rs
-│   └── ast.rs       # can use pub(super) from mod.rs
+│   ├── lexer.rs     # can use pub(super) from parser.rs
+│   └── ast.rs       # can use pub(super) from parser.rs
 └── codegen.rs       # CANNOT see pub(super) parser items
 ```
 
 ## Pattern: Layered Visibility
 
 ```rust
-// src/database/mod.rs
+// src/database.rs (children live in src/database/)
 mod connection;
 mod query;
 mod pool;
@@ -89,7 +89,7 @@ pub struct Database { /* ... */ }
 ## Pattern: Test Helpers
 
 ```rust
-// src/parser/mod.rs
+// src/parser.rs
 mod lexer;
 mod ast;
 
