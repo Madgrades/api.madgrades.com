@@ -85,6 +85,15 @@ cargo run -- site-key create --origin https://madgrades.com
 
 It prints the key, which isn't stored anywhere, so it's shown only this once. Running it again for the same origin makes a new key and the old one stops working. For a local copy of the site, use its origin, such as `http://localhost:3000`.
 
+A new key gets the default limit, `Limit::SITE` in `src/accounts/store.rs`: a bucket of 960 calls that refills at 16 a second, 60 pages and a page a second, since each page the site renders is charged as 16 calls ([design](docs/design.md#rate-limits)). A new key for an origin keeps the old key's limit, and changing the default doesn't change existing keys. List the keys' limits, and change one, with:
+
+```sh
+cargo run -- site-key list
+cargo run -- site-key set-limit --origin https://madgrades.com --burst 960 --per-second 16
+```
+
+The burst is at least 16, one page. The new limit takes effect on the key's next call, without a restart. On a server, run them in the api-v2 container, such as `docker compose exec api-v2 madgrades-api site-key list`.
+
 ### Importing v1's accounts
 
 `import-v1` reads CSV exports of v1's `users` and `identities` tables. Export them from v1's MySQL database with MySQL's default escaping, on the database's host, into the directory its `secure_file_priv` setting allows (`SHOW VARIABLES LIKE 'secure_file_priv'`):

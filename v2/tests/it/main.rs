@@ -9,6 +9,7 @@ mod api;
 mod binary;
 mod commands;
 mod docs;
+mod health;
 mod import_v1;
 mod limits;
 mod serve;
