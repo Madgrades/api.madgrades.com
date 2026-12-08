@@ -56,8 +56,8 @@ pub(super) enum CourseRef {
 
 impl CourseRef {
     /// Parses `input`: a course's name or UUID, a code whose last word is
-    /// the number (the number may be stuck to the subject, as in "CS577"),
-    /// or else words to search for.
+    /// the number, 3 digits or more (the number may be stuck to the
+    /// subject, as in "CS577"), or else words to search for.
     pub(super) fn parse(input: &str) -> Result<Self, Failure> {
         let input = input.trim();
         if input.is_empty() {
@@ -77,7 +77,9 @@ impl CourseRef {
         let digits = input.len() - input.trim_end_matches(|c: char| c.is_ascii_digit()).len();
         let (subject, number) = input.split_at(input.len() - digits);
         let subject = subject.trim();
-        if (1..=3).contains(&digits) && !subject.is_empty() {
+        // Course numbers have 3 digits; a shorter number is more likely part
+        // of a title, such as "Calculus 2".
+        if digits >= 3 && !subject.is_empty() {
             return Ok(Self::Code {
                 subject: subject.to_uppercase(),
                 number: number.to_owned(),
@@ -165,10 +167,12 @@ impl Lookup<'_> {
         }
     }
 
-    /// The courses that best match `query`, best first.
+    /// The courses that best match `query`, best first, of those `filter`
+    /// (as `ListCourses` takes it) keeps.
     pub(super) async fn search_courses(
         &self,
         query: &str,
+        filter: &str,
         limit: i32,
     ) -> Result<(Vec<Course>, i32), Status> {
         let response = CourseService {
@@ -177,6 +181,7 @@ impl Lookup<'_> {
         .search_courses(Request::new(SearchCoursesRequest {
             query: query.to_owned(),
             page_size: limit,
+            filter: filter.to_owned(),
             ..SearchCoursesRequest::default()
         }))
         .await?
@@ -184,41 +189,43 @@ impl Lookup<'_> {
         Ok((response.courses, response.total_size))
     }
 
-    /// The course `course` names. A code picks the search's first course
-    /// with that number that's listed under that subject, or else its first
-    /// with that number, since the search knows nicknames such as "CS";
-    /// words pick the search's best match.
+    /// The course `course` names. A code searches for its subject among the
+    /// courses with its number, so the search's nicknames ("CS") and typos
+    /// count but a subject that matches nothing doesn't, and picks the one
+    /// listed under that subject, or else the best match; words pick the
+    /// search's best match.
     pub(super) async fn course(
         &self,
         course: &CourseRef,
         subjects: &HashMap<String, Subject>,
     ) -> Result<String, Failure> {
-        let (query, number, subject) = match course {
+        let (found, query) = match course {
             CourseRef::Name(name) => return Ok(name.clone()),
+            CourseRef::Words(words) => (self.search_courses(words, "", 1).await?.0, words.clone()),
             CourseRef::Code { subject, number } => {
-                (format!("{subject} {number}"), Some(number), Some(subject))
+                let filter = format!("number = \"{number}\"");
+                let (found, _) = self.search_courses(subject, &filter, 10).await?;
+                let listed_under = |course: &&Course| {
+                    course.subjects.iter().any(|name| {
+                        subjects.get(name).is_some_and(|s| {
+                            folded(&s.abbreviation) == folded(subject)
+                                || folded(&s.display_name) == folded(subject)
+                        })
+                    })
+                };
+                let best = found.iter().find(listed_under).or(found.first());
+                if let Some(course) = best {
+                    return Ok(course.name.clone());
+                }
+                let query = format!("{subject} {number}");
+                (Vec::new(), query)
             }
-            CourseRef::Words(words) => (words.clone(), None, None),
         };
-        let (found, _) = self.search_courses(&query, 10).await?;
-        let listed_under = |course: &Course, wanted: &str| {
-            course.subjects.iter().any(|name| {
-                subjects.get(name).is_some_and(|s| {
-                    folded(&s.abbreviation) == folded(wanted)
-                        || folded(&s.display_name) == folded(wanted)
-                })
-            })
-        };
-        let with_number = |course: &&Course| number.is_none_or(|n| &course.number == n);
-        let best = found
-            .iter()
-            .filter(with_number)
-            .find(|c| subject.is_none_or(|s| listed_under(c, s)))
-            .or_else(|| found.iter().find(with_number));
-        match best {
-            Some(course) => Ok(course.name.clone()),
-            None => Err(Failure::NoMatch(no_course(&query, &found, subjects))),
+        if let Some(course) = found.first() {
+            return Ok(course.name.clone());
         }
+        let (closest, _) = self.search_courses(&query, "", 5).await?;
+        Err(Failure::NoMatch(no_course(&query, &closest, subjects)))
     }
 
     /// The course page for `name`, with `selection` applied.
@@ -498,7 +505,8 @@ mod tests {
                 CourseRef::Words("Programming II".to_owned()),
             ),
             ("300", CourseRef::Words("300".to_owned())),
-            ("MATH 12345", CourseRef::Words("MATH 12345".to_owned())),
+            ("MATH 12345", code("MATH", "12345")),
+            ("Calculus 2", CourseRef::Words("Calculus 2".to_owned())),
         ];
         for (input, expected) in cases {
             expect_that!(CourseRef::parse(input).ok(), some(eq(&expected)), "{input}");
