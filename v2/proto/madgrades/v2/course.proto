@@ -469,7 +469,8 @@ message SearchCoursesRequest {
   string filter = 4 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the matching courses: `number`, or `number desc`. The
-  // default is best match first.
+  // default is best match first. Either way, courses that match every word
+  // of the query come before those that match only some.
   string order_by = 5 [(google.api.field_behavior) = OPTIONAL];
 }
 

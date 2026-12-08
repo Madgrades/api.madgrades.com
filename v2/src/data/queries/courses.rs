@@ -354,6 +354,19 @@ mod tests {
             (vec![], Some(0))
         );
         assert_eq!(search_numbers(" &! ", 0, "", "").await, (vec![], Some(0)));
+        // Sorted, the courses that match every word still come first.
+        assert_eq!(
+            search_numbers("intro cs", 0, "number", "").await,
+            (
+                vec![
+                    "252".to_owned(),
+                    "540".to_owned(),
+                    "300".to_owned(),
+                    "400".to_owned()
+                ],
+                Some(4)
+            )
+        );
     }
 
     #[gtest]

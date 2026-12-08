@@ -84,6 +84,11 @@ impl ListRequest {
         })
     }
 
+    /// Whether the request has a `filter`.
+    pub(crate) fn is_filtered(&self) -> bool {
+        !self.filter.is_empty()
+    }
+
     /// Whether the request has an `order_by`.
     pub(crate) fn is_ordered(&self) -> bool {
         !self.order_by.is_empty()
@@ -312,6 +317,8 @@ impl Paging {
 #[derive(Clone)]
 pub(crate) struct Plan {
     conditions: Vec<(&'static str, Vec<Value>)>,
+    first: Option<(&'static str, Value)>,
+    count_select: Option<&'static str>,
     order: String,
     paging: Paging,
 }
@@ -335,6 +342,8 @@ impl Plan {
         };
         let mut plan = Self {
             conditions: Vec::new(),
+            first: None,
+            count_select: None,
             order: order_sql(order_by, order, id)?,
             paging: request.paging,
         };
@@ -371,6 +380,20 @@ impl Plan {
         self
     }
 
+    /// Sorts the rows that meet `condition`, with one `?` where `value` is
+    /// bound, before the others, each group in the plan's order.
+    pub fn first(mut self, condition: &'static str, value: impl Into<Value>) -> Self {
+        self.first = Some((condition, value.into()));
+        self
+    }
+
+    /// Counts the matching rows with `select` in place of the page's, one
+    /// that reads less but matches the same rows under the plan's conditions.
+    pub fn counting_from(mut self, select: &'static str) -> Self {
+        self.count_select = Some(select);
+        self
+    }
+
     /// Runs `select`, a query to which the plan adds its `WHERE`, `ORDER BY`,
     /// `LIMIT` and `OFFSET`, reading each row as a `T`, and counts the rows
     /// that match. The SQL is `select`, the plan's conditions and its order,
@@ -380,7 +403,7 @@ impl Plan {
         T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
     {
         let mut count = QueryBuilder::<Sqlite>::new("SELECT count(*) FROM (");
-        count.push(select);
+        count.push(self.count_select.unwrap_or(select));
         self.push_where(&mut count);
         count.push(")");
         let total_size: i64 = count.build_query_scalar().fetch_one(db.pool()).await?;
@@ -389,8 +412,14 @@ impl Plan {
         let mut query = QueryBuilder::<Sqlite>::new(select);
         self.push_where(&mut query);
         // One more than the page shows whether there's a next page.
+        query.push(" ORDER BY ");
+        if let Some((condition, value)) = &self.first {
+            let (before, after) = condition.split_once('?').unwrap_or((condition, ""));
+            query.push("(").push(before);
+            push_value(&mut query, value);
+            query.push(after).push(") DESC, ");
+        }
         query
-            .push(" ORDER BY ")
             .push(&self.order)
             .push(" LIMIT ")
             .push_bind(to_i64(limit.saturating_add(1)))
@@ -415,15 +444,19 @@ impl Plan {
                     query.push(" OR ");
                 }
                 query.push(before);
-                match value {
-                    Value::Text(text) => query.push_bind(text.clone()),
-                    Value::Integer(integer) => query.push_bind(*integer),
-                };
+                push_value(query, value);
                 query.push(after);
             }
             query.push(")");
         }
     }
+}
+
+fn push_value(query: &mut QueryBuilder<Sqlite>, value: &Value) {
+    match value {
+        Value::Text(text) => query.push_bind(text.clone()),
+        Value::Integer(integer) => query.push_bind(*integer),
+    };
 }
 
 fn to_i64(n: usize) -> i64 {

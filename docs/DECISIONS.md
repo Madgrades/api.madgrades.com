@@ -186,3 +186,11 @@ a new entry, not an edit.
   Sign out), as developer portals usually have, built on `<details>` so it
   needs no script. The only script is the Copy button's, a same-origin file,
   so the CSP adds `script-src 'self'` and still allows no inline script.
+- **Course search ranks courses that match every word first** (2026-12-08).
+  Searching ORs the query's words, so popular courses that match one word
+  ("math") outranked the one that matches all of them ("math 222"). v2 now
+  runs the query with AND, then fills the rest with the OR query's results,
+  each ranked by BM25 and popularity as before. Two FTS5 queries cost about
+  half a millisecond more than one on the 2026-12-07 release ("comp sci
+  577" about 6.5 ms). course-db's `Search` still ORs; its ranking tests pass
+  unchanged here. #172.
