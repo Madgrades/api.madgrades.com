@@ -61,7 +61,7 @@ export MADGRADES_COOKIE_KEY="$(openssl rand -base64 64 | tr -d '\n')"
 cargo run
 ```
 
-Open `http://localhost:8080`, not `127.0.0.1`, and sign in. The session cookie is `Secure`, which Chrome and Firefox allow over plain HTTP only on `localhost`. Then make a token on the page and use it with [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/):
+Open `http://localhost:8080`, not `127.0.0.1`, and sign in. The session cookie is `Secure`, which Chrome and Firefox allow over plain HTTP only on `localhost`. Then make a token at `/account/tokens` and use it with [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/):
 
 ```sh
 buf curl --protocol grpcweb --header "Authorization: Bearer mg_..." \
@@ -115,7 +115,7 @@ Then import them:
 cargo run -- import-v1 --users users.csv --identities identities.csv
 ```
 
-It backs `api.sqlite` up first if the configuration has `backups`, imports everything in one transaction, and prints what it did. Each user with a `github` identity becomes the account for that GitHub user, and their v1 token keeps working, stored as its hash like any other. Users without a GitHub identity are skipped. Running it again updates the accounts rather than duplicating them, takes a token changed on v1 since, and never replaces a token made on v2 or the name and email of someone who has signed in to v2.
+It backs `api.sqlite` up first if the configuration has `backups`, imports everything in one transaction, and prints what it did. Each user with a `github` identity becomes the account for that GitHub user, and their v1 token keeps working, stored as its hash like any other. Users without a GitHub identity are skipped. Running it again updates the accounts rather than duplicating them, takes a token changed on v1 since, deletes one v1 no longer has, and never touches a token made on v2 or the name and email of someone who has signed in to v2. An account whose owner has regenerated or deleted their v1 token on v2 and has other tokens doesn't get it back.
 
 The exports have v1's tokens and people's emails in plain text, so delete them after the import.
 

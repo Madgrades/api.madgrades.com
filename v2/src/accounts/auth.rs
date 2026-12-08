@@ -70,6 +70,7 @@ pub async fn require_token(
                 let message = format!("The site key works only from {origin}.");
                 return grpc_error(&headers, Code::PermissionDenied, &message);
             }
+            state.accounts.last_used.record(caller.token);
             request.extensions_mut().insert(caller.account);
             request.extensions_mut().insert(caller);
             next.run(request).await

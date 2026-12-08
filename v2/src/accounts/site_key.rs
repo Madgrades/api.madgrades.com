@@ -97,7 +97,7 @@ impl Error for InvalidOrigin {}
 /// Returns an error if the random number generator or the database fails.
 pub async fn create(db: &ApiDb, origin: &Origin) -> Result<Token, Box<dyn Error + Send + Sync>> {
     let token = Token::generate()?;
-    store::upsert_site(db.pool(), origin, &token.hash()).await?;
+    store::upsert_site(db.pool(), origin, &token).await?;
     Ok(token)
 }
 

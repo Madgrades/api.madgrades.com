@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT p.github_id, p.github_login AS \"github_login!\", p.name, p.email,\n               t.created_at AS \"token_created_at?\", a.created_at\n           FROM accounts a\n           JOIN personal_accounts p ON p.account_id = a.id\n           LEFT JOIN tokens t ON t.account_id = a.id\n           WHERE a.id = ?1 AND p.github_login IS NOT NULL",
+  "query": "SELECT p.github_id, p.github_login AS \"github_login!\", p.name, p.email,\n               a.rate_burst AS \"rate_burst: NonZeroU32\",\n               a.rate_per_second AS \"rate_per_second: NonZeroU32\", a.created_at\n           FROM accounts a\n           JOIN personal_accounts p ON p.account_id = a.id\n           WHERE a.id = ?1 AND p.github_login IS NOT NULL",
   "describe": {
     "columns": [
       {
@@ -48,19 +48,30 @@
         }
       },
       {
-        "name": "token_created_at?",
+        "name": "rate_burst: NonZeroU32",
         "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "tokens",
-            "name": "created_at"
+            "table": "accounts",
+            "name": "rate_burst"
+          }
+        }
+      },
+      {
+        "name": "rate_per_second: NonZeroU32",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "rate_per_second"
           }
         }
       },
       {
         "name": "created_at",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -78,9 +89,10 @@
       true,
       true,
       true,
-      true,
+      false,
+      false,
       false
     ]
   },
-  "hash": "6fcd7f943c33f5cb01d5a295d45b32ef1e2b841d28e7baefd9c549e9c1602512"
+  "hash": "1e3a14774a92b3b343fe0fab2e06c95da57bdc9f15c4114ec29458b648bb08f4"
 }

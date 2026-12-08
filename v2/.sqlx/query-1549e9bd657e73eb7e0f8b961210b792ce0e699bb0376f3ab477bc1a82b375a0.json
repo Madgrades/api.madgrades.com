@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT hash FROM tokens",
+  "query": "SELECT hash FROM api_tokens",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Blob",
         "origin": {
           "Table": {
-            "table": "tokens",
+            "table": "api_tokens",
             "name": "hash"
           }
         }
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "cbf4a1c2a32cf97f5f463e0b8ff305c8991328b4b7f89e7b39778f7d40262a91"
+  "hash": "1549e9bd657e73eb7e0f8b961210b792ce0e699bb0376f3ab477bc1a82b375a0"
 }

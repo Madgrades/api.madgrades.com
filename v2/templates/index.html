@@ -11,64 +11,43 @@
   <a href="https://buf.build/docs/reference/cli/buf/curl/"><code>buf curl</code></a>
   and <code>grpcurl</code> can call it without the <code>.proto</code> files.
 </p>
-<p>
-  The <a href="/docs">docs</a> list every resource and method, with example
-  requests and responses.
-</p>
 
-<h2>Tokens</h2>
-<p>
-  Every call needs an API token, sent as <code>authorization</code>
-  metadata:
-</p>
+<h2>Quickstart</h2>
+<ol>
+  <li>
+    {%- match nav %}
+    {%- when Nav::SignedIn { .. } %}
+    Make a token on <a href="/account/tokens">your tokens page</a>.
+    {%- when Nav::SignInOff %}
+    Get an API token. Sign-in isn't set up on this server, so it can't make them.
+    {%- else %}
+    <a href="/auth/github">Sign in with GitHub</a> and make a token. It's free.
+    {%- endmatch %}
+  </li>
+  <li>
+    Send it as <code>authorization</code> metadata with every call:
 <pre><code>buf curl --protocol grpcweb \
   --header "Authorization: Bearer $MADGRADES_TOKEN" \
   --data '{"query": "comp sci 577"}' \
   {{ base_url }}/madgrades.v2.CourseService/SearchCourses</code></pre>
+  </li>
+  <li>
+    Read the <a href="/docs">docs</a>, which list every resource and method,
+    with example requests and responses.
+  </li>
+</ol>
 
-{% if let Some(account) = account %}
-<section aria-labelledby="account-heading">
-  <h2 id="account-heading">Your token</h2>
-  <p class="muted">
-    Signed in with GitHub as <strong>{{ account.github_login }}</strong>.
-  </p>
-
-  {% if let Some(token) = new_token %}
-  <div class="notice" role="status">
-    <p><strong>Here's your new token.</strong> Copy it now: it won't be shown again.</p>
-    <code class="token" aria-label="Your new API token">{{ token }}</code>
-  </div>
-  <p>Any token you had before has stopped working.</p>
-  {% else if let Some(date) = token_date() %}
-  <p>
-    You made a token on {{ date }}. It's only shown once, so if you've lost it,
-    make a new one. The old one stops working when you do.
-  </p>
-  {% else %}
-  <p>You don't have a token yet.</p>
-  {% endif %}
-
-  <form method="post" action="/account/token">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button class="button" type="submit">
-      {%- if account.token_created_at.is_some() %}Make a new token{% else %}Make a token{% endif -%}
-    </button>
-  </form>
-
-  <form method="post" action="/auth/sign-out">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <p><button class="link-button" type="submit">Sign out</button></p>
-  </form>
-</section>
-{% else if sign_in %}
-<p>Sign in with GitHub to get one. It's free.</p>
-<p><a class="button" href="/auth/github">Sign in with GitHub</a></p>
-{% else %}
-<p class="notice">Sign-in isn't set up on this server, so it can't make tokens.</p>
-{% endif %}
-
-<p class="muted">
-  Tokens from the first version of the API work only with <code>/v1</code>. For
-  this version, sign in here to make a new one.
+<h2>Tokens from v1</h2>
+<p>
+  Tokens from the first version of the API were carried over: they work with
+  both <code>/v1</code> and this version. Sign in with the same GitHub account
+  to see yours, give it a new value or delete it.
 </p>
+
+<h2>Links</h2>
+<ul>
+  <li><a href="/docs">API reference</a></li>
+  <li><a href="https://madgrades.com">madgrades.com</a>, the site built on it</li>
+  <li><a href="https://github.com/Madgrades/api.madgrades.com">The source and issues on GitHub</a></li>
+</ul>
 {% endblock %}

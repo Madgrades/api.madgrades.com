@@ -44,7 +44,8 @@ today:
   into `data`'s `ListRequest` and `SearchRequest`), reads the current
   `course-db.sqlite` through the response cache, and converts the rows to
   wire messages; `services::status` maps errors to gRPC codes.
-- `accounts/`: sign-in pages, tokens, the token check, site keys, the v1
+- `accounts/`: the pages (landing, account, tokens, sign-in), tokens and
+  when they were last used, the token check, site keys, the v1
   import.
 - `limits`: the rate limiter, a layer over the router.
 - `data/`: `course-db.sqlite`: opening, updates, queries and search. The
@@ -69,7 +70,7 @@ course data, owned by course-db and replaced by new releases, and
 | Concept | Table | Server type | Wire message |
 | --- | --- | --- | --- |
 | Account | `accounts`, with `personal_accounts` or `site_accounts` | `accounts::Account` (signed in), `accounts::Caller` (by token) | none, pages only |
-| Token | `tokens`, the hash only | `accounts::Token` (new), `accounts::TokenSource` | none |
+| Token | `api_tokens`, the hash and a 4-character hint | `accounts::Token` (a new value), `accounts::ApiToken` (as listed), `accounts::TokenName`, `accounts::TokenId` | none, pages only |
 | Course, offering, subject, instructor, term, grades | course-db's tables | `data::queries` types (`courses::Course`, `offerings::Offering`, `grades::CourseGrades`, ...) | `madgrades.v2.*` messages, converted in `services/` |
 | Resource name | none | `services::names` (`CourseName`, `CourseOfferingName`, `CourseParent`, ...) | the requests' `name`, `parent` and `names` strings |
 | List and search request | none | `data::queries::ListRequest`, `data::search::SearchRequest` | `page_size`, `page_token`, `order_by`, `filter`, `query` |

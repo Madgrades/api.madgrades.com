@@ -14,6 +14,7 @@
       --border: #d4d4d8;
       --accent: #b00020;
       --accent-text: #fff;
+      --danger: #9f1239;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -24,6 +25,7 @@
         --border: #3f3f46;
         --accent: #f87171;
         --accent-text: #18181b;
+        --danger: #fb7185;
       }
     }
     * { box-sizing: border-box; }
@@ -36,8 +38,13 @@
     header, main, footer { max-width: 42rem; margin: 0 auto; padding: 0 1rem; }
     header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1.5rem; }
     header a { color: var(--text); font-weight: 600; text-decoration: none; }
-    nav { display: flex; gap: 1rem; }
+    nav { display: flex; align-items: center; gap: 1rem; }
     nav a { font-weight: 400; color: var(--muted); }
+    nav a:hover, nav a[aria-current] { color: var(--text); }
+    nav .account { display: inline-flex; align-items: center; gap: 0.5rem; }
+    .avatar { border-radius: 50%; background: var(--surface); }
+    nav .avatar { width: 1.75rem; height: 1.75rem; }
+    nav .button { color: var(--accent-text); font-weight: 600; padding: 0.35rem 0.75rem; }
     h1 { font-size: 2rem; line-height: 1.2; margin: 2.5rem 0 1rem; }
     h2 { font-size: 1.25rem; margin: 2.5rem 0 0.5rem; }
     a { color: var(--accent); }
@@ -53,6 +60,7 @@
     }
     .token { display: block; word-break: break-all; user-select: all; }
     .muted { color: var(--muted); }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .button {
       display: inline-block;
       font: inherit;
@@ -80,7 +88,64 @@
       padding: 0.75rem 1rem;
       margin: 1rem 0;
     }
+    .notice.error { border-left-color: var(--muted); }
+    .subnav { display: flex; gap: 1rem; margin: 0 0 1.5rem; padding: 0; list-style: none; border-bottom: 1px solid var(--border); }
+    .subnav a { display: inline-block; padding: 0.25rem 0 0.5rem; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; }
+    .subnav a[aria-current] { color: var(--text); border-bottom-color: var(--accent); }
+    .profile { display: flex; align-items: center; gap: 1rem; margin: 2rem 0 1rem; }
+    .profile .avatar { width: 4rem; height: 4rem; }
+    .profile h1 { margin: 0; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1.5rem; }
+    dt { color: var(--muted); }
+    dd { margin: 0; overflow-wrap: anywhere; }
+    table { width: 100%; border-collapse: collapse; margin: 1rem 0; }
+    th, td { text-align: left; vertical-align: top; padding: 0.6rem 0.5rem 0.6rem 0; border-bottom: 1px solid var(--border); }
+    th { font-size: 0.85rem; font-weight: 600; color: var(--muted); }
+    td.name { overflow-wrap: break-word; }
+    td.name strong { display: block; }
+    td code, td.date { white-space: nowrap; }
+    details { position: relative; }
+    details summary { color: var(--accent); cursor: pointer; white-space: nowrap; }
+    details form {
+      position: absolute;
+      right: 0;
+      z-index: 1;
+      width: 17rem;
+      margin-top: 0.5rem;
+      padding: 0.75rem 1rem;
+      background: var(--background);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      box-shadow: 0 4px 16px rgb(0 0 0 / 0.15);
+    }
+    details p { margin: 0.25rem 0 0.5rem; font-size: 0.9rem; color: var(--muted); }
+    .actions { display: flex; gap: 1rem; justify-content: flex-end; }
+    .danger { background: var(--danger); color: var(--accent-text); }
+    label { display: block; font-weight: 600; margin-bottom: 0.25rem; }
+    input[type=text] {
+      font: inherit;
+      color: var(--text);
+      background: var(--background);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.45rem 0.6rem;
+      width: 100%;
+      max-width: 24rem;
+    }
+    .field { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
+    @media (max-width: 36rem) {
+      header { flex-wrap: wrap; }
+      thead { display: none; }
+      table, tbody, tr, td { display: block; }
+      tr { border-bottom: 1px solid var(--border); padding: 0.5rem 0; }
+      td { border: 0; padding: 0.15rem 0; }
+      .actions { flex-wrap: wrap; justify-content: flex-start; }
+      details { position: static; }
+      details form { position: static; width: auto; box-shadow: none; }
+      td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+    }
     footer { margin-top: 4rem; padding-bottom: 2rem; color: var(--muted); font-size: 0.9rem; }
+    footer nav { flex-wrap: wrap; }
   </style>
 </head>
 <body>
@@ -88,14 +153,25 @@
     <a href="/">Madgrades API</a>
     <nav aria-label="Main">
       <a href="/docs">Docs</a>
-      <a href="https://madgrades.com">Madgrades</a>
-      <a href="https://github.com/Madgrades/api.madgrades.com">GitHub</a>
+      {%- match nav %}
+      {%- when Nav::SignedIn { login, avatar } %}
+      <a class="account" href="/account"><img class="avatar" src="{{ avatar }}" alt="" width="28" height="28">Account <span class="muted">{{ login }}</span></a>
+      {%- when Nav::SignedOut %}
+      <a class="button" href="/auth/github">Sign in with GitHub</a>
+      {%- when Nav::SignInOff %}
+      {%- when Nav::Unknown %}
+      <a href="/account">Account</a>
+      {%- endmatch %}
     </nav>
   </header>
   <main>
     {% block content %}{% endblock %}
   </main>
   <footer>
+    <nav aria-label="More">
+      <a href="https://madgrades.com">madgrades.com</a>
+      <a href="https://github.com/Madgrades/api.madgrades.com">Source on GitHub</a>
+    </nav>
     <p>Madgrades isn't affiliated with the University of Wisconsin–Madison.</p>
   </footer>
 </body>

@@ -33,7 +33,10 @@ body {
   font: 16px/1.5 system-ui, sans-serif;
 }
 a { color: var(--accent); }
+header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 header a { color: inherit; text-decoration: none; font-weight: 600; }
+header nav { display: flex; gap: 1rem; }
+header nav a { font-weight: 400; color: var(--muted); }
 h1, h2, h3 { line-height: 1.25; }
 h2 { margin-top: 2.5rem; padding-bottom: 0.25rem; border-bottom: 1px solid var(--border); }
 h3 { margin-top: 2rem; }
@@ -50,7 +53,10 @@ td p:last-child { margin-bottom: 0; }
 </style>
 </head>
 <body>
-<header><a href="/docs">Madgrades API</a></header>
+<header>
+<a href="/">Madgrades API</a>
+<nav aria-label="Main"><a href="/docs" aria-current="page">Docs</a><a href="/account">Account</a></nav>
+</header>
 <main>
 {% block content %}{% endblock %}
 </main>

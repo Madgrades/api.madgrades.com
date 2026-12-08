@@ -173,7 +173,8 @@ fn request_host(request: &Request) -> Option<String> {
 
 /// Serves the API on `listener` until `shutdown` completes, then waits for
 /// requests in flight to finish. Meanwhile it gets the course data and keeps
-/// it up to date, backs `api.sqlite` up, and drops idle rate limit buckets.
+/// it up to date, backs `api.sqlite` up, drops idle rate limit buckets and
+/// records when tokens were last used.
 /// Until it has the course data, the services answer `UNAVAILABLE`.
 ///
 /// Each connection is HTTP/1.1 or HTTP/2, which gRPC needs, as the client
@@ -192,6 +193,8 @@ pub async fn serve(
     let updates = tokio::spawn(state.updater.clone().run(state.course_db.clone()));
     let backups = tokio::spawn(state.accounts.db().clone().run_backups());
     let limits = tokio::spawn(Arc::clone(&state.limits).run());
+    let last_used = tokio::spawn(state.accounts.clone().run_last_used());
+    let accounts = state.accounts.clone();
     let served = axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<SocketAddr>(),
@@ -201,6 +204,10 @@ pub async fn serve(
     updates.abort();
     backups.abort();
     limits.abort();
+    last_used.abort();
+    if let Err(error) = accounts.flush_last_used().await {
+        tracing::error!(%error, "failed to record when tokens were last used");
+    }
     served
 }
 

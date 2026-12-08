@@ -108,11 +108,13 @@ impl Key {
                 account,
                 kind: Kind::Personal,
                 limit,
+                ..
             }) => (Self::Account(*account), *limit),
             Some(Caller {
                 account,
                 kind: Kind::Site { .. },
                 limit,
+                ..
             }) => (Self::Address(*account, network), *limit),
             None if accounts::is_sign_in(path) => (Self::SignIn(network), Limit::SIGN_IN),
             None => (Self::Anonymous(network), Limit::ANONYMOUS),
@@ -404,11 +406,12 @@ mod tests {
     use governor::clock::FakeRelativeClock;
 
     use super::*;
-    use crate::accounts::site_key::Origin;
+    use crate::accounts::{TokenId, site_key::Origin};
 
     fn personal(id: u128, burst: u32, per_second: u32) -> Caller {
         Caller {
             account: account(id),
+            token: TokenId::from(uuid::Uuid::from_u128(id)),
             kind: Kind::Personal,
             limit: Limit {
                 burst: NonZeroU32::new(burst).unwrap(),
@@ -420,6 +423,7 @@ mod tests {
     fn site(id: u128) -> Caller {
         Caller {
             account: account(id),
+            token: TokenId::from(uuid::Uuid::from_u128(id)),
             kind: Kind::Site {
                 origin: Origin::parse("https://madgrades.com").unwrap(),
             },

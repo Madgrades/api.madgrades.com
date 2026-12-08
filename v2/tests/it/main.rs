@@ -3,6 +3,7 @@
 //! links the server once and lets the behaviors share `support` as an
 //! ordinary module.
 
+mod account_pages;
 mod accounts;
 mod api;
 mod binary;

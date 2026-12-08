@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE api_tokens\n         SET hash = ?3, hint = ?4, source = 'v2', created_at = ?5, last_used_at = NULL\n         WHERE id = ?1 AND account_id = ?2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "73daad054f34a40ba73506ce7046d184b765089fa3bdc66cc2a0e21ae6566438"
+}
