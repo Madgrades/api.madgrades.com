@@ -134,3 +134,43 @@ async fn unknown_resource_is_not_found() {
     assert_eq!(content_type, "text/html; charset=utf-8");
     assert!(html.contains("<code>nothing</code>"));
 }
+
+/// The pages fit a phone through `base.html`'s narrow-screen styles, which
+/// stack `reference` tables into rows. The migration guide's rows say which
+/// cell is v1 and which v2, since stacked rows have no column headers.
+#[tokio::test]
+async fn docs_pages_are_laid_out_for_phones() {
+    for uri in [
+        "/",
+        "/docs",
+        "/docs/course",
+        "/docs/mcp",
+        "/docs/migrate-from-v1",
+    ] {
+        let (status, _, html) = get(uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        assert!(
+            html.contains(
+                r#"<meta name="viewport" content="width=device-width, initial-scale=1">"#
+            ),
+            "{uri} has no viewport"
+        );
+        assert_eq!(
+            html.matches("<table").count(),
+            html.matches(r#"<table class="reference">"#).count(),
+            "{uri} has a table without the reference class"
+        );
+    }
+    let (_, _, html) = get("/docs/migrate-from-v1").await;
+    let rows: Vec<&str> = html
+        .lines()
+        .filter(|line| line.starts_with("<tr><td"))
+        .collect();
+    assert!(rows.len() > 50);
+    for row in rows {
+        assert!(
+            row.contains(r#"data-label="v1"#) && row.contains(r#"data-label="v2"#),
+            "{row}"
+        );
+    }
+}
