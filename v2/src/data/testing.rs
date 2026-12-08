@@ -17,9 +17,14 @@ pub(crate) const VERSION: &str = "db-test";
 /// A slice of a real course-db release; see `make-course-db.py`.
 pub(crate) const SQL: &str = include_str!("../../tests/fixtures/course-db.sql");
 
-/// Writes the fixture's database to `path`.
+/// Writes the fixture's database to `path`, in one transaction: run one
+/// insert at a time, each waits for the disk, which takes seconds on a slow
+/// one.
 pub(crate) fn write(path: &Path) {
-    Connection::open(path).unwrap().execute_batch(SQL).unwrap();
+    let mut connection = Connection::open(path).unwrap();
+    let transaction = connection.transaction().unwrap();
+    transaction.execute_batch(SQL).unwrap();
+    transaction.commit().unwrap();
 }
 
 /// The fixture's database, open, with the directory that holds it.
