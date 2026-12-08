@@ -57,6 +57,27 @@ pub const MAX_WORDS: usize = 10;
 /// ranks as if it matched about twice as well as one with none.
 const POPULARITY: f64 = 0.1;
 
+/// How much a course titled exactly as the query is boosted, if it has
+/// grades in the last [`RECENT_TERMS`]: it ranks as if it matched this many
+/// times as well. BM25 counts a row's length across every column, so a
+/// cross-listed course's long subjects column pulls its title match down,
+/// and without this "machine learning" ranks PHYSICS 361 Machine Learning in
+/// Physics above COMP SCI 760 Machine Learning.
+const EXACT_TITLE: f64 = 4.0;
+
+/// How recent a course's grades must be for [`EXACT_TITLE`], in term codes
+/// before the latest graded term: two years, at 10 a year. A course last
+/// taught long ago isn't boosted, so "operations management" still finds
+/// O T M 300 Operations and Supply Chain Management, not O T M 750
+/// Operations Management, last graded in 2005.
+const RECENT_TERMS: i64 = 20;
+
+/// The characters a course title's [`exact_title`] comparison ignores, with
+/// letter case: those course-db's titles have between their words.
+const TITLE_PUNCTUATION: &[char] = &[
+    ' ', '-', ':', '&', ',', '/', '(', ')', '.', '\'', '"', '?', ';', '+', '~', '@', '!', '\u{ad}',
+];
+
 /// A search table, ranked by BM25 with each indexed column's weights, and
 /// boosted by how many graded students its `grades` table counts.
 struct Index {
@@ -344,7 +365,12 @@ pub(crate) async fn courses<T>(
 where
     T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
 {
-    let rank = COURSES.rank();
+    let vocabulary = db.vocabularies().get(db.pool(), COURSES.table).await?;
+    let rank = format!(
+        "{} * {}",
+        COURSES.rank(),
+        exact_title(&request.query, &vocabulary)
+    );
     let relevance = [("relevance", rank.as_str())];
     let plan = if request.list.is_ordered() {
         Plan::new(&request.list, order, filters, "", "s.course_id")?
@@ -372,7 +398,6 @@ where
             total_size: Some(0),
         });
     }
-    let vocabulary = db.vocabularies().get(db.pool(), COURSES.table).await?;
     let matches = Match::new(&request.query, &vocabulary);
     // The results are the parts' in order: courses that match every word
     // first, then every word with typos, then some words, then some with
@@ -401,6 +426,35 @@ where
         total_size: Some(i64::try_from(total).unwrap_or(i64::MAX)),
         ..paging.page(items)
     })
+}
+
+/// An SQL factor of a course's rank, for a query that joins its course as
+/// `c`: [`EXACT_TITLE`] when its title, the full title if it has one, is
+/// `query`'s words, misspelled ones as [`Query::corrected`] corrects them,
+/// and it has grades in the last [`RECENT_TERMS`], and 1 otherwise. Case, spaces and [`TITLE_PUNCTUATION`] don't count, so
+/// "gender & women's studies 103" is still a title's words.
+fn exact_title(query: &Query, vocabulary: &Vocabulary) -> String {
+    let words = query
+        .corrected(vocabulary)
+        .unwrap_or_else(|| query.words.join(" "));
+    // Query words are only letters and numbers, so they're safe in an SQL
+    // string; quotes are doubled anyway.
+    let key: String = words
+        .chars()
+        .filter(|c| !TITLE_PUNCTUATION.contains(c))
+        .collect::<String>()
+        .replace('\'', "''");
+    let mut title = "lower(coalesce(c.full_title, c.title, ''))".to_owned();
+    for c in TITLE_PUNCTUATION {
+        let c = c.to_string().replace('\'', "''");
+        title = format!("replace({title}, '{c}', '')");
+    }
+    format!(
+        "(CASE WHEN {title} = '{key}' AND \
+         (SELECT max(term_code) FROM mv_course_terms t WHERE t.course_id = c.course_id) >= \
+         (SELECT max(term_code) FROM mv_subject_terms) - {RECENT_TERMS} \
+         THEN {EXACT_TITLE} ELSE 1 END)"
+    )
 }
 
 /// The course search `request`'s query with its typos corrected, as

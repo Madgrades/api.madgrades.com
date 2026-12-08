@@ -26,9 +26,9 @@ Stat 371,371,Introductory Applied Statistics for the Life Sciences
 Linear Algebra,341,Linear Algebra
 Comp Sci 300,300,Programming II
 CS 200,200,Programming I
-Programming I,220,Data Sci Programming I
+Programming I,200,Programming I
 CS 400,400,Programming III
-Machine Learning,451,Machine Learning
+Machine Learning,760,Machine Learning
 Introduction to Artificial Intelligence,540,Introduction to Artificial Intelligence
 Anatomy 337,337,Human Anatomy
 Comp Sci 354,354,Machine Organization and Programming
@@ -37,8 +37,8 @@ Introduction to Speech Composition,100,Introduction to Speech Composition
 Introduction to College Composition,100,Introduction to College Composition
 Journalism 201,201,Introduction to Mass Communication
 Weather and Climate,100,Weather and Climate
-Gender & Women's Studies 103,103,Gender Women Bodies and
-Soc 134,134,Soc of Race & Ethnicity in US
+Gender & Women's Studies 103,103,"Gender, Women, Bodies, and Health"
+Soc 134,134,Sociology of Race & Ethnicity in the United States
 Marriage and Family,120,Marriage and Family
 Political Science 104,104,Introduction to American Politics and Government
 Intro to American Politics,104,Introduction to American Politics and Government
@@ -55,7 +55,7 @@ First Semester French,101,First Semester French
 First Semester Italian,101,First Semester Italian
 First Semester Chinese,101,First Semester Chinese
 First Semester Japanese,103,First Semester Japanese
-African American Studies,271,Selected Topics in African American Culture
+African American Studies,231,Introduction to African American History
 Folklore,100,Introduction to Folklore
 Astron 103,103,"The Evolving Universe: Stars, Galaxies, and Cosmology"
 Art History 202,202,History of Western Art II: From Renaissance to Contemporary
@@ -66,9 +66,9 @@ Accounting 100,100,Introductory Financial Accounting
 Business Law,301,Business Law
 Real Estate 306,306,The Real Estate Process
 Managing Organizations,300,Managing Organizations
-Operations Management,300,Operations & Supply Chain Mgmt
+Operations Management,300,Operations and Supply Chain Management
 Consumer Science,657,Consumer Behavior
-Personal Finance,275,Intro to Personal Fin Planning
+Personal Finance,275,Introduction to Personal Financial Planning
 Nutritional Sciences 132,132,Nutrition Today
 Music 113,113,Music in Performance
 Varsity Band,42,Varsity Band
@@ -85,7 +85,7 @@ Television Industries,351,Television Industries
 World Regions in Global Context,340,World Regions in Global Context
 Statics,201,Statics
 Thermodynamics,361,Thermodynamics
-Manufacturing: Polymers,310,Manufacturing: Polymers
+Polymer Processing,310,Manufacturing: Polymer Processing and Engineering
 Global Change: Atmospheric Issues,171,Global Change: Atmospheric Issues and Problems
 Scand St 101,101,First Semester Norwegian
 Forests of the World,100,Forests of the World
