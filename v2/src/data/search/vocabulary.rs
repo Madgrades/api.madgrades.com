@@ -1,0 +1,214 @@
+//! A search table's vocabulary, the words it indexes with how many rows have
+//! each, as an [`fst::Map`], to find the words a few typos from a query's
+//! word without comparing it to every word: a Levenshtein automaton walks
+//! the map and visits only the prefixes that can still end within the
+//! distance, as Meilisearch and tantivy look up typos.
+
+use fst::{IntoStreamer as _, Map, Streamer as _, automaton::Levenshtein};
+
+/// The fewest letters a word has for its typos to be matched. Shorter words
+/// are mostly abbreviations ("cs", "ece"), whose one-letter variants are
+/// other abbreviations rather than typos.
+pub const MIN_TYPO_LETTERS: usize = 4;
+
+/// The fewest letters a word has for two typos to be matched; shorter words
+/// match one.
+pub const TWO_TYPO_LETTERS: usize = 6;
+
+/// The most typo matches a word expands to, the most common first, so a
+/// query's FTS5 terms stay few.
+pub const MAX_TYPO_MATCHES: usize = 4;
+
+/// An indexed word near a query's word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Near {
+    /// The indexed word.
+    pub word: String,
+    /// How many typos apart they are: letters added, removed or changed, or
+    /// two neighbors swapped (the Damerau-Levenshtein distance, without
+    /// editing a letter twice).
+    pub typos: usize,
+    /// How many rows have the indexed word.
+    pub rows: u64,
+}
+
+/// A search table's words, with how many rows have each.
+pub struct Vocabulary(Map<Vec<u8>>);
+
+impl Vocabulary {
+    /// The vocabulary of `words`, each with how many rows have it, in any
+    /// order. A repeated word keeps its first count.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the map can't be built, which only a bug can
+    /// cause, since the words are sorted and deduplicated first.
+    pub fn new(mut words: Vec<(String, u64)>) -> Result<Self, fst::Error> {
+        words.sort_by(|a, b| a.0.cmp(&b.0));
+        words.dedup_by(|a, b| a.0 == b.0);
+        Ok(Self(Map::from_iter(words)?))
+    }
+
+    /// Whether an indexed word is `word` or, if `prefix`, starts with it.
+    pub fn has(&self, word: &str, prefix: bool) -> bool {
+        if !prefix {
+            return self.0.contains_key(word);
+        }
+        let mut stream = self.0.range().ge(word).into_stream();
+        stream
+            .next()
+            .is_some_and(|(found, _)| found.starts_with(word.as_bytes()))
+    }
+
+    /// The indexed words one typo from `word`, or for a word of
+    /// [`TWO_TYPO_LETTERS`] or more, two, fewest typos first: words two
+    /// typos away only when none is one away. The most common come first,
+    /// at most [`MAX_TYPO_MATCHES`]. Numbers and words under
+    /// [`MIN_TYPO_LETTERS`] letters have none, nor does a word too long for
+    /// the automaton.
+    pub fn near(&self, word: &str) -> Vec<Near> {
+        let letters = word.chars().count();
+        if letters < MIN_TYPO_LETTERS || word.chars().all(char::is_numeric) {
+            return Vec::new();
+        }
+        let max = if letters >= TWO_TYPO_LETTERS { 2 } else { 1 };
+        // Two swapped letters are two Levenshtein edits, so the automaton
+        // allows 2 and the exact distance decides.
+        let Ok(automaton) = Levenshtein::new(word, 2) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        let mut stream = self.0.search(automaton).into_stream();
+        while let Some((candidate, rows)) = stream.next() {
+            let Ok(candidate) = std::str::from_utf8(candidate) else {
+                continue;
+            };
+            let typos = typos_apart(word, candidate);
+            if (1..=max).contains(&typos) {
+                found.push(Near {
+                    word: candidate.to_owned(),
+                    typos,
+                    rows,
+                });
+            }
+        }
+        let fewest = found.iter().map(|n| n.typos).min().unwrap_or(0);
+        found.retain(|n| n.typos == fewest);
+        found.sort_by(|a, b| b.rows.cmp(&a.rows).then_with(|| a.word.cmp(&b.word)));
+        found.truncate(MAX_TYPO_MATCHES);
+        found
+    }
+}
+
+/// How many typos apart `a` and `b` are: letters added, removed or changed,
+/// or two neighbors swapped, each letter edited once (the optimal string
+/// alignment distance).
+pub fn typos_apart(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    // Three rows of the distance table: two back, one back and this one.
+    let mut before: Vec<usize> = Vec::new();
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut row = vec![i; b.len() + 1];
+        for j in 1..=b.len() {
+            let changed = usize::from(a[i - 1] != b[j - 1]);
+            let mut best = (previous[j] + 1)
+                .min(row[j - 1] + 1)
+                .min(previous[j - 1] + changed);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(before[j - 2] + 1);
+            }
+            row[j] = best;
+        }
+        before = std::mem::replace(&mut previous, row);
+    }
+    previous[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+
+    use super::*;
+
+    fn vocabulary(words: &[(&str, u64)]) -> Vocabulary {
+        Vocabulary::new(words.iter().map(|&(w, n)| (w.to_owned(), n)).collect()).unwrap()
+    }
+
+    fn near(vocabulary: &Vocabulary, word: &str) -> Vec<String> {
+        vocabulary.near(word).into_iter().map(|n| n.word).collect()
+    }
+
+    #[gtest]
+    fn finds_each_kind_of_typo() {
+        let v = vocabulary(&[
+            ("calculus", 50),
+            ("calculi", 2),
+            ("theatre", 100),
+            ("physics", 9),
+        ]);
+        // Removed, added, changed and swapped letters.
+        expect_that!(
+            near(&v, "calculs"),
+            elements_are![eq("calculus"), eq("calculi")]
+        );
+        expect_that!(near(&v, "calculuss"), elements_are![eq("calculus")]);
+        expect_that!(near(&v, "calcalus"), elements_are![eq("calculus")]);
+        expect_that!(near(&v, "calcluus"), elements_are![eq("calculus")]);
+        expect_that!(near(&v, "theatrre"), elements_are![eq("theatre")]);
+        expect_that!(near(&v, "phsyics"), elements_are![eq("physics")]);
+        // A word isn't a typo of itself.
+        expect_that!(near(&v, "calculus"), elements_are![eq("calculi")]);
+    }
+
+    #[gtest]
+    fn allows_two_typos_only_in_long_words() {
+        let v = vocabulary(&[("physics", 1), ("chem", 1)]);
+        expect_that!(near(&v, "phyzicz"), elements_are![eq("physics")]);
+        expect_that!(near(&v, "cxhm"), is_empty());
+        expect_that!(near(&v, "chme"), elements_are![eq("chem")]);
+    }
+
+    #[gtest]
+    fn prefers_fewer_typos_then_common_words() {
+        let v = vocabulary(&[
+            ("theater", 6),
+            ("theatre", 166),
+            ("theatres", 2),
+            ("other", 9),
+        ]);
+        // "theatre" and "theatres" are one typo away, the most common first;
+        // "theater" is two, so it's left out.
+        expect_that!(
+            near(&v, "theatrs"),
+            elements_are![eq("theatre"), eq("theatres")]
+        );
+        expect_that!(near(&v, "thaeter"), elements_are![eq("theater")]);
+    }
+
+    #[gtest]
+    fn never_corrects_numbers_or_short_words() {
+        let v = vocabulary(&[("1000", 1), ("100", 1), ("ces", 1), ("cs", 1)]);
+        expect_that!(near(&v, "1001"), is_empty());
+        expect_that!(near(&v, "ecs"), is_empty());
+    }
+
+    #[gtest]
+    fn tells_whether_it_has_a_word_or_prefix() {
+        let v = vocabulary(&[("calculus", 1), ("chem", 1)]);
+        expect_true!(v.has("calc", true));
+        expect_false!(v.has("calc", false));
+        expect_true!(v.has("chem", false));
+        expect_false!(v.has("chemi", true));
+    }
+
+    #[gtest]
+    fn counts_typos() {
+        expect_that!(typos_apart("calculus", "calculus"), eq(0));
+        expect_that!(typos_apart("calculs", "calculus"), eq(1));
+        expect_that!(typos_apart("calcluus", "calculus"), eq(1));
+        expect_that!(typos_apart("cslculis", "calculus"), eq(2));
+        expect_that!(typos_apart("", "abc"), eq(3));
+    }
+}

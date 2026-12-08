@@ -449,7 +449,7 @@ fn matches_a_half_typed_last_word_as_a_prefix() {
 }
 
 #[test]
-fn corrects_typos_when_a_query_finds_few_results() {
+fn matches_typos() {
     let search = Input::default()
         .offerings(&["1222,600,221,1,Calculus,600-221,"])
         .search();
@@ -458,7 +458,7 @@ fn corrects_typos_when_a_query_finds_few_results() {
 }
 
 #[test]
-fn doesnt_correct_typos_when_a_query_finds_enough_results() {
+fn ranks_typo_matches_after_exact_ones() {
     let search = Input::default()
         .offerings(&[
             "1222,448,100,1,Topics,448-100,",
@@ -470,12 +470,66 @@ fn doesnt_correct_typos_when_a_query_finds_enough_results() {
         ])
         .search();
 
-    assert!(
-        !search
-            .course_titles("topics")
-            .contains(&"Tropics".to_owned())
-    );
+    let found = search.course_titles("topics");
+    assert_eq!(found.len(), 6);
+    assert_eq!(found[5], "Tropics");
     assert_eq!(search.course_titles("tropic"), ["Tropics"]);
+}
+
+#[test]
+fn finds_a_course_with_a_typo_in_one_of_its_words() {
+    let search = Input::default()
+        .offerings(&[
+            "1222,448,100,1,Experiencing Theatre,448-100,",
+            "1222,448,120,1,Theatre and Drama,448-120,",
+            "1222,600,100,1,Calculus,600-100,",
+            "1222,266,100,1,Topics,266-100,",
+        ])
+        .grades(&["1222,600,100,001,9000,0,0,0,0,0,0"])
+        .search();
+
+    // The misspelled word ranks as the word it's closest to: the course
+    // with both words first, then the others as for the word.
+    let exact = search.courses("theatre 100");
+    assert_eq!(exact[0], "448-100");
+    assert_eq!(exact.len(), 4);
+    assert_eq!(search.courses("theatrre 100"), exact);
+    assert_eq!(search.courses("histroy 100")[0], "448-100");
+    assert_eq!(search.course_titles("calclus"), ["Calculus"]);
+}
+
+#[test]
+fn says_what_it_corrected_a_query_to() {
+    let search = Input::default()
+        .offerings(&["1222,448,100,1,Experiencing Theatre,448-100,"])
+        .search();
+    let corrected = |query: &str| {
+        search.runtime.block_on(async {
+            let vocabulary = search
+                .db
+                .vocabularies()
+                .get(search.db.pool(), COURSES.table)
+                .await
+                .unwrap();
+            Query::parse(query).unwrap().corrected(&vocabulary)
+        })
+    };
+
+    assert_eq!(corrected("theatrre 100"), Some("theatre 100".to_owned()));
+    // Words that match, as words or prefixes, and numbers stay as typed.
+    assert_eq!(corrected("theatre 100"), None);
+    assert_eq!(corrected("experienc theat"), None);
+    assert_eq!(corrected("theatre 101"), None);
+}
+
+#[test]
+fn finds_an_instructor_with_a_typo_in_their_name() {
+    let search = Input::default()
+        .instructors(&["1,JAMES JOHNSON", "2,JAMES JONES"])
+        .search();
+
+    assert_eq!(search.instructor_names("jonhson"), ["JAMES JOHNSON"]);
+    assert_eq!(search.instructor_names("james jonhson"), ["JAMES JOHNSON"]);
 }
 
 #[test]
@@ -507,17 +561,6 @@ fn finds_subjects_by_abbreviation_name_or_initials() {
     assert_eq!(search.subjects("compsci"), ["266"]);
     assert_eq!(sorted(search.subjects("computer")), ["266", "320"]);
     assert_eq!(search.subjects("cs"), ["266"]);
-}
-
-#[test]
-fn tells_words_one_typo_apart() {
-    assert!(one_typo_apart("calculs", "calculus"));
-    assert!(one_typo_apart("calculuss", "calculus"));
-    assert!(one_typo_apart("calcalus", "calculus"));
-    assert!(one_typo_apart("calcluus", "calculus"));
-    assert!(!one_typo_apart("calculus", "calculus"));
-    assert!(!one_typo_apart("calcls", "calculus"));
-    assert!(!one_typo_apart("cslculis", "calculus"));
 }
 
 #[test]

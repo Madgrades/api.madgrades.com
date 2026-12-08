@@ -97,6 +97,10 @@ jobs:
         env:
           MADGRADES_BUDGET_DB: ${{ runner.temp }}/course-db/course-db.sqlite
         run: cargo test --release --locked --lib services::budget -- --ignored --nocapture
+      - name: Find the search examples despite typos
+        env:
+          MADGRADES_BUDGET_DB: ${{ runner.temp }}/course-db/course-db.sqlite
+        run: cargo test --release --locked --lib data::search::typo_suite -- --ignored --nocapture
 
   proto:
     name: Protos

@@ -216,6 +216,20 @@ a new entry, not an edit.
   than tower-http's `CorsLayer`, which answers preflights for every path.
   #154.
 
+- **Typos matched in every search, from an `fst` vocabulary** (2026-12-08).
+  Every query word of 4 or more letters matches the indexed words one typo
+  away (two for 6 or more letters), in tiers ranked after exact matches,
+  and a word no indexed word matches is replaced by its closest match. The
+  vocabulary is FTS5's `fts5vocab`, built into an in-memory `fst` map when
+  a release opens and searched with its Levenshtein automaton, as
+  Meilisearch and tantivy look up typos. Considered: the SymSpell deletion
+  index the server had (only one typo, and only when a query found fewer
+  than 5 results), FTS5's trigram tokenizer (a second, larger index in
+  course-db's release, and trigram matches rank poorly for short words),
+  and spellfix1 (a C extension sqlx would have to load). Typo suite: 66.6%
+  of one-letter typos of the site's examples found their course first and
+  83.9% in the top 3 before; 99.2% and 99.8% after. #212.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's

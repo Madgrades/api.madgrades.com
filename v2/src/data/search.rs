@@ -9,13 +9,14 @@
 //! finds COMP SCI. A word attached to a number is split from it:
 //! "math340" is "math 340".
 //!
-//! Courses that match every word rank first, then those that match some of
-//! them; subjects and instructors must match every word.
-//!
-//! When a query finds fewer than [`FEW`] results, each word of four or more
-//! letters also matches the indexed words one typo away, a letter added,
-//! removed, changed or two swapped, which a [`TypoIndex`] finds without
-//! reading the whole vocabulary.
+//! Every word of four or more letters also matches the indexed words a typo
+//! away, a letter added, removed, changed or two neighbors swapped, or two
+//! typos for words of six or more letters; numbers never do. A [`Vocabulary`]
+//! of each search table's words finds them with a Levenshtein automaton. A
+//! match with typos ranks after every exact one, in tiers: courses that match
+//! every word as typed first, then every word with typos, then some words as
+//! typed, then some with typos, each tier best match first. Subjects and
+//! instructors must match every word, as typed and then with typos.
 //!
 //! A query has at most [`MAX_QUERY_BYTES`] and [`MAX_WORDS`] distinct words,
 //! since each word adds terms to the FTS5 query, whose cost grows faster than
@@ -25,18 +26,18 @@
 //! same SQL as its FTS5 query, so a filter narrows every match and not a page
 //! of them ([`courses`]).
 
-mod typos;
+mod tiers;
+mod vocabulary;
 
 use std::{
     collections::{HashMap, HashSet},
-    iter,
     sync::{Arc, Mutex, PoisonError},
 };
 
 use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 use tokio::task::spawn_blocking;
 
-use self::typos::TypoIndex;
+use self::{tiers::Match, vocabulary::Vocabulary};
 use super::{
     Database, Error, Result,
     queries::{
@@ -51,9 +52,6 @@ pub const MAX_QUERY_BYTES: usize = 200;
 /// The most distinct words a query can have. A course's number, subject and
 /// a few title words are well under it.
 pub const MAX_WORDS: usize = 10;
-
-/// Below this many results, a query is retried with typos corrected.
-pub const FEW: usize = 5;
 
 /// How much popularity boosts a match: a course with 10,000 graded students
 /// ranks as if it matched about twice as well as one with none.
@@ -169,19 +167,39 @@ impl Query {
     }
 }
 
-/// A query's FTS5 queries: its words' terms joined to match every word, and
-/// to match any.
-struct Match {
-    every: String,
-    any: String,
-}
+impl Query {
+    /// The query with each word that no indexed word is, or starts with when
+    /// FTS5 matches it as a prefix, replaced by the most common indexed word
+    /// fewest typos from it, or `None` when no word is replaced. It's what a
+    /// search shows it searched for: "theatrre 100" is "theatre 100".
+    pub(crate) fn corrected(&self, vocabulary: &Vocabulary) -> Option<String> {
+        let mut changed = false;
+        let words: Vec<String> = self
+            .words
+            .iter()
+            .enumerate()
+            .map(|(i, word)| {
+                if self.is_indexed(i, vocabulary) {
+                    return word.clone();
+                }
+                match vocabulary.near(word).into_iter().next() {
+                    Some(near) => {
+                        changed = true;
+                        near.word
+                    }
+                    None => word.clone(),
+                }
+            })
+            .collect();
+        changed.then(|| words.join(" "))
+    }
 
-impl Match {
-    fn new(every: Vec<String>, any: Vec<String>) -> Self {
-        Self {
-            every: join(every.into_iter(), " AND "),
-            any: join(any.into_iter(), " OR "),
-        }
+    /// Whether the `i`th word matches an indexed word as its FTS5 term
+    /// matches: whole, or as a prefix where [`term`] makes it one.
+    fn is_indexed(&self, i: usize, vocabulary: &Vocabulary) -> bool {
+        let word = &self.words[i];
+        let prefix = i == self.last || (word.chars().count() >= 3 && !is_number(word));
+        vocabulary.has(word, prefix)
     }
 }
 
@@ -240,9 +258,8 @@ impl SearchRequest {
 /// The page of results `request` asks for from `search`, such as
 /// [`subjects`]: `search::page(&request, async |q, n| search::subjects(&db, q, n).await)`.
 ///
-/// `search` gets the query and how many results to find. That's never fewer
-/// than [`FEW`], so whether a query's typos are corrected doesn't depend on
-/// the page.
+/// `search` gets the query and how many results to find, up to the end of
+/// the page and one more.
 ///
 /// # Errors
 ///
@@ -252,7 +269,7 @@ pub async fn page(
     search: impl AsyncFnOnce(&Query, usize) -> Result<Vec<String>>,
 ) -> Result<Page<String>> {
     let paging = request.paging;
-    let found = search(&request.query, paging.end().max(FEW)).await?;
+    let found = search(&request.query, paging.end()).await?;
     Ok(paging.page(found.into_iter().skip(paging.offset).collect()))
 }
 
@@ -330,57 +347,99 @@ where
     let plan = if request.list.is_filtered() {
         plan
     } else {
-        plan.counting_from("SELECT 1 FROM course_search")
+        plan.counting_from("SELECT 1 FROM course_search s")
     };
-    let plan = &plan.in_one_query();
-    // Courses that match every word come first, as in `search`, and when
-    // sorted, each group is sorted, so "comp sci 5" by number lists COMP SCI
-    // 5xx before courses that only match "sci". With one word, every match
-    // matches every word.
-    let all_first = request.query.words.len() > 1;
-    let found = with_typos(db, &COURSES, &request.query, FEW, |m| async move {
-        let mut plan = plan.clone().and("course_search MATCH ?", m.any);
-        if all_first {
-            plan = plan.first(
-                "s.rowid IN (SELECT rowid FROM course_search WHERE course_search MATCH ?)",
-                m.every,
-            );
+    let plan = plan.in_one_query();
+    if request.query.words.is_empty() {
+        return Ok(Page {
+            items: Vec::new(),
+            next_page_token: None,
+            total_size: Some(0),
+        });
+    }
+    let vocabulary = db.vocabularies().get(db.pool(), COURSES.table).await?;
+    let matches = Match::new(&request.query, &vocabulary);
+    // The results are the parts' in order: courses that match every word
+    // first, then every word with typos, then some words, then some with
+    // typos, so a typo match never outranks an exact one. When sorted, each
+    // part is sorted, so "comp sci 5" by number lists COMP SCI 5xx before
+    // courses that only match "sci". Each part is counted, and read from
+    // where the page starts in it until the page is full.
+    let paging = request.list.paging();
+    let (mut total, mut items) = (0, Vec::new());
+    for part in matches.parts() {
+        let part_plan = plan.clone().and("course_search MATCH ?", part);
+        let count = usize::try_from(part_plan.count(db, select).await?).unwrap_or(usize::MAX);
+        // The page's rows and one more, to tell whether there's a next page.
+        let wanted = paging.limit + 1 - items.len();
+        let start = paging.offset.saturating_sub(total);
+        if wanted > 0 && start < count {
+            let rows: Vec<T> = part_plan
+                .with_page(start, wanted - 1)
+                .rows(db, select)
+                .await?;
+            items.extend(rows);
         }
-        let page = plan.page::<T>(db, select).await?;
-        let count = usize::try_from(page.total_size.unwrap_or_default()).unwrap_or(usize::MAX);
-        Ok((page, count))
+        total = total.saturating_add(count);
+    }
+    Ok(Page {
+        total_size: Some(i64::try_from(total).unwrap_or(i64::MAX)),
+        ..paging.page(items)
     })
-    .await?;
-    Ok(found.unwrap_or(Page {
-        items: Vec::new(),
-        next_page_token: None,
-        total_size: Some(0),
-    }))
 }
 
-/// Each search table's [`TypoIndex`] of its words, built the first time a
-/// query needs its typos corrected, and kept for as long as its database.
+/// The course search `request`'s query with its typos corrected, as
+/// [`Query::corrected`] corrects them, or `None` when it has none.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails reading the vocabulary.
+pub async fn corrected_course_query(
+    db: &Database,
+    request: &CourseSearchRequest,
+) -> Result<Option<String>> {
+    let vocabulary = db.vocabularies().get(db.pool(), COURSES.table).await?;
+    Ok(request.query.corrected(&vocabulary))
+}
+
+/// Each search table's [`Vocabulary`], built from its `fts5vocab` table
+/// when its database opens or the first time a query needs it, and kept for
+/// as long as its database.
 #[derive(Default)]
-pub struct Vocabularies(Mutex<HashMap<&'static str, Arc<TypoIndex>>>);
+pub struct Vocabularies(Mutex<HashMap<&'static str, Arc<Vocabulary>>>);
 
 impl Vocabularies {
-    async fn get(&self, pool: &SqlitePool, table: &'static str) -> Result<Arc<TypoIndex>> {
-        if let Some(index) = self.lock().get(table) {
-            return Ok(Arc::clone(index));
+    /// Builds every search table's vocabulary, so no query waits for one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if SQLite fails or a vocabulary can't be built.
+    pub async fn load(&self, pool: &SqlitePool) -> Result<()> {
+        for index in INDEXES {
+            self.get(pool, index.table).await?;
         }
-        // The table's name is one of the constants above, not input.
-        let sql = format!("SELECT term FROM temp.{table}_vocabulary");
-        let words: Vec<String> = sqlx::query_scalar(AssertSqlSafe(sql))
-            .fetch_all(pool)
-            .await?;
-        // Building takes tens of milliseconds for the largest vocabulary, too
-        // long to hold a runtime worker.
-        let index = Arc::new(spawn_blocking(move || TypoIndex::new(words)).await?);
-        self.lock().insert(table, Arc::clone(&index));
-        Ok(index)
+        Ok(())
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Arc<TypoIndex>>> {
+    async fn get(&self, pool: &SqlitePool, table: &'static str) -> Result<Arc<Vocabulary>> {
+        if let Some(vocabulary) = self.lock().get(table) {
+            return Ok(Arc::clone(vocabulary));
+        }
+        // The table's name is one of the constants above, not input.
+        let sql = format!("SELECT term, doc FROM temp.{table}_vocabulary");
+        let words: Vec<(String, i64)> = sqlx::query_as(AssertSqlSafe(sql)).fetch_all(pool).await?;
+        let words = words
+            .into_iter()
+            .map(|(word, rows)| (word, u64::try_from(rows).unwrap_or(0)))
+            .collect();
+        // Building takes milliseconds for the largest vocabulary, too long
+        // to hold a runtime worker.
+        let vocabulary = Arc::new(spawn_blocking(move || Vocabulary::new(words)).await??);
+        self.lock().insert(table, Arc::clone(&vocabulary));
+        Ok(vocabulary)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Arc<Vocabulary>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -407,9 +466,10 @@ pub async fn prepare(conn: &mut SqliteConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// The IDs that match every one of `query`'s words, then, if `or_any`,
-/// those that match any of them, without repeats, up to `limit` of them,
-/// retried with typos corrected if they're fewer than [`FEW`].
+/// The IDs that match every one of `query`'s words, then those that match
+/// every word with typos, then, if `or_any`, those that match any of them,
+/// then any with typos, without repeats, up to `limit` of them. Each tier
+/// is read only while the ones before it found fewer than `limit`.
 async fn search(
     db: &Database,
     index: &'static Index,
@@ -417,70 +477,25 @@ async fn search(
     or_any: bool,
     limit: usize,
 ) -> Result<Vec<String>> {
-    let single = query.words.len() == 1;
-    let found = with_typos(db, index, query, FEW.min(limit), |m| async move {
-        let mut found = run(db.pool(), index, &m.every, limit).await?;
-        // With one word, matching any is matching every.
-        if or_any && !single && found.len() < limit {
-            let mut seen: HashSet<String> = found.iter().cloned().collect();
-            for id in run(db.pool(), index, &m.any, limit).await? {
-                if seen.insert(id.clone()) {
-                    found.push(id);
-                }
-            }
-            found.truncate(limit);
-        }
-        let count = found.len();
-        Ok((found, count))
-    })
-    .await?;
-    Ok(found.unwrap_or_default())
-}
-
-/// What `matches` finds with `query`'s words as FTS5 terms, or, when that
-/// matches fewer than `enough`, with each word's typos corrected. `matches`
-/// gets the FTS5 queries and returns what it found and how many rows
-/// matched. A query without words finds nothing, `None`.
-// `matches` is a closure returning a future, not an `AsyncFn`, whose
-// futures the compiler can't yet prove `Send` for every lifetime.
-async fn with_typos<T, F>(
-    db: &Database,
-    index: &'static Index,
-    query: &Query,
-    enough: usize,
-    matches: impl Fn(Match) -> F,
-) -> Result<Option<T>>
-where
-    F: Future<Output = Result<(T, usize)>>,
-{
     if query.words.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
-    let (found, count) = matches(Match::new(query.every_terms(), query.any_terms())).await?;
-    if count >= enough {
-        return Ok(Some(found));
+    let vocabulary = db.vocabularies().get(db.pool(), index.table).await?;
+    let matches = Match::new(query, &vocabulary);
+    let mut found: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for tier in matches.tiers(or_any) {
+        if found.len() >= limit {
+            break;
+        }
+        for id in run(db.pool(), index, tier, limit).await? {
+            if seen.insert(id.clone()) {
+                found.push(id);
+            }
+        }
     }
-    let typo_index = db.vocabularies().get(db.pool(), index.table).await?;
-    let correct = |terms: Vec<String>| -> Vec<String> {
-        terms
-            .into_iter()
-            .zip(&query.words)
-            .map(|(term, word)| {
-                let typos: Vec<String> = if word.chars().count() < 4 || is_number(word) {
-                    Vec::new()
-                } else {
-                    typo_index
-                        .one_typo_from(word)
-                        .map(|typo| format!("\"{typo}\""))
-                        .collect()
-                };
-                format!("({})", join(iter::once(term).chain(typos), " OR "))
-            })
-            .collect()
-    };
-    let corrected = Match::new(correct(query.every_terms()), correct(query.any_terms()));
-    let (found, _) = matches(corrected).await?;
-    Ok(Some(found))
+    found.truncate(limit);
+    Ok(found)
 }
 
 /// The IDs that match an FTS5 query, best first. The SQL is the index's
@@ -565,38 +580,7 @@ fn class(c: char) -> Option<Class> {
     }
 }
 
-/// Whether `a` becomes `b` with one letter added, removed or changed, or two
-/// adjacent letters swapped. It compares in place, without allocating, since
-/// it runs for every candidate a [`TypoIndex`] finds.
-pub(crate) fn one_typo_apart(a: &str, b: &str) -> bool {
-    // Skip the common prefix by characters, so a letter's bytes aren't split.
-    let prefix: usize = a
-        .chars()
-        .zip(b.chars())
-        .take_while(|(x, y)| x == y)
-        .map(|(x, _)| x.len_utf8())
-        .sum();
-    let (a, b) = (&a[prefix..], &b[prefix..]);
-    let (mut a_rest, mut b_rest) = (a.chars(), b.chars());
-    let (a_first, b_first) = (a_rest.next(), b_rest.next());
-    let (a_rest, b_rest) = (a_rest.as_str(), b_rest.as_str());
-    match (a_first, b_first) {
-        // The same word.
-        (None, None) => false,
-        // A last letter added or removed.
-        (Some(_), None) | (None, Some(_)) => a_rest.is_empty() && b_rest.is_empty(),
-        (Some(a_first), Some(b_first)) => {
-            let swapped = || {
-                let (mut a_next, mut b_next) = (a_rest.chars(), b_rest.chars());
-                a_next.next() == Some(b_first)
-                    && b_next.next() == Some(a_first)
-                    && a_next.as_str() == b_next.as_str()
-            };
-            // Changed, added to `b`, removed from `b`, or swapped.
-            a_rest == b_rest || a_rest == b || b_rest == a || swapped()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod typo_suite;

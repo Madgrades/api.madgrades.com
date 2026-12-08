@@ -24,6 +24,10 @@ impl From<data::Error> for Status {
                 tracing::error!(%error, "reading the course data panicked");
                 Status::internal(INTERNAL)
             }
+            data::Error::Vocabulary(error) => {
+                tracing::error!(%error, "indexing a search vocabulary failed");
+                Status::internal(INTERNAL)
+            }
         }
     }
 }
