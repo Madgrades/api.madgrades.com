@@ -1,0 +1,121 @@
+//! A query's tiers: the FTS5 queries for its words as typed and with their
+//! typo matches, in the order their matches rank.
+
+use std::iter;
+
+use super::{Query, join, term, vocabulary::Vocabulary};
+
+/// A query's FTS5 queries: its words' terms joined to match every word,
+/// and then with each word's typo matches, and to match any word, and then
+/// any with typos. A query of one word has no queries for any word, which
+/// would be its queries for every word, and a query without typo matches has
+/// no typo queries.
+pub(super) struct Match {
+    every: String,
+    every_typos: Option<String>,
+    any: Option<String>,
+    any_typos: Option<String>,
+}
+
+impl Match {
+    pub(super) fn new(query: &Query, vocabulary: &Vocabulary) -> Self {
+        // Each word's typo matches, and whether it's an indexed word, or
+        // matches none and so must be a typo.
+        let words: Vec<(Vec<String>, bool)> = (0..query.words.len())
+            .map(|i| {
+                let near = vocabulary.near(&query.words[i]);
+                let near = near.into_iter().map(|n| n.word).collect();
+                (near, query.is_indexed(i, vocabulary))
+            })
+            .collect();
+        // A term with its word's typo matches, which match only whole words:
+        // a prefix of a misspelling would match too much.
+        let or_near = |term: &String, near: &[String]| {
+            if near.is_empty() {
+                term.clone()
+            } else {
+                let typos = near.iter().map(|word| format!("\"{word}\""));
+                format!("({})", join(iter::once(term.clone()).chain(typos), " OR "))
+            }
+        };
+        // A word that matches no indexed word must be a typo, so even the
+        // queries as typed replace it by its closest typo match, as a word is
+        // matched, so "theatrre 100" ranks as "theatre 100" does. The typo
+        // queries add its other typo matches, and the other words'.
+        let as_typed = |terms: Vec<String>| -> Vec<String> {
+            terms
+                .into_iter()
+                .zip(&words)
+                .map(|(typed, (near, indexed))| match near.first() {
+                    Some(closest) if !indexed => term(closest, false),
+                    _ => typed,
+                })
+                .collect()
+        };
+        let has_typos = words
+            .iter()
+            .any(|(near, indexed)| near.len() > usize::from(!indexed));
+        let with_typos = |terms: &[String], joiner: &str| {
+            let terms = terms.iter().zip(&words).map(|(term, (near, indexed))| {
+                let added = if *indexed {
+                    &near[..]
+                } else {
+                    near.get(1..).unwrap_or_default()
+                };
+                or_near(term, added)
+            });
+            has_typos.then(|| join(terms, joiner))
+        };
+        let every = as_typed(query.every_terms());
+        let any = (query.words.len() > 1).then(|| as_typed(query.any_terms()));
+        Self {
+            every_typos: with_typos(&every, " AND "),
+            any_typos: any.as_deref().and_then(|any| with_typos(any, " OR ")),
+            every: join(every.into_iter(), " AND "),
+            any: any.map(|any| join(any.into_iter(), " OR ")),
+        }
+    }
+
+    /// The queries in the order their matches rank, those that match every
+    /// word first, or only those if not `or_any`. Each matches all the
+    /// ones before it but for some words in place of every word.
+    pub(super) fn tiers(&self, or_any: bool) -> Vec<&str> {
+        let mut tiers = vec![Some(&self.every), self.every_typos.as_ref()];
+        if or_any {
+            tiers.extend([self.any.as_ref(), self.any_typos.as_ref()]);
+        }
+        tiers.into_iter().flatten().map(String::as_str).collect()
+    }
+
+    /// Each tier of a course search as one FTS5 query for a part of its
+    /// results: the tier's query `NOT` the earlier tiers', so each course is
+    /// in one part, ranked by its own tier's query. `NOT` in the same query,
+    /// rather than an SQL condition on another match, keeps each part one
+    /// FTS5 lookup.
+    pub(super) fn parts(&self) -> Vec<String> {
+        let tiers = self.tiers(true);
+        tiers
+            .iter()
+            .enumerate()
+            .map(|(i, tier)| {
+                // A tier matches the ones before it but for some words in
+                // place of every word, so only the last of each kind before
+                // it needs leaving out: every word with typos covers every
+                // word as typed.
+                let before = &tiers[..i];
+                let every_before = before.iter().take(self.every_count()).next_back();
+                let any_before = before.iter().skip(self.every_count()).next_back();
+                let left_out = every_before.into_iter().chain(any_before);
+                iter::once(format!("({tier})"))
+                    .chain(left_out.map(|t| format!("({t})")))
+                    .collect::<Vec<_>>()
+                    .join(" NOT ")
+            })
+            .collect()
+    }
+
+    /// How many tiers match every word.
+    fn every_count(&self) -> usize {
+        1 + usize::from(self.every_typos.is_some())
+    }
+}

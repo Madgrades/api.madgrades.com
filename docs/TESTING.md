@@ -15,6 +15,7 @@ production or to GitHub.
 | Statement counts | N+1 reads: a page or batch running a statement per item | `cd v2 && cargo test statement_counts` | local, every PR |
 | Time budget | a method slower than its budget on real data, uncached | see [Time budget](#time-budget) | CI's Budget job, every PR |
 | Search parity | v2's search ranking the same as course-db's | `cd v2 && cargo test data::search` | every PR |
+| Typo suite | a typo losing the course it names | see [Typo suite](#typo-suite) | CI's Budget job, every PR |
 | Coverage floor | untested code | `cd v2 && cargo llvm-cov --fail-under-lines 90` | every PR |
 
 ## Time budget
@@ -51,6 +52,23 @@ issue that would bring it down; lower one when its issue is fixed.
 It times the gRPC call on localhost, so it doesn't include the network
 between madgrades.com and the API, or the token check's write of when a token
 was last used, which happens once a minute off the request's path.
+
+## Typo suite
+
+`data::search::typo_suite` searches a real release for madgrades.com's home
+search examples (`v2/tests/fixtures/search-examples.csv`, copied from the
+site's `search-examples.ts`), each with a letter missing, doubled, swapped
+with its neighbor and changed to a neighboring key in each word of 4 or more
+letters, and the usual ways of writing subjects ("cs 300", "compsci 300",
+"psych 202"). It prints how many find their course first and in the top 3,
+and the misses, and fails if fewer than 90% are in the top 3. Like the time
+budget, it's ignored unless asked for, and CI's Budget job runs it:
+
+```sh
+MADGRADES_BUDGET_DB=/path/to/course-db.sqlite cargo test --release --lib data::search::typo_suite -- --ignored --nocapture
+```
+
+When the site's examples change, copy them into the CSV.
 
 ## The hermetic stack
 
