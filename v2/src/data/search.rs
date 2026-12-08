@@ -431,26 +431,36 @@ where
 /// An SQL factor of a course's rank, for a query that joins its course as
 /// `c`: [`EXACT_TITLE`] when its title, the full title if it has one, is
 /// `query`'s words, misspelled ones as [`Query::corrected`] corrects them,
-/// and it has grades in the last [`RECENT_TERMS`], and 1 otherwise. Case, spaces and [`TITLE_PUNCTUATION`] don't count, so
-/// "gender & women's studies 103" is still a title's words.
+/// and it has grades in the last [`RECENT_TERMS`], and 1 otherwise. Case,
+/// spaces and [`TITLE_PUNCTUATION`] don't count, so "gender women bodies and
+/// health" is GEN&WS 103's title, Gender, Women, Bodies, and Health.
 fn exact_title(query: &Query, vocabulary: &Vocabulary) -> String {
     let words = query
         .corrected(vocabulary)
         .unwrap_or_else(|| query.words.join(" "));
     // Query words are only letters and numbers, so they're safe in an SQL
-    // string; quotes are doubled anyway.
+    // string, and LIKE patterns have no wildcards; quotes are doubled anyway.
+    let first = words
+        .split(' ')
+        .next()
+        .unwrap_or_default()
+        .replace('\'', "''");
     let key: String = words
         .chars()
         .filter(|c| !TITLE_PUNCTUATION.contains(c))
         .collect::<String>()
         .replace('\'', "''");
-    let mut title = "lower(coalesce(c.full_title, c.title, ''))".to_owned();
+    let title = "coalesce(c.full_title, c.title, '')";
+    let mut bare = format!("lower({title})");
     for c in TITLE_PUNCTUATION {
         let c = c.to_string().replace('\'', "''");
-        title = format!("replace({title}, '{c}', '')");
+        bare = format!("replace({bare}, '{c}', '')");
     }
+    // A title starting with the first word, which LIKE finds cheaply and
+    // case-insensitively, is the only kind worth stripping and comparing,
+    // and only an exact one worth looking up the terms of.
     format!(
-        "(CASE WHEN {title} = '{key}' AND \
+        "(CASE WHEN {title} LIKE '{first}%' AND {bare} = '{key}' AND \
          (SELECT max(term_code) FROM mv_course_terms t WHERE t.course_id = c.course_id) >= \
          (SELECT max(term_code) FROM mv_subject_terms) - {RECENT_TERMS} \
          THEN {EXACT_TITLE} ELSE 1 END)"
