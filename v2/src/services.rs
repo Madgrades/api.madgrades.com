@@ -21,6 +21,7 @@ mod explore_page;
 mod grades;
 mod instructor;
 mod instructor_page;
+pub(crate) mod mcp;
 mod names;
 mod page_filters;
 mod search_page;

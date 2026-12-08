@@ -1,6 +1,7 @@
 //! The Madgrades API's server, which serves the v2 API over gRPC,
-//! gRPC-Web and Connect, its docs, and the pages at the root where people sign in to get
-//! an API token, all on one port, and forwards `/v1` to the v1 server.
+//! gRPC-Web and Connect, an MCP server for AI assistants at `/mcp`, its
+//! docs, and the pages at the root where people sign in to get an API
+//! token, all on one port, and forwards `/v1` to the v1 server.
 //!
 //! [`app`] builds the router, so tests can send it requests without a
 //! socket, and [`serve`] runs it on a listener until a shutdown signal.
@@ -52,6 +53,9 @@ pub struct AppState {
     /// The only host the server answers for, `base_uri`'s, when it's served
     /// over https. Locally, it answers for any.
     host: Option<Arc<str>>,
+    /// The madgrades.com site the MCP server's results link to, without a
+    /// trailing slash.
+    site: Arc<str>,
 }
 
 impl AppState {
@@ -98,6 +102,7 @@ impl AppState {
             host: (config.base_url.scheme() == "https")
                 .then(|| config.base_url.host_str().map(Arc::from))
                 .flatten(),
+            site: Arc::from(config.site_url.as_str().trim_end_matches('/')),
         })
     }
 
@@ -138,6 +143,7 @@ pub fn app(state: AppState) -> Router {
     Router::new()
         .merge(accounts::routes())
         .merge(services::routes(&state))
+        .merge(services::mcp::routes(&state))
         .merge(docs::routes())
         .merge(health::routes())
         .merge(v1)
