@@ -14,7 +14,7 @@ use crate::{
             ListRequest, courses, grades as data_grades,
             offerings::{self, Day, Meeting, Offering, Section, TimeOfDay},
         },
-        search::{self, SearchRequest},
+        search::CourseSearchRequest,
     },
     proto::{
         google::r#type::{DayOfWeek, TimeOfDay as WireTimeOfDay},
@@ -59,6 +59,7 @@ impl course_service_server::CourseService for CourseService {
             "",
             request.page_size,
             &request.page_token,
+            request.skip,
             &request.order_by,
             &request.filter,
         )?;
@@ -87,20 +88,28 @@ impl course_service_server::CourseService for CourseService {
         request: Request<SearchCoursesRequest>,
     ) -> Result<Response<SearchCoursesResponse>, Status> {
         let request = request.into_inner();
-        let search = SearchRequest::parse(&request.query, request.page_size, &request.page_token)?;
+        let search = CourseSearchRequest::parse(
+            &request.query,
+            request.page_size,
+            &request.page_token,
+            request.skip,
+            &request.order_by,
+            &request.filter,
+        )?;
         respond(
             &self.state,
             "madgrades.v2.CourseService/SearchCourses",
             &request,
             async |db| {
-                let page = search::page(&search, async |query, limit| {
-                    search::courses(db, query, limit).await
-                })
-                .await?;
-                let found = courses::batch_get(db, &page.items).await?;
+                let page = courses::search(db, &search).await?;
                 Ok(SearchCoursesResponse {
-                    courses: found.into_iter().map(course).collect::<Result<_, _>>()?,
+                    courses: page
+                        .items
+                        .into_iter()
+                        .map(course)
+                        .collect::<Result<_, _>>()?,
                     next_page_token: page.next_page_token.unwrap_or_default(),
+                    total_size: int32("total_size", page.total_size.unwrap_or_default())?,
                 })
             },
         )
@@ -153,6 +162,7 @@ impl course_service_server::CourseService for CourseService {
             &request.parent,
             request.page_size,
             &request.page_token,
+            request.skip,
             &request.order_by,
             &request.filter,
         )?;

@@ -119,8 +119,15 @@ message ListTermsRequest {
   int32 page_size = 1 [(google.api.field_behavior) = OPTIONAL];
 
   // A `next_page_token` from an earlier `ListTerms` call, to get the page after
-  // it. All other parameters must match the earlier call's.
+  // it. All other parameters but `page_size` and `skip` must match the earlier
+  // call's.
   string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // The number of individual terms to skip before returning results, after the
+  // `page_token`'s position if there is one, to jump to a later page in one call
+  // ([AIP-158](https://aip.dev/158)). It can't be negative, and the position it
+  // skips to can be at most 1,000,000.
+  int32 skip = 5 [(google.api.field_behavior) = OPTIONAL];
 
   // Which terms to return, in the [AIP-160](https://aip.dev/160) syntax with
   // equality joined by `AND`, on `season` and `year`. For example,

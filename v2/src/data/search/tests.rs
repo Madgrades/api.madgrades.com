@@ -253,6 +253,12 @@ fn initials(name: &str) -> String {
 }
 
 /// `query`, which the case's queries all are.
+/// Courses that match `query`, as the ranking tests search them: their IDs,
+/// best first.
+async fn courses(db: &Database, query: &Query, limit: usize) -> crate::data::Result<Vec<String>> {
+    search(db, &COURSES, query, true, limit).await
+}
+
 fn query(query: &str) -> Query {
     Query::parse(query).unwrap()
 }
@@ -411,6 +417,38 @@ fn ranks_courses_that_match_every_word_first() {
 }
 
 #[test]
+fn matches_a_half_typed_last_word_as_a_prefix() {
+    let search = Input::default()
+        .offerings(&[
+            "1222,266,577,1,Algorithms,266-577,",
+            "1222,266,571,1,Security,266-571,",
+            "1222,266,300,1,Programming II,266-300,",
+            "1222,600,222,1,Calculus 2,600-222,",
+            "1222,600,340,1,Linear Algebra,600-340,",
+            "1222,448,575,1,Rome,448-575,",
+            "1222,448,201,1,Ma Rainey,448-201,",
+        ])
+        .search();
+
+    // "sc" is half of "sci", not Computer Sciences' initials "cs".
+    assert_eq!(
+        sorted(search.courses("comp sc")),
+        ["266-300", "266-571", "266-577"]
+    );
+    // COMP SCI's 57x courses first.
+    let found = search.courses("comp sci 57");
+    assert_eq!(sorted(found[..2].to_vec()), ["266-571", "266-577"]);
+    // "2" is the start of a number; "ma", not last, is a whole word. The
+    // course with both comes first, then those that match either as a whole
+    // word: a half-typed word only narrows the other words' matches.
+    let found = search.courses("ma 2");
+    assert_eq!(found[0], "448-201");
+    assert_eq!(sorted(found[1..].to_vec()), ["266-300", "600-222"]);
+    // A short word that isn't last is still a whole word.
+    assert_eq!(search.courses("cs 577")[0], "266-577");
+}
+
+#[test]
 fn corrects_typos_when_a_query_finds_few_results() {
     let search = Input::default()
         .offerings(&["1222,600,221,1,Calculus,600-221,"])
@@ -509,11 +547,33 @@ async fn searches_the_fixture() {
     assert_eq!(instructors.len(), 0);
 }
 
+#[gtest]
+#[tokio::test]
+async fn ranks_a_course_search_as_the_ranking_tests_do() {
+    // The site's course search runs in its own SQL, to filter and count, so
+    // it must rank as the search these tests check does.
+    let db = crate::data::testing::database().await;
+    for text in ["cs 300", "math", "intro", "calculus 2", "programing"] {
+        let request = CourseSearchRequest::parse(text, 0, "", 0, "", "").unwrap();
+        let page = crate::data::queries::courses::search(&db, &request)
+            .await
+            .unwrap();
+        let found: Vec<String> = page.items.into_iter().map(|c| c.id).collect();
+        let ranked = courses(&db, &query(text), 20).await.unwrap();
+        expect_that!(found, eq(&ranked), "{text}");
+        expect_that!(
+            page.total_size,
+            some(eq(i64::try_from(ranked.len()).unwrap())),
+            "{text}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn pages_results() {
     let db = crate::data::testing::database().await;
     let search = async |page_size, page_token: &str| {
-        let request = SearchRequest::parse("math", page_size, page_token).unwrap();
+        let request = SearchRequest::parse("math", page_size, page_token, 0).unwrap();
         page(&request, async |q, n| courses(&db, q, n).await)
             .await
             .unwrap()
@@ -529,11 +589,18 @@ async fn pages_results() {
     assert_eq!(second.items, all.items[2..]);
     assert_eq!(second.next_page_token, None);
 
+    let skip = SearchRequest::parse("math", 1, "", 2).unwrap();
+    let skipped = page(&skip, async |q, n| courses(&db, q, n).await)
+        .await
+        .unwrap();
+    assert_eq!(skipped.items, all.items[2..]);
+    assert_eq!(skipped.next_page_token, None);
+
     for (query, page_token, message) in [
         ("math", "x", "page_token isn't a token this API returned."),
         (" ", "", "query is required."),
     ] {
-        let error = SearchRequest::parse(query, 0, page_token).unwrap_err();
+        let error = SearchRequest::parse(query, 0, page_token, 0).unwrap_err();
         assert!(
             matches!(&error, crate::data::Error::InvalidArgument(m) if m == message),
             "{error}"
@@ -566,24 +633,33 @@ fn merges_repeated_words() {
     let repeated = Query::parse("Calc calc CALC 2 calc2").unwrap();
     expect_that!(
         repeated,
-        eq(&Query(vec!["calc".to_owned(), "2".to_owned()]))
+        eq(&Query {
+            words: vec!["calc".to_owned(), "2".to_owned()],
+            last: 1,
+        })
     );
     // So a long repeated query is one word, not twenty.
     let many = "math ".repeat(20);
-    expect_that!(Query::parse(&many), ok(eq(&Query(vec!["math".to_owned()]))));
+    expect_that!(
+        Query::parse(&many),
+        ok(eq(&Query {
+            words: vec!["math".to_owned()],
+            last: 0,
+        }))
+    );
 }
 
 #[gtest]
 #[tokio::test]
 async fn rejects_another_querys_page_token() {
     let db = crate::data::testing::database().await;
-    let request = SearchRequest::parse("math", 1, "").unwrap();
+    let request = SearchRequest::parse("math", 1, "", 0).unwrap();
     let first = page(&request, async |q, n| courses(&db, q, n).await)
         .await
         .unwrap();
     let token = first.next_page_token.unwrap();
-    expect_that!(SearchRequest::parse("math", 1, &token), ok(anything()));
-    let error = SearchRequest::parse("history", 1, &token).unwrap_err();
+    expect_that!(SearchRequest::parse("math", 1, &token, 0), ok(anything()));
+    let error = SearchRequest::parse("history", 1, &token, 0).unwrap_err();
     expect_that!(
         error.to_string(),
         contains_substring("page_token is for a request with other fields")

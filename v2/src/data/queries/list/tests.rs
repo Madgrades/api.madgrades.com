@@ -8,7 +8,7 @@ use crate::data::Result;
 
 /// A request with the given wire fields, which may not parse.
 fn request(page_size: i32, page_token: &str, order_by: &str, filter: &str) -> Result<ListRequest> {
-    ListRequest::parse("", page_size, page_token, order_by, filter)
+    ListRequest::parse("", page_size, page_token, 0, order_by, filter)
 }
 
 const ORDER: &[(&str, &str)] = &[("name", "t.name"), ("gpa", "t.gpa")];
@@ -92,7 +92,7 @@ fn binds_page_tokens_to_the_request() {
         ("", "gpa desc", "graded >= 1"),
         ("courses/x", "gpa desc", "graded >= 10"),
     ] {
-        let other = ListRequest::parse(parent, 5, &token, order_by, filter);
+        let other = ListRequest::parse(parent, 5, &token, 0, order_by, filter);
         expect_that!(
             error(&other),
             eq(
@@ -101,6 +101,40 @@ fn binds_page_tokens_to_the_request() {
             "{parent} {order_by} {filter}"
         );
     }
+}
+
+#[gtest]
+fn skips_from_the_page_token() {
+    let paging = |page_token: &str, skip| {
+        ListRequest::parse("", 10, page_token, skip, "", "").map(|request| request.paging)
+    };
+    expect_that!(paging("", 25).unwrap().offset, eq(25));
+    let token = page_token::encode(30, list_key("", "", "")).unwrap();
+    let skipped = paging(&token, 25).unwrap();
+    expect_that!(skipped.offset, eq(55));
+    // The next page's token is after the page skipped to.
+    let next = skipped.page(vec![0; 11]).next_page_token.unwrap();
+    expect_that!(paging(&next, 0).unwrap().offset, eq(65));
+
+    expect_that!(
+        error(&paging("", -1).map(|paging| ListRequest {
+            paging,
+            ..ListRequest::default()
+        })),
+        eq("skip can't be negative.")
+    );
+    let largest = i32::try_from(page_token::MAX_OFFSET).unwrap();
+    expect_that!(
+        paging("", largest).unwrap().offset,
+        eq(page_token::MAX_OFFSET)
+    );
+    expect_that!(
+        error(&paging(&token, largest).map(|paging| ListRequest {
+            paging,
+            ..ListRequest::default()
+        })),
+        eq("skip can be at most 999970 past the page_token's start.")
+    );
 }
 
 #[gtest]
@@ -151,11 +185,57 @@ fn plans_filters() {
     assert_eq!(
         plan.conditions,
         [
-            ("t.subject = ?", Value::Text("266".into())),
-            ("t.number = ?", Value::Text("300".into())),
-            ("t.term = ?", Value::Integer(1252)),
+            ("t.subject = ?", vec![Value::Text("266".into())]),
+            ("t.number = ?", vec![Value::Text("300".into())]),
+            ("t.term = ?", vec![Value::Integer(1252)]),
         ]
     );
+}
+
+#[gtest]
+fn plans_groups_joined_by_or() {
+    let plan = plan(&request(
+        0,
+        "",
+        "",
+        r#"(subjects:"subjects/266" OR subjects:subjects/600) AND (number = 1)"#,
+    ))
+    .unwrap();
+    expect_that!(
+        plan.conditions,
+        eq(&[
+            (
+                "t.subject = ?",
+                vec![Value::Text("266".into()), Value::Text("600".into())]
+            ),
+            ("t.number = ?", vec![Value::Text("1".into())]),
+        ])
+    );
+    for (filter, message) in [
+        (
+            "(number = 1 OR term = terms/1252)",
+            "filter's OR must join restrictions on one field, with one operator.",
+        ),
+        (
+            "(graded >= 1 OR graded = 2)",
+            "filter's OR must join restrictions on one field, with one operator.",
+        ),
+        (
+            "(number = 1 AND number = 2)",
+            "filter's ( needs restrictions joined by OR, then ).",
+        ),
+        (
+            "(number = 1",
+            "filter's ( needs restrictions joined by OR, then ).",
+        ),
+        (
+            "(number = 1) AND number = 2",
+            "filter can have number only once.",
+        ),
+        ("()", "filter has \")\" where a field should be."),
+    ] {
+        expect_that!(error(&request(0, "", "", filter)), eq(message), "{filter}");
+    }
 }
 
 #[gtest]
@@ -164,7 +244,7 @@ fn plans_at_least() {
         let plan = plan(&request(0, "", "", filter)).unwrap();
         expect_that!(
             plan.conditions,
-            eq(&[("coalesce(g.graded, 0) >= ?", Value::Integer(value))]),
+            eq(&[("coalesce(g.graded, 0) >= ?", vec![Value::Integer(value)])]),
             "{filter}"
         );
     }
@@ -185,12 +265,13 @@ fn plans_at_least() {
 
 #[gtest]
 fn limits_restrictions() {
-    let five = "subjects:subjects/266 AND number = 1 AND term = terms/1252 AND graded >= 1 \
-        AND average_graded >= 1";
-    expect_that!(parse_filter(five), ok(len(eq(MAX_RESTRICTIONS))));
+    let ten = "(subjects:subjects/1 OR subjects:subjects/2 OR subjects:subjects/3 \
+        OR subjects:subjects/4 OR subjects:subjects/5 OR subjects:subjects/6) \
+        AND number = 1 AND term = terms/1252 AND graded >= 1 AND average_graded >= 1";
+    expect_that!(parse_filter(ten), ok(len(eq(5))));
     expect_that!(
-        error(&request(0, "", "", &format!("{five} AND other = 1"))),
-        eq("filter can have at most 5 restrictions.")
+        error(&request(0, "", "", &format!("{ten} AND other = 1"))),
+        eq("filter can have at most 10 restrictions.")
     );
     for filter in [
         "graded >= 1 AND graded >= 2",
@@ -212,7 +293,7 @@ fn unquotes_values() {
         [Restriction {
             field: "name".to_owned(),
             op: Op::Equals,
-            value: r#"a "b" \ c"#.to_owned(),
+            values: vec![r#"a "b" \ c"#.to_owned()],
         }]
     );
 }
@@ -321,6 +402,18 @@ async fn pages_rows() {
     let filtered = ids(&db, filtered).await;
     assert_eq!(filtered.items, [2]);
     assert_eq!(filtered.total_size, Some(1));
+    // A group's values match any of them, and still with every other
+    // condition.
+    let any = plan(&request(
+        0,
+        "",
+        "",
+        r#"(subjects:"subjects/600" OR subjects:"subjects/266") AND number = 2"#,
+    ))
+    .unwrap();
+    assert_eq!(ids(&db, any).await.items, [2]);
+    let either = plan(&request(0, "", "", "(number = 1 OR number = 3)")).unwrap();
+    assert_eq!(ids(&db, either).await.items, [3, 1]);
     // A value is bound, never spliced into the SQL.
     let quoted = plan(&request(0, "", "", r#"number = "1' OR '1' = '1""#)).unwrap();
     assert_eq!(ids(&db, quoted).await.items, Vec::<i64>::new());

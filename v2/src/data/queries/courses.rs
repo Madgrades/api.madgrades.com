@@ -1,14 +1,18 @@
 //! `courses/{course}`: a course across terms.
 
-use std::collections::HashMap;
-
 use sqlx::FromRow;
 
 use super::{
     GradeTotals, Kind, current_id, grouped, ids_json, legacy_ids_of,
-    list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, subject, text},
+    list::{
+        AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
+        instructor, subject, text,
+    },
 };
-use crate::data::{Database, Error, Result};
+use crate::data::{
+    Database, Error, Result,
+    search::{self, CourseSearchRequest},
+};
 
 /// A course: its offerings across terms.
 #[derive(Clone, Debug, PartialEq)]
@@ -45,11 +49,26 @@ const SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS
     coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa \
     FROM courses c LEFT JOIN course_grades g USING (course_id)";
 
+/// [`SELECT`] for a search, from its matches in `course_search`.
+const SEARCH_SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
+    coalesce(c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
+    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa \
+    FROM course_search s JOIN courses c ON c.course_id = s.course_id \
+    LEFT JOIN course_grades g ON g.course_id = s.course_id";
+
+/// Course numbers sort as numbers, as v1 sorted them, so 99 comes before 100.
+const NUMBER: (&str, &str) = ("number", "CAST(c.course_number AS INTEGER)");
+
 const ORDER: &[(&str, &str)] = &[
     ("name", "c.course_id"),
     ("gpa", "g.gpa"),
     ("graded", "coalesce(g.graded, 0)"),
+    NUMBER,
+    AVERAGE_GRADED_ORDER,
 ];
+
+/// What a search can sort by instead of its best match.
+const SEARCH_ORDER: &[(&str, &str)] = &[NUMBER];
 
 const FILTERS: &[FilterField] = &[
     FilterField {
@@ -64,6 +83,14 @@ const FILTERS: &[FilterField] = &[
         condition: "c.course_id IN (SELECT co.course_id FROM offerings o \
             JOIN course_offerings co USING (course_offering_id) WHERE o.subject_code = ?)",
         parse: subject,
+    },
+    FilterField {
+        name: "instructors",
+        op: Op::Has,
+        condition: "c.course_id IN (SELECT co.course_id FROM teachings t \
+            JOIN offerings o USING (term_code, subject_code, course_number, offer) \
+            JOIN course_offerings co USING (course_offering_id) WHERE t.instructor_id = ?)",
+        parse: instructor,
     },
     GRADED,
     AVERAGE_GRADED,
@@ -160,43 +187,11 @@ pub async fn get(db: &Database, id: &str) -> Result<Course> {
         .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
 }
 
-/// Gets the courses with `ids`, current IDs such as a search finds, in their
-/// order.
-///
-/// # Errors
-///
-/// Returns [`Error::NotFound`] if any of them doesn't exist.
-pub async fn batch_get(db: &Database, ids: &[String]) -> Result<Vec<Course>> {
-    let json = ids_json(ids.iter().map(String::as_str));
-    // [`SELECT`] with the macros' type overrides.
-    let mut rows: HashMap<String, Row> = sqlx::query_as!(
-        Row,
-        r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
-               coalesce(c.title, '') AS "title!: String", coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
-           FROM courses c LEFT JOIN course_grades g USING (course_id)
-           WHERE c.course_id IN (SELECT value FROM json_each(?1))"#,
-        json
-    )
-    .fetch_all(db.pool())
-    .await?
-    .into_iter()
-    .map(|row| (row.id.clone(), row))
-    .collect();
-    let rows = ids
-        .iter()
-        .map(|id| {
-            rows.remove(id)
-                .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    with_details(db, rows).await
-}
-
 /// Lists courses, by ID unless `request` sorts them by `name` (their ID),
-/// `gpa` or `graded`. They can be filtered by `number`, by `subjects`
-/// they're listed under, and by at least so many `graded` or
-/// `average_graded`, such as `subjects:"subjects/266" AND graded >= 100`.
+/// `gpa`, `graded` or `number`. They can be filtered by `number`, by
+/// `subjects` they're listed under, by `instructors` who taught a section,
+/// and by at least so many `graded` or `average_graded`, such as
+/// `subjects:"subjects/266" AND graded >= 100`.
 ///
 /// # Errors
 ///
@@ -205,6 +200,21 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Course>> 
     let page = Plan::new(request, ORDER, FILTERS, "", "c.course_id")?
         .page::<Row>(db, SELECT)
         .await?;
+    Ok(Page {
+        items: with_details(db, page.items).await?,
+        next_page_token: page.next_page_token,
+        total_size: page.total_size,
+    })
+}
+
+/// Searches courses, best match first unless `request` sorts them by
+/// `number`, filtered as [`list`] filters them.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if `request` isn't valid.
+pub async fn search(db: &Database, request: &CourseSearchRequest) -> Result<Page<Course>> {
+    let page = search::courses::<Row>(db, request, SEARCH_SELECT, SEARCH_ORDER, FILTERS).await?;
     Ok(Page {
         items: with_details(db, page.items).await?,
         next_page_token: page.next_page_token,
@@ -250,35 +260,6 @@ mod tests {
         assert!(matches!(error, Error::NotFound(m) if m == "courses/nope doesn't exist."));
     }
 
-    #[gtest]
-    #[tokio::test]
-    async fn batch_gets_courses_in_order_with_what_get_finds() {
-        let db = database().await;
-        let ids = [MATH_221.to_owned(), CS_252.to_owned()];
-        let courses = batch_get(&db, &ids).await.unwrap();
-        let one_by_one = [
-            get(&db, MATH_221).await.unwrap(),
-            get(&db, CS_252).await.unwrap(),
-        ];
-        expect_that!(courses, eq(&one_by_one));
-    }
-
-    #[tokio::test]
-    async fn doesnt_batch_get_a_missing_course() {
-        let db = database().await;
-        let error = batch_get(&db, &[CS_252.to_owned(), "nope".to_owned()])
-            .await
-            .unwrap_err();
-        assert!(matches!(error, Error::NotFound(m) if m == "courses/nope doesn't exist."));
-    }
-
-    #[gtest]
-    #[tokio::test]
-    async fn batch_gets_nothing() {
-        let db = database().await;
-        expect_that!(batch_get(&db, &[]).await.unwrap(), is_empty());
-    }
-
     async fn numbers(request: &ListRequest) -> Vec<String> {
         let db = database().await;
         let page = list(&db, request).await.unwrap();
@@ -289,12 +270,14 @@ mod tests {
     async fn lists_courses() {
         let all = ListRequest::default();
         assert_eq!(numbers(&all).await.len(), 10);
-        let math = ListRequest::parse("", 0, "", "gpa desc", r#"subjects:"subjects/600""#).unwrap();
+        let math =
+            ListRequest::parse("", 0, "", 0, "gpa desc", r#"subjects:"subjects/600""#).unwrap();
         assert_eq!(numbers(&math).await, ["340", "221", "222"]);
         let cross_listed = ListRequest::parse(
             "",
             0,
             "",
+            0,
             "",
             r#"subjects:"subjects/320" AND number = "252""#,
         )
@@ -308,8 +291,145 @@ mod tests {
 
     #[gtest]
     #[tokio::test]
+    async fn lists_courses_by_number_and_instructor() {
+        let request =
+            |order_by, filter| ListRequest::parse("", 0, "", 0, order_by, filter).unwrap();
+        expect_that!(
+            numbers(&request(
+                "number",
+                r#"(subjects:"subjects/600" OR subjects:"subjects/448")"#
+            ))
+            .await,
+            elements_are![eq("101"), eq("221"), eq("222"), eq("340")]
+        );
+        expect_that!(
+            numbers(&request(
+                "number desc",
+                r#"instructors:"instructors/0006110508""#
+            ))
+            .await,
+            elements_are![eq("222"), eq("221")]
+        );
+        let db = database().await;
+        let error = list(&db, &request("", "instructors:0006110508"))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::InvalidArgument(m)
+            if m == "filter's instructors can't be \"0006110508\"."));
+    }
+
+    async fn search_numbers(
+        query: &str,
+        page_size: i32,
+        order_by: &str,
+        filter: &str,
+    ) -> (Vec<String>, Option<i64>) {
+        let db = database().await;
+        let request =
+            CourseSearchRequest::parse(query, page_size, "", 0, order_by, filter).unwrap();
+        let page = search(&db, &request).await.unwrap();
+        (
+            page.items.into_iter().map(|c| c.number).collect(),
+            page.total_size,
+        )
+    }
+
+    #[tokio::test]
+    async fn searches_courses_within_a_filter() {
+        // "intro" matches 252 and 540; only 252 is listed under E C E.
+        assert_eq!(search_numbers("intro", 0, "", "").await.1, Some(2));
+        assert_eq!(
+            search_numbers("intro", 0, "", r#"subjects:"subjects/320""#).await,
+            (vec!["252".to_owned()], Some(1))
+        );
+        // Every match is filtered, not the best few: with a page of one, the
+        // total still counts both of the instructor's courses.
+        assert_eq!(
+            search_numbers("cs", 1, "number", r#"instructors:"instructors/0006188083""#).await,
+            (vec!["300".to_owned()], Some(2))
+        );
+        assert_eq!(
+            search_numbers("math", 0, "number desc", "").await,
+            (
+                vec!["340".to_owned(), "222".to_owned(), "221".to_owned()],
+                Some(3)
+            )
+        );
+        assert_eq!(
+            search_numbers("math", 0, "", r#"subjects:"subjects/266""#).await,
+            (vec![], Some(0))
+        );
+        assert_eq!(search_numbers(" &! ", 0, "", "").await, (vec![], Some(0)));
+        // Sorted, the courses that match every word still come first.
+        assert_eq!(
+            search_numbers("intro cs", 0, "number", "").await,
+            (
+                vec![
+                    "252".to_owned(),
+                    "540".to_owned(),
+                    "300".to_owned(),
+                    "400".to_owned()
+                ],
+                Some(4)
+            )
+        );
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn pages_a_filtered_search() {
+        let db = database().await;
+        let request = |page_token: &str| {
+            CourseSearchRequest::parse("cs", 2, page_token, 0, "number", "").unwrap()
+        };
+        let first = search(&db, &request("")).await.unwrap();
+        let token = first.next_page_token.clone().unwrap();
+        let second = search(&db, &request(&token)).await.unwrap();
+        let numbers: Vec<_> = first
+            .items
+            .iter()
+            .chain(&second.items)
+            .map(|c| c.number.as_str())
+            .collect();
+        assert_eq!(numbers, ["252", "300", "400", "540"]);
+        expect_that!(second.next_page_token, none());
+        // A token is for its own order and filter.
+        expect_that!(
+            CourseSearchRequest::parse("cs", 2, &token, 0, "", ""),
+            err(anything())
+        );
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn sorts_courses_by_average_graded() {
+        let db = database().await;
+        for (order_by, descending) in [("average_graded", false), ("average_graded desc", true)] {
+            let request = ListRequest::parse("", 0, "", 0, order_by, "").unwrap();
+            let page = list(&db, &request).await.unwrap();
+            let average = |c: &Course| match c.grades.grade_reports {
+                0 => 0.0,
+                n => {
+                    f64::from(i32::try_from(c.grades.graded).unwrap())
+                        / f64::from(i32::try_from(n).unwrap())
+                }
+            };
+            let mut averages: Vec<f64> = page.items.iter().map(average).collect();
+            expect_that!(averages, len(eq(10)));
+            expect_that!(averages.iter().any(|&a| a.fract() != 0.0), eq(true));
+            let shown = averages.clone();
+            averages.sort_by(f64::total_cmp);
+            if descending {
+                averages.reverse();
+            }
+            expect_that!(shown, eq(&averages), "{order_by}");
+        }
+    }
+
+    #[gtest]
+    #[tokio::test]
     async fn lists_courses_with_at_least_so_many_grades() {
-        let request = |filter| ListRequest::parse("", 0, "", "graded desc", filter).unwrap();
+        let request = |filter| ListRequest::parse("", 0, "", 0, "graded desc", filter).unwrap();
         // 300 averages 194.4 grades a report, so it's in at 194 and out at 195.
         expect_that!(
             numbers(&request("graded >= 1500 AND average_graded >= 194")).await,

@@ -3,8 +3,10 @@
 //!
 //! Words match the start of indexed words ("calc" finds "Calculus"), whole
 //! words ranking higher, except numbers and words of one or two letters, which
-//! match whole words, so "cs" finds Computer Sciences' initials and not every
-//! word starting with "cs". A word attached to a number is split from it:
+//! match whole words, so "cs 577" finds Computer Sciences' initials and not
+//! every word starting with "cs". The last word is a prefix whatever its
+//! length, since it may be half typed, when matching every word: "comp sc"
+//! finds COMP SCI. A word attached to a number is split from it:
 //! "math340" is "math 340".
 //!
 //! Courses that match every word rank first, then those that match some of
@@ -18,6 +20,10 @@
 //! A query has at most [`MAX_QUERY_BYTES`] and [`MAX_WORDS`] distinct words,
 //! since each word adds terms to the FTS5 query, whose cost grows faster than
 //! its terms.
+//!
+//! A course search can also be filtered and sorted like a List method, in the
+//! same SQL as its FTS5 query, so a filter narrows every match and not a page
+//! of them ([`courses`]).
 
 mod typos;
 
@@ -27,15 +33,15 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use sqlx::{AssertSqlSafe, SqliteConnection, SqlitePool};
+use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 use tokio::task::spawn_blocking;
 
 use self::typos::TypoIndex;
 use super::{
     Database, Error, Result,
     queries::{
-        Page,
-        list::{Paging, page_token::RequestKey},
+        ListRequest, Page,
+        list::{FilterField, Paging, Plan, page_token::RequestKey},
     },
 };
 
@@ -84,11 +90,24 @@ const INSTRUCTORS: Index = Index {
     weights: "1.0, 0.5",
 };
 
+impl Index {
+    /// How well a row matches, lower first, for a query that joins the
+    /// index's grade totals as `g`.
+    fn rank(&self) -> String {
+        let Self { table, weights, .. } = self;
+        format!("bm25({table}, 0, {weights}) * (1 + {POPULARITY} * ln(1 + coalesce(g.graded, 0)))")
+    }
+}
+
 const INDEXES: [&Index; 3] = [&COURSES, &SUBJECTS, &INSTRUCTORS];
 
-/// A search's query, as its distinct words in the order they first appear.
+/// A search's query, as its distinct words in the order they first appear,
+/// and which of them was typed last.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Query(Vec<String>);
+pub struct Query {
+    words: Vec<String>,
+    last: usize,
+}
 
 impl Query {
     /// Parses a search's `query`, which can't be empty, longer than
@@ -108,30 +127,62 @@ impl Query {
             )));
         }
         let mut words: Vec<String> = Vec::new();
+        let mut last = 0;
         for word in query_words(query) {
-            if !words.contains(&word) {
+            last = words.iter().position(|w| *w == word).unwrap_or_else(|| {
                 words.push(word);
-            }
+                words.len() - 1
+            });
         }
         if words.len() > MAX_WORDS {
             return Err(Error::InvalidArgument(format!(
                 "query can have at most {MAX_WORDS} different words."
             )));
         }
-        Ok(Self(words))
+        Ok(Self { words, last })
+    }
+
+    /// Each word as an FTS5 term, for matching every word: the last word
+    /// typed is a prefix whatever its length, since someone may still be
+    /// typing it, so "comp sc" finds COMP SCI and "comp sci 57" its 57x
+    /// courses. A lone letter isn't, since it would match most courses.
+    fn every_terms(&self) -> Vec<String> {
+        let lone_letter = self.words.len() == 1
+            && self.words[0].chars().count() == 1
+            && !is_number(&self.words[0]);
+        self.words
+            .iter()
+            .enumerate()
+            .map(|(i, word)| term(word, i == self.last && !lone_letter))
+            .collect()
+    }
+
+    /// Each word as an FTS5 term, for matching any word: a half-typed last
+    /// word only narrows the others' matches, so it's a prefix only as any
+    /// word is. With one word, matching any is matching every.
+    fn any_terms(&self) -> Vec<String> {
+        if self.words.len() == 1 {
+            self.every_terms()
+        } else {
+            self.words.iter().map(|word| term(word, false)).collect()
+        }
     }
 }
 
-/// Courses whose number, subjects or titles match all of `query`'s words,
-/// then those that match any of them, up to `limit` of them. Matching every
-/// word comes first so "math 222" puts MATH 222 above the many courses that
-/// only match "math".
-///
-/// # Errors
-///
-/// Returns an error if SQLite fails.
-pub async fn courses(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
-    search(db, &COURSES, query, &[" AND ", " OR "], limit).await
+/// A query's FTS5 queries: its words' terms joined to match every word, and
+/// to match any.
+struct Match {
+    every: String,
+    any: String,
+}
+
+impl Match {
+    fn new(every: Vec<String>, any: Vec<String>) -> Self {
+        Self {
+            every: join(every.into_iter(), " AND "),
+            any: join(any.into_iter(), " OR "),
+        }
+    }
 }
 
 /// Subjects whose abbreviation or name match all of `query`'s words, up to
@@ -141,7 +192,7 @@ pub async fn courses(db: &Database, query: &Query, limit: usize) -> Result<Vec<S
 ///
 /// Returns an error if SQLite fails.
 pub async fn subjects(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
-    search(db, &SUBJECTS, query, &[" AND "], limit).await
+    search(db, &SUBJECTS, query, false, limit).await
 }
 
 /// Instructors whose names, or their nicknames, match all of `query`'s words,
@@ -151,7 +202,7 @@ pub async fn subjects(db: &Database, query: &Query, limit: usize) -> Result<Vec<
 ///
 /// Returns an error if SQLite fails.
 pub async fn instructors(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
-    search(db, &INSTRUCTORS, query, &[" AND "], limit).await
+    search(db, &INSTRUCTORS, query, false, limit).await
 }
 
 /// How many results a page of search results has unless asked for another
@@ -187,7 +238,7 @@ impl SearchRequest {
 }
 
 /// The page of results `request` asks for from `search`, such as
-/// [`courses`]: `search::page(&request, async |q, n| search::courses(&db, q, n).await)`.
+/// [`subjects`]: `search::page(&request, async |q, n| search::subjects(&db, q, n).await)`.
 ///
 /// `search` gets the query and how many results to find. That's never fewer
 /// than [`FEW`], so whether a query's typos are corrected doesn't depend on
@@ -203,6 +254,108 @@ pub async fn page(
     let paging = request.paging;
     let found = search(&request.query, paging.end().max(FEW)).await?;
     Ok(paging.page(found.into_iter().skip(paging.offset).collect()))
+}
+
+/// A request for a page of courses that match a query, filtered and sorted
+/// like a List method's, parsed from its wire fields by
+/// [`CourseSearchRequest::parse`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CourseSearchRequest {
+    query: Query,
+    list: ListRequest,
+}
+
+impl CourseSearchRequest {
+    /// Parses a course search's `query`, `page_size`, `page_token` and `skip`
+    /// as [`SearchRequest::parse`] does, and its `order_by` and `filter` as
+    /// [`ListRequest::parse`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if any of them isn't valid.
+    pub fn parse(
+        query: &str,
+        page_size: i32,
+        page_token: &str,
+        skip: i32,
+        order_by: &str,
+        filter: &str,
+    ) -> Result<Self> {
+        let key = RequestKey::of(&["search", query, order_by, filter]);
+        let query = Query::parse(query)?;
+        let paging = Paging::new(page_size, page_token, skip, DEFAULT_PAGE_SIZE, key)?;
+        Ok(Self {
+            query,
+            list: ListRequest::with_paging(paging, order_by, filter)?,
+        })
+    }
+}
+
+/// The page of courses that match `request`'s query, its filter by
+/// `filters`, those that match every word first, each group best match
+/// first unless it sorts them by `order`, with how
+/// many match in all. Each row is a `T` read from `select`, which must
+/// select from `course_search s` and join the course's grade totals as `g`,
+/// for the ranking.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if `request`'s order or filter isn't
+/// valid for `order` and `filters`, or an error if SQLite fails.
+pub(crate) async fn courses<T>(
+    db: &Database,
+    request: &CourseSearchRequest,
+    select: &'static str,
+    order: &[(&str, &str)],
+    filters: &[FilterField],
+) -> Result<Page<T>>
+where
+    T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
+{
+    let rank = COURSES.rank();
+    let relevance = [("relevance", rank.as_str())];
+    let plan = if request.list.is_ordered() {
+        Plan::new(&request.list, order, filters, "", "s.course_id")?
+    } else {
+        Plan::new(
+            &request.list,
+            &relevance,
+            filters,
+            "relevance",
+            "s.course_id",
+        )?
+    };
+    // Without a filter, the FTS5 table alone counts the matches, without
+    // reading each one's course.
+    let plan = if request.list.is_filtered() {
+        plan
+    } else {
+        plan.counting_from("SELECT 1 FROM course_search")
+    };
+    let plan = &plan.in_one_query();
+    // Courses that match every word come first, as in `search`, and when
+    // sorted, each group is sorted, so "comp sci 5" by number lists COMP SCI
+    // 5xx before courses that only match "sci". With one word, every match
+    // matches every word.
+    let all_first = request.query.words.len() > 1;
+    let found = with_typos(db, &COURSES, &request.query, FEW, |m| async move {
+        let mut plan = plan.clone().and("course_search MATCH ?", m.any);
+        if all_first {
+            plan = plan.first(
+                "s.rowid IN (SELECT rowid FROM course_search WHERE course_search MATCH ?)",
+                m.every,
+            );
+        }
+        let page = plan.page::<T>(db, select).await?;
+        let count = usize::try_from(page.total_size.unwrap_or_default()).unwrap_or(usize::MAX);
+        Ok((page, count))
+    })
+    .await?;
+    Ok(found.unwrap_or(Page {
+        items: Vec::new(),
+        next_page_token: None,
+        total_size: Some(0),
+    }))
 }
 
 /// Each search table's [`TypoIndex`] of its words, built the first time a
@@ -254,86 +407,89 @@ pub async fn prepare(conn: &mut SqliteConnection) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// The IDs that match `query`'s words joined by each of `operators` in turn,
-/// each one's results after the previous ones', retried with typos corrected
-/// if they're fewer than [`FEW`].
+/// The IDs that match every one of `query`'s words, then, if `or_any`,
+/// those that match any of them, without repeats, up to `limit` of them,
+/// retried with typos corrected if they're fewer than [`FEW`].
 async fn search(
     db: &Database,
     index: &'static Index,
     query: &Query,
-    operators: &[&str],
+    or_any: bool,
     limit: usize,
 ) -> Result<Vec<String>> {
-    let words = &query.0;
-    if words.is_empty() {
-        return Ok(Vec::new());
-    }
-    let terms: Vec<String> = words.iter().map(|w| term(w)).collect();
-    let found = run_each(db.pool(), index, &terms, operators, limit).await?;
-    if found.len() >= FEW.min(limit) {
-        return Ok(found);
-    }
-    let typo_index = db.vocabularies().get(db.pool(), index.table).await?;
-    let corrected: Vec<String> = words
-        .iter()
-        .map(|word| {
-            let typos: Vec<String> = if word.chars().count() < 4 || is_number(word) {
-                Vec::new()
-            } else {
-                typo_index
-                    .one_typo_from(word)
-                    .map(|typo| format!("\"{typo}\""))
-                    .collect()
-            };
-            format!("({})", join(iter::once(term(word)).chain(typos), " OR "))
-        })
-        .collect();
-    run_each(db.pool(), index, &corrected, operators, limit).await
+    let single = query.words.len() == 1;
+    let found = with_typos(db, index, query, FEW.min(limit), |m| async move {
+        let mut found = run(db.pool(), index, &m.every, limit).await?;
+        // With one word, matching any is matching every.
+        if or_any && !single && found.len() < limit {
+            let mut seen: HashSet<String> = found.iter().cloned().collect();
+            for id in run(db.pool(), index, &m.any, limit).await? {
+                if seen.insert(id.clone()) {
+                    found.push(id);
+                }
+            }
+            found.truncate(limit);
+        }
+        let count = found.len();
+        Ok((found, count))
+    })
+    .await?;
+    Ok(found.unwrap_or_default())
 }
 
-/// The IDs that match `terms` joined by each of `operators` in turn, without
-/// repeats, up to `limit` of them. A query with one term is the same with any
-/// operator, so it runs once.
-async fn run_each(
-    pool: &SqlitePool,
-    index: &Index,
-    terms: &[String],
-    operators: &[&str],
-    limit: usize,
-) -> Result<Vec<String>> {
-    let operators = if terms.len() == 1 {
-        &operators[..operators.len().min(1)]
-    } else {
-        operators
-    };
-    let mut found: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    for operator in operators {
-        if found.len() >= limit {
-            break;
-        }
-        let query = join(terms.iter().cloned(), operator);
-        for id in run(pool, index, &query, limit).await? {
-            if seen.insert(id.clone()) {
-                found.push(id);
-            }
-        }
+/// What `matches` finds with `query`'s words as FTS5 terms, or, when that
+/// matches fewer than `enough`, with each word's typos corrected. `matches`
+/// gets the FTS5 queries and returns what it found and how many rows
+/// matched. A query without words finds nothing, `None`.
+// `matches` is a closure returning a future, not an `AsyncFn`, whose
+// futures the compiler can't yet prove `Send` for every lifetime.
+async fn with_typos<T, F>(
+    db: &Database,
+    index: &'static Index,
+    query: &Query,
+    enough: usize,
+    matches: impl Fn(Match) -> F,
+) -> Result<Option<T>>
+where
+    F: Future<Output = Result<(T, usize)>>,
+{
+    if query.words.is_empty() {
+        return Ok(None);
     }
-    found.truncate(limit);
-    Ok(found)
+    let (found, count) = matches(Match::new(query.every_terms(), query.any_terms())).await?;
+    if count >= enough {
+        return Ok(Some(found));
+    }
+    let typo_index = db.vocabularies().get(db.pool(), index.table).await?;
+    let correct = |terms: Vec<String>| -> Vec<String> {
+        terms
+            .into_iter()
+            .zip(&query.words)
+            .map(|(term, word)| {
+                let typos: Vec<String> = if word.chars().count() < 4 || is_number(word) {
+                    Vec::new()
+                } else {
+                    typo_index
+                        .one_typo_from(word)
+                        .map(|typo| format!("\"{typo}\""))
+                        .collect()
+                };
+                format!("({})", join(iter::once(term).chain(typos), " OR "))
+            })
+            .collect()
+    };
+    let corrected = Match::new(correct(query.every_terms()), correct(query.any_terms()));
+    let (found, _) = matches(corrected).await?;
+    Ok(Some(found))
 }
 
 /// The IDs that match an FTS5 query, best first. The SQL is the index's
 /// constants; the query and limit are bound parameters.
 async fn run(pool: &SqlitePool, index: &Index, query: &str, limit: usize) -> Result<Vec<String>> {
     let Index {
-        table,
-        id,
-        grades,
-        weights,
+        table, id, grades, ..
     } = index;
-    let rank =
-        format!("bm25({table}, 0, {weights}) * (1 + {POPULARITY} * ln(1 + coalesce(g.graded, 0)))");
+    let rank = index.rank();
     let sql = format!(
         "SELECT s.{id} FROM {table} s LEFT JOIN {grades} g USING ({id}) \
          WHERE {table} MATCH ?1 ORDER BY {rank}, s.{id} LIMIT ?2"
@@ -352,9 +508,10 @@ fn join(parts: impl Iterator<Item = String>, separator: &str) -> String {
 }
 
 /// A word as an FTS5 query. A whole-word match counts twice, so it ranks above
-/// a prefix.
-fn term(word: &str) -> String {
-    if word.chars().count() < 3 || is_number(word) {
+/// a prefix. Numbers and words under three letters match only whole words
+/// unless they're the `last` word typed.
+fn term(word: &str, last: bool) -> String {
+    if !last && (word.chars().count() < 3 || is_number(word)) {
         format!("\"{word}\"")
     } else {
         format!("(\"{word}\" OR \"{word}\"*)")
