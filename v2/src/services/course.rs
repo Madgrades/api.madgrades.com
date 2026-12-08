@@ -97,12 +97,9 @@ impl course_service_server::CourseService for CourseService {
                     search::courses(db, query, limit).await
                 })
                 .await?;
-                let mut found = Vec::with_capacity(page.items.len());
-                for id in &page.items {
-                    found.push(course(courses::get(db, id).await?)?);
-                }
+                let found = courses::batch_get(db, &page.items).await?;
                 Ok(SearchCoursesResponse {
-                    courses: found,
+                    courses: found.into_iter().map(course).collect::<Result<_, _>>()?,
                     next_page_token: page.next_page_token.unwrap_or_default(),
                 })
             },
