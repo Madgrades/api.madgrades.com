@@ -57,3 +57,5 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+# A module with children is foo.rs next to foo/, never foo/mod.rs.
+mod_module_files = "deny"
