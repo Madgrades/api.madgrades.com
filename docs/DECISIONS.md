@@ -239,6 +239,7 @@ a new entry, not an edit.
   filters of any size, so the site renders without processing data and
   drops its multi-call paths. The lists reuse the List methods'
   `ListRequest`, built by the server. #213.
+
 - **An MCP server at `api.madgrades.com/mcp`, with rmcp** (2026-12-08).
   AI assistants (Claude, ChatGPT, Cursor) look up grades through MCP's
   Streamable HTTP transport, served by api-v2 itself at `/mcp` rather than
