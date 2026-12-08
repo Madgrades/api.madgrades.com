@@ -116,7 +116,8 @@ pub async fn read(db: &Database, id: &str) -> Result<InstructorPageRows> {
 async fn total(db: &Database, instructor: &str) -> Result<Option<TotalRow>> {
     Ok(sqlx::query_as!(
         TotalRow,
-        "SELECT a, ab, b, bc, c, d, f, first_term_code, last_term_code FROM mv_instructor
+        "SELECT a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
+             d_count AS d, f_count AS f, first_term_code, last_term_code FROM mv_instructor
          WHERE instructor_id = ?1",
         instructor
     )
@@ -127,7 +128,8 @@ async fn total(db: &Database, instructor: &str) -> Result<Option<TotalRow>> {
 async fn terms(db: &Database, instructor: &str) -> Result<Vec<TermCounts>> {
     let rows = sqlx::query_as!(
         CountsRow,
-        "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_instructor_terms
+        "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
+             d_count AS d, f_count AS f FROM mv_instructor_terms
          WHERE instructor_id = ?1 ORDER BY term_code",
         instructor
     )
@@ -139,7 +141,8 @@ async fn terms(db: &Database, instructor: &str) -> Result<Vec<TermCounts>> {
 async fn course_rows(db: &Database, instructor: &str) -> Result<Vec<CourseRow>> {
     Ok(sqlx::query_as!(
         CourseRow,
-        "SELECT course_id, a, ab, b, bc, c, d, f, first_term_code, last_term_code
+        "SELECT course_id, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
+             d_count AS d, f_count AS f, first_term_code, last_term_code
          FROM mv_instructor_courses WHERE instructor_id = ?1 ORDER BY course_id",
         instructor
     )

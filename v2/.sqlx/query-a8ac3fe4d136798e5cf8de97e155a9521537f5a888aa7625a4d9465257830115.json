@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_instructor_terms\n         WHERE instructor_id = ?1 ORDER BY term_code",
+  "query": "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,\n             d_count AS d, f_count AS f FROM mv_instructor_terms\n         WHERE instructor_id = ?1 ORDER BY term_code",
   "describe": {
     "columns": [
       {
@@ -21,7 +21,7 @@
         "origin": {
           "Table": {
             "table": "mv_instructor_terms",
-            "name": "a"
+            "name": "a_count"
           }
         }
       },
@@ -32,7 +32,7 @@
         "origin": {
           "Table": {
             "table": "mv_instructor_terms",
-            "name": "ab"
+            "name": "ab_count"
           }
         }
       },
@@ -43,7 +43,7 @@
         "origin": {
           "Table": {
             "table": "mv_instructor_terms",
-            "name": "b"
+            "name": "b_count"
           }
         }
       },
@@ -54,7 +54,7 @@
         "origin": {
           "Table": {
             "table": "mv_instructor_terms",
-            "name": "bc"
+            "name": "bc_count"
           }
         }
       },
@@ -65,7 +65,7 @@
         "origin": {
           "Table": {
             "table": "mv_instructor_terms",
-            "name": "c"
+            "name": "c_count"
           }
         }
       },
@@ -76,7 +76,7 @@
         "origin": {
           "Table": {
             "table": "mv_instructor_terms",
-            "name": "d"
+            "name": "d_count"
           }
         }
       },
@@ -87,7 +87,7 @@
         "origin": {
           "Table": {
             "table": "mv_instructor_terms",
-            "name": "f"
+            "name": "f_count"
           }
         }
       }
@@ -106,5 +106,5 @@
       false
     ]
   },
-  "hash": "e5d65df61f7c288cc418a7f0d186e0ce3a1d23087ccd58e64546c2c8cafb44eb"
+  "hash": "a8ac3fe4d136798e5cf8de97e155a9521537f5a888aa7625a4d9465257830115"
 }
