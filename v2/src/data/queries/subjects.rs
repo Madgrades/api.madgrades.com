@@ -4,7 +4,7 @@ use sqlx::FromRow;
 
 use super::{
     GradeTotals,
-    list::{FilterField, ListRequest, Op, Page, Plan, text},
+    list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, text},
 };
 use crate::data::{Database, Error, Result};
 
@@ -58,12 +58,16 @@ const ORDER: &[(&str, &str)] = &[
     ("graded", "coalesce(g.graded, 0)"),
 ];
 
-const FILTERS: &[FilterField] = &[FilterField {
-    name: "abbreviation",
-    op: Op::Equals,
-    condition: "s.abbreviation = ?",
-    parse: text,
-}];
+const FILTERS: &[FilterField] = &[
+    FilterField {
+        name: "abbreviation",
+        op: Op::Equals,
+        condition: "s.abbreviation = ?",
+        parse: text,
+    },
+    GRADED,
+    AVERAGE_GRADED,
+];
 
 /// Gets the subject with `code`.
 ///
@@ -89,7 +93,8 @@ pub async fn get(db: &Database, code: &str) -> Result<Subject> {
 }
 
 /// Lists subjects, by code unless `request` sorts them by `name` (their
-/// code), `gpa` or `graded`. They can be filtered by `abbreviation`.
+/// code), `gpa` or `graded`. They can be filtered by `abbreviation`, and by
+/// at least so many `graded` or `average_graded`.
 ///
 /// # Errors
 ///
@@ -103,6 +108,8 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Subject>>
 
 #[cfg(test)]
 mod tests {
+    use googletest::prelude::*;
+
     use super::*;
     use crate::data::testing::database;
 
@@ -142,5 +149,36 @@ mod tests {
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].code, "320");
         assert_eq!(page.total_size, Some(1));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn lists_subjects_with_at_least_so_many_grades() {
+        let db = database().await;
+        let codes = async |filter| {
+            let request = ListRequest::parse(0, "", "", filter).unwrap();
+            let page = list(&db, &request).await.unwrap();
+            page.items.into_iter().map(|s| s.code).collect::<Vec<_>>()
+        };
+        expect_that!(
+            codes("graded >= 300").await,
+            elements_are![eq("266"), eq("320"), eq("600"), eq("912")]
+        );
+        // 236 averages exactly 18 grades a report and 235 averages 17.
+        expect_that!(
+            codes("average_graded >= 18").await,
+            elements_are![
+                eq("236"),
+                eq("266"),
+                eq("320"),
+                eq("448"),
+                eq("600"),
+                eq("912")
+            ]
+        );
+        expect_that!(
+            codes("graded >= 200 AND average_graded >= 100").await,
+            elements_are![eq("266"), eq("448"), eq("600")]
+        );
     }
 }

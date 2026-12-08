@@ -4,7 +4,7 @@ use sqlx::FromRow;
 
 use super::{
     GradeTotals,
-    list::{FilterField, ListRequest, Op, Page, Plan, text},
+    list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, text},
 };
 use crate::data::{Database, Error, Result};
 
@@ -53,12 +53,16 @@ const ORDER: &[(&str, &str)] = &[
     ("graded", "coalesce(g.graded, 0)"),
 ];
 
-const FILTERS: &[FilterField] = &[FilterField {
-    name: "display_name",
-    op: Op::Equals,
-    condition: "i.name = ?",
-    parse: text,
-}];
+const FILTERS: &[FilterField] = &[
+    FilterField {
+        name: "display_name",
+        op: Op::Equals,
+        condition: "i.name = ?",
+        parse: text,
+    },
+    GRADED,
+    AVERAGE_GRADED,
+];
 
 /// Gets the instructor with `id`.
 ///
@@ -96,7 +100,8 @@ pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Ins
 }
 
 /// Lists instructors, by ID unless `request` sorts them by `name` (their ID),
-/// `gpa` or `graded`. They can be filtered by `display_name`.
+/// `gpa` or `graded`. They can be filtered by `display_name`, and by at
+/// least so many `graded` or `average_graded`.
 ///
 /// # Errors
 ///
@@ -110,6 +115,8 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Instructo
 
 #[cfg(test)]
 mod tests {
+    use googletest::prelude::*;
+
     use super::*;
     use crate::data::testing::database;
 
@@ -147,5 +154,26 @@ mod tests {
         let request = ListRequest::parse(0, "", "", &format!("display_name = {name:?}")).unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].id, "0003467904");
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn lists_instructors_with_at_least_so_many_grades() {
+        let db = database().await;
+        let list = async |filter| {
+            let request = ListRequest::parse(0, "", "", filter).unwrap();
+            list(&db, &request).await.unwrap()
+        };
+        // Instructors with no grades count as 0, so a bound of 0 keeps them all.
+        expect_that!(list("average_graded >= 0").await.total_size, some(eq(222)));
+        expect_that!(list("graded >= 1").await.total_size, some(eq(131)));
+        let page = list("graded >= 500 AND average_graded >= 250").await;
+        expect_that!(
+            page.items,
+            elements_are![
+                field!(Instructor.id, eq("0004437386")),
+                field!(Instructor.id, eq("0004718432"))
+            ]
+        );
     }
 }

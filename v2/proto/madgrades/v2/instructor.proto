@@ -190,8 +190,11 @@ message ListInstructorsRequest {
   string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
 
   // Which instructors to return, in the [AIP-160](https://aip.dev/160) syntax
-  // with equality joined by `AND`, on `display_name`. For example,
-  // `display_name = "MARC RENAULT"`.
+  // with restrictions joined by `AND`: equality on `display_name`, and `>=`
+  // on `graded`, at least that many A to F grades in all, and on
+  // `average_graded`, at least that many per grade report on average.
+  // For example, `display_name = "MARC RENAULT"`, or
+  // `graded >= 1000 AND average_graded >= 20` for the explore page.
   string filter = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the instructors, as a comma-separated list of `name`, `gpa`
