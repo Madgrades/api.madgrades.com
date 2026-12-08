@@ -13,3 +13,9 @@ lint:
 breaking:
   use:
     - FILE
+  # The API dropped its google.api.http annotations, since it's served over
+  # gRPC and gRPC-Web only, so these imports left the build. That changes no
+  # message or method. One-time: remove once main no longer has them.
+  ignore:
+    - google/api/annotations.proto
+    - google/api/http.proto

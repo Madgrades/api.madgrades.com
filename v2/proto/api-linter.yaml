@@ -1,0 +1,4 @@
+# The API is served over gRPC and gRPC-Web only, with no HTTP transcoding, so
+# its methods have no google.api.http annotations.
+- disabled_rules:
+    - core::0127::http-annotation
