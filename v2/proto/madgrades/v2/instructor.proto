@@ -194,7 +194,8 @@ message ListInstructorsRequest {
   // on `graded`, at least that many A to F grades in all, and on
   // `average_graded`, at least that many per grade report on average.
   // For example, `display_name = "MARC RENAULT"`, or
-  // `graded >= 1000 AND average_graded >= 20` for the explore page.
+  // `graded >= 1000 AND average_graded >= 20` for the explore page. Each
+  // field can appear once.
   string filter = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the instructors, as a comma-separated list of `name`, `gpa`
@@ -233,7 +234,8 @@ message BatchGetInstructorsResponse {
 
 // The request message for `SearchInstructors`.
 message SearchInstructorsRequest {
-  // The words to search for, such as `renault`.
+  // The words to search for, such as `renault`: at most 200 bytes and 10
+  // different words.
   string query = 1 [(google.api.field_behavior) = REQUIRED];
 
   // The most instructors to return. The server returns at most 100, and 20 if

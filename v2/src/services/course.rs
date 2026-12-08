@@ -56,6 +56,7 @@ impl course_service_server::CourseService for CourseService {
     ) -> Result<Response<ListCoursesResponse>, Status> {
         let request = request.into_inner();
         let list = ListRequest::parse(
+            "",
             request.page_size,
             &request.page_token,
             &request.order_by,
@@ -152,6 +153,7 @@ impl course_service_server::CourseService for CourseService {
         let request = request.into_inner();
         let parent = CourseParent::parse("parent", &request.parent)?;
         let list = ListRequest::parse(
+            &request.parent,
             request.page_size,
             &request.page_token,
             &request.order_by,
