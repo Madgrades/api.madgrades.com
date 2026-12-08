@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT instructor_id AS \"instructor_id!\" FROM instructors WHERE code = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "instructor_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instructors",
+            "name": "instructor_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "cacadf4c6d959fdba79c01beeccfe3526fe3506e28a942f9c8cf25532113c0af"
+}

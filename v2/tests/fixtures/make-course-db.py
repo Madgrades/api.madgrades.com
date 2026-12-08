@@ -128,6 +128,15 @@ ROWS = [
         "OR id IN (SELECT course_offering_id FROM course_offerings)",
     ),
     (
+        "course_codes",
+        "SELECT * FROM src.course_codes WHERE course_id IN (SELECT course_id FROM courses)",
+    ),
+    (
+        "instructor_codes",
+        "SELECT * FROM src.instructor_codes "
+        "WHERE instructor_id IN (SELECT instructor_id FROM instructors)",
+    ),
+    (
         "course_search",
         "SELECT * FROM src.course_search WHERE course_id IN (SELECT course_id FROM courses)",
     ),
@@ -213,6 +222,30 @@ MATERIALIZED_VIEWS = {
 }
 
 
+# course-db's CourseListings: each course's latest term's listings, the one
+# most students took that term first, then most in every term, then by
+# abbreviation, recomputed so they agree with the slice's terms.
+STUDENTS = " + ".join(f"coalesce({x}_count, 0)" for x in GRADES)
+COURSE_LISTINGS = (
+    "WITH latest AS (SELECT course_id, max(term_code) AS term_code FROM course_offerings "
+    "GROUP BY course_id), "
+    "listings AS (SELECT DISTINCT co.course_id, o.subject_code FROM latest l "
+    "JOIN course_offerings co ON co.course_id = l.course_id AND co.term_code = l.term_code "
+    "JOIN offerings o ON o.course_offering_id = co.course_offering_id), "
+    "students AS (SELECT co.course_id, g.subject_code, "
+    "sum(CASE WHEN co.term_code = l.term_code THEN g.n END) AS latest, sum(g.n) AS total "
+    f"FROM (SELECT course_offering_id, subject_code, {STUDENTS} AS n FROM grades "
+    "WHERE course_offering_id IS NOT NULL) g "
+    "JOIN course_offerings co USING (course_offering_id) JOIN latest l USING (course_id) "
+    "GROUP BY co.course_id, g.subject_code) "
+    "SELECT li.course_id, row_number() OVER (PARTITION BY li.course_id "
+    "ORDER BY coalesce(st.latest, 0) DESC, coalesce(st.total, 0) DESC, "
+    "coalesce(s.abbreviation, li.subject_code), li.subject_code) - 1, li.subject_code "
+    "FROM listings li LEFT JOIN (SELECT DISTINCT subject_code, abbreviation FROM subjects) s "
+    "USING (subject_code) LEFT JOIN students st USING (course_id, subject_code)"
+)
+
+
 def literal(value):
     if value is None:
         return "NULL"
@@ -248,6 +281,7 @@ def main(release, tag):
             f"coalesce(t.grade_reports, 0), t.gpa FROM {resources} r "
             f"LEFT JOIN ({totals}) t USING ({key})"
         )
+    db.execute(f"INSERT INTO course_listings {COURSE_LISTINGS}")
     db.execute("INSERT INTO mv_schema SELECT version FROM src.mv_schema")
     for table, select in MATERIALIZED_VIEWS.items():
         db.execute(f"INSERT INTO {table} {select}")

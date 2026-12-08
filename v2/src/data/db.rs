@@ -56,7 +56,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
         "subjects",
         &["subject_code", "abbreviation", "name", "display_name"],
     ),
-    ("instructors", &["instructor_id", "name"]),
+    ("instructors", &["instructor_id", "name", "code"]),
     (
         "offerings",
         &[
@@ -144,7 +144,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ),
     (
         "courses",
-        &["course_id", "course_number", "title", "full_title"],
+        &["course_id", "course_number", "title", "full_title", "code"],
     ),
     (
         "course_offerings",
@@ -157,6 +157,15 @@ const SCHEMA: &[(&str, &[&str])] = &[
         ],
     ),
     ("legacy_ids", &["legacy_id", "kind", "id"]),
+    (
+        "course_codes",
+        &["code", "number", "assigned_course_id", "course_id"],
+    ),
+    ("instructor_codes", &["code", "number", "instructor_id"]),
+    (
+        "course_listings",
+        &["course_id", "position", "subject_code"],
+    ),
     (
         "course_grades",
         &["course_id", "graded", "grade_reports", "gpa"],

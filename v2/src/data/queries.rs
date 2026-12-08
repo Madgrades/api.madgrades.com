@@ -86,6 +86,12 @@ impl Kind {
     }
 }
 
+/// Whether `id` is a short code: lowercase letters only, which no UUID or
+/// instructor ID is.
+fn is_code(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase())
+}
+
 /// The current ID for `id`, which may be a legacy ID.
 async fn current_id(db: &Database, kind: Kind, id: &str) -> Result<String> {
     let kind = kind.as_str();

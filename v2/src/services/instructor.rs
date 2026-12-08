@@ -171,6 +171,7 @@ pub(super) fn instructor(instructor: instructors::Instructor) -> Result<Instruct
         graded: int32("graded", instructor.grades.graded)?,
         grade_reports: int32("grade_reports", instructor.grades.grade_reports)?,
         gpa: instructor.grades.gpa,
+        code: instructor.code,
     })
 }
 

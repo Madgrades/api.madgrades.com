@@ -145,3 +145,14 @@ async fn is_only_for_the_site_key() {
         .unwrap_err();
     expect_that!(status.code(), eq(Code::PermissionDenied));
 }
+
+#[gtest]
+#[tokio::test]
+async fn shows_an_instructor_by_their_code() {
+    let server = Server::start().await;
+    let page = show(&server, "cqgjg").await;
+    let instructor = page.instructor.unwrap();
+
+    expect_that!(instructor.name, eq(&format!("instructors/{GAO}")));
+    expect_that!(instructor.code, eq("cqgjg"));
+}

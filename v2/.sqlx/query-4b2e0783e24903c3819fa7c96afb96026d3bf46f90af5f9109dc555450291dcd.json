@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT i.instructor_id AS \"id!\", coalesce(i.name, '') AS \"display_name!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)\n           WHERE i.instructor_id IN (SELECT value FROM json_each(?1))",
+  "query": "SELECT i.instructor_id AS \"id!\", coalesce(i.name, '') AS \"display_name!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\",\n               coalesce(i.code, '') AS \"code!: String\"\n           FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)\n           WHERE i.instructor_id IN (SELECT value FROM json_each(?1))",
   "describe": {
     "columns": [
       {
@@ -42,6 +42,12 @@
             "name": "gpa"
           }
         }
+      },
+      {
+        "name": "code!: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -52,8 +58,9 @@
       false,
       false,
       false,
-      true
+      true,
+      false
     ]
   },
-  "hash": "688a1f3c8f2f2458210a6483ef2afda3b03a7eb7c2d3ddef64a5ab70c2c5084c"
+  "hash": "4b2e0783e24903c3819fa7c96afb96026d3bf46f90af5f9109dc555450291dcd"
 }

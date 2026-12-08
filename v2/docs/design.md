@@ -44,8 +44,8 @@ A request is parsed once, as it arrives: its names into the IDs they name, and a
 ### Resources
 
 - `subjects/{subject}`: a subject by its code, e.g. `subjects/266`.
-- `instructors/{instructor}`: an instructor by their ID.
-- `courses/{course}`: a course across terms, with its subjects, number, titles and legacy IDs.
+- `instructors/{instructor}`: an instructor by their ID or [code](#short-codes).
+- `courses/{course}`: a course across terms, with its subjects, number, titles, legacy IDs and [code](#short-codes).
 - `courses/{course}/offerings/{offering}`: a course in one term, with its sections, meetings and instructors. The parent `courses/-` lists every course's offerings.
 - `terms/{term}`: a term by its code, e.g. `terms/1252`.
 
@@ -102,6 +102,14 @@ Every result links to its madgrades.com page, at the configuration's `site_uri` 
 ### Legacy IDs
 
 Every Get accepts a legacy ID in place of a current one and returns the current resource, whose `name` has the current ID. A resource lists its legacy IDs in `legacy_ids`, so madgrades.com can redirect old links.
+
+### Short codes
+
+Courses and instructors have a short code, such as `gxsj` for COMP SCI 577, that madgrades.com's URLs use (`/courses/gxsj/introduction-to-algorithms`). course-db gives each one a permanent number and stores its [Sqids](https://sqids.org) encoding, lowercase letters only, so the API needs no Sqids: a code is a key it looks up in `course_codes` or by `instructors.code`. A resource's `code` field has its own code, and a code works in place of its ID wherever an ID does, as an alias ([AIP-122](https://aip.dev/122)): `courses/gxsj`, `instructors/vzghw`. The response's `name` keeps the UUID or employee ID, which stay the resource IDs. A course's code can be retired, when its ID was replaced and it took another's code; a retired code still leads to it, and the response's `code` is its own, so the site redirects to that. Since a code is only lowercase letters, it's never mistaken for a UUID, a legacy ID or an employee ID.
+
+`CourseService.ResolveCourseListing` resolves a listing such as `PSYCH 202` (case, spaces, dashes and `&` don't matter, so `psych-202` works) to the course listed that way most recently, through course-db's index of a listing's offerings by term, for madgrades.com's `/courses/psych-202` links. It's a custom method rather than a filter, since it returns the one course a listing means now, and is named `Resolve` because api-linter reads `Lookup` as a synonym for `Get`.
+
+The course page's `latest_subjects` are the course's listings in its latest term, the one most students took first, from course-db's `course_listings`, for its heading.
 
 ## Accounts and tokens
 

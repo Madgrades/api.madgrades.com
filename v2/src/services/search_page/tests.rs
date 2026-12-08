@@ -51,6 +51,7 @@ async fn finds_the_courses_a_search_matches() {
         page.courses[0].codes,
         unordered_elements_are![eq("COMP SCI 252"), eq("E C E 252")]
     );
+    expect_that!(page.courses[0].code, eq("ixjw"));
     expect_that!(page.total_count, ge(1));
     expect_that!(page.corrected_query, eq(""));
 }

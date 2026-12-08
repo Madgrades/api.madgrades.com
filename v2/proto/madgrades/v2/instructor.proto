@@ -15,7 +15,7 @@ option java_package = "com.madgrades.v2";
 service InstructorService {
   option (google.api.default_host) = "api.madgrades.com";
 
-  // Gets an instructor by their ID.
+  // Gets an instructor by their ID or their code.
   //
   // Request to `madgrades.v2.InstructorService/GetInstructor`:
   //
@@ -154,7 +154,8 @@ message Instructor {
     plural: "instructors"
   };
 
-  // The instructor's resource name, such as `instructors/0006043085`.
+  // The instructor's resource name, such as `instructors/0006043085`. Their
+  // code works in place of their ID too, as in `instructors/vzghw`.
   string name = 1 [(google.api.field_behavior) = IDENTIFIER];
 
   // The instructor's current name, such as `MARC RENAULT`.
@@ -172,12 +173,17 @@ message Instructor {
   // The average of the A to F grades given in the sections the instructor
   // taught, on UW–Madison's 4-point scale, or unset if none were given.
   optional double gpa = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The instructor's short code, such as `vzghw`: 4 or more lowercase
+  // letters, given once and never changed or reused, which madgrades.com's
+  // instructor URLs use.
+  string code = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // The request message for `GetInstructor`.
 message GetInstructorRequest {
   // The resource name of the instructor to get, such as
-  // `instructors/0006043085`.
+  // `instructors/0006043085`, or with their code, `instructors/vzghw`.
   string name = 1 [
     (google.api.field_behavior) = REQUIRED,
     (google.api.resource_reference) = {type: "api.madgrades.com/Instructor"}

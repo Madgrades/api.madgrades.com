@@ -11,7 +11,9 @@ use crate::{
     AppState,
     data::{
         queries::{
-            ListRequest, courses, grades as data_grades,
+            ListRequest,
+            courses::{self, ListingKey},
+            grades as data_grades,
             offerings::{self, Day, Meeting, Offering, Section, TimeOfDay},
         },
         search::CourseSearchRequest,
@@ -22,8 +24,8 @@ use crate::{
             Course, CourseGrades, CourseOffering, CourseOfferingGrades, GetCourseGradesRequest,
             GetCourseOfferingGradesRequest, GetCourseOfferingRequest, GetCourseRequest,
             ListCourseOfferingsRequest, ListCourseOfferingsResponse, ListCoursesRequest,
-            ListCoursesResponse, SearchCoursesRequest, SearchCoursesResponse, course_offering,
-            course_service_server,
+            ListCoursesResponse, ResolveCourseListingRequest, ResolveCourseListingResponse,
+            SearchCoursesRequest, SearchCoursesResponse, course_offering, course_service_server,
         },
     },
 };
@@ -46,6 +48,35 @@ impl course_service_server::CourseService for CourseService {
             "madgrades.v2.CourseService/GetCourse",
             &request,
             async |db| course(courses::get(db, &name.course).await?),
+        )
+        .await
+    }
+
+    async fn resolve_course_listing(
+        &self,
+        request: Request<ResolveCourseListingRequest>,
+    ) -> Result<Response<ResolveCourseListingResponse>, Status> {
+        let request = request.into_inner();
+        let listing = ListingKey::parse(&request.listing).ok_or_else(|| {
+            Status::invalid_argument(if request.listing.is_empty() {
+                "listing is required.".to_owned()
+            } else {
+                format!(
+                    "listing must be a subject's abbreviation and a course number, like \
+                     `COMP SCI 577`, not {:?}.",
+                    request.listing
+                )
+            })
+        })?;
+        respond(
+            &self.state,
+            "madgrades.v2.CourseService/ResolveCourseListing",
+            &request,
+            async |db| {
+                Ok(ResolveCourseListingResponse {
+                    course: Some(course(courses::lookup(db, &listing).await?)?),
+                })
+            },
         )
         .await
     }
@@ -223,6 +254,7 @@ pub(super) fn course(course: courses::Course) -> Result<Course, Status> {
         graded: int32("graded", course.grades.graded)?,
         grade_reports: int32("grade_reports", course.grades.grade_reports)?,
         gpa: course.grades.gpa,
+        code: course.code,
     })
 }
 

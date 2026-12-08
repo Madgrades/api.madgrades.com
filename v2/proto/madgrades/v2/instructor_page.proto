@@ -26,13 +26,13 @@ service InstructorPageService {
   // Request to `madgrades.v2.InstructorPageService/ShowInstructorPage`:
   //
   // ```textproto
-  // name: "instructors/0006043085"
+  // name: "instructors/vzghw"
   // ```
   //
   // Response, a `madgrades.v2.ShowInstructorPageResponse`:
   //
   // ```textproto
-  // instructor { name: "instructors/0006043085" display_name: "MARC RENAULT" graded: 6201 grade_reports: 140 gpa: 3.0153 }
+  // instructor { name: "instructors/0006043085" display_name: "MARC RENAULT" graded: 6201 grade_reports: 140 gpa: 3.0153 code: "vzghw" }
   // grades { a: 1629 ab: 991 b: 1438 bc: 788 c: 649 d: 383 f: 123 }
   // first_term { name: "terms/1182" display_name: "Fall 2017" season: SEASON_FALL year: 2017 }
   // last_term { name: "terms/1264" display_name: "Spring 2026" season: SEASON_SPRING year: 2026 }
@@ -51,7 +51,9 @@ service InstructorPageService {
 
 // The request message for `ShowInstructorPage`.
 message ShowInstructorPageRequest {
-  // The resource name of the instructor, such as `instructors/0006043085`.
+  // The resource name of the instructor, such as `instructors/vzghw`,
+  // with their code, which the site's URLs use, or their ID,
+  // `instructors/0006043085`.
   string name = 1 [
     (google.api.field_behavior) = REQUIRED,
     (google.api.resource_reference).type = "api.madgrades.com/Instructor"

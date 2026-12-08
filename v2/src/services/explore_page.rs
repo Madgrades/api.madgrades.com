@@ -172,6 +172,7 @@ async fn show(db: &Database, page: &Page) -> Result<ShowExplorePageResponse, Sta
                 .map(|c| {
                     row(
                         names::course(&c.id),
+                        c.code.clone(),
                         c.title.clone(),
                         page_filters::codes(c, &abbreviations),
                         &c.grades,
@@ -193,6 +194,7 @@ async fn show(db: &Database, page: &Page) -> Result<ShowExplorePageResponse, Sta
                 .map(|i| {
                     row(
                         names::instructor(&i.id),
+                        i.code,
                         i.display_name,
                         Vec::new(),
                         &i.grades,
@@ -209,6 +211,7 @@ async fn show(db: &Database, page: &Page) -> Result<ShowExplorePageResponse, Sta
                 .map(|s| {
                     row(
                         names::subject(&s.code),
+                        String::new(),
                         s.display_name,
                         Vec::new(),
                         &s.grades,
@@ -231,6 +234,7 @@ async fn show(db: &Database, page: &Page) -> Result<ShowExplorePageResponse, Sta
 
 fn row(
     resource: String,
+    code: String,
     display_name: String,
     codes: Vec<String>,
     grades: &GradeTotals,
@@ -251,6 +255,7 @@ fn row(
         graded: int32("graded", grades.graded)?,
         average_graded,
         gpa: grades.gpa,
+        code,
     })
 }
 
