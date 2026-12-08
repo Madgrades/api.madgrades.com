@@ -142,6 +142,13 @@ async fn landing_page_explains_the_api() {
     assert!(!page.body.contains(r#"name="csrf""#));
     assert!(page.body.contains("were carried over"));
     assert!(!page.body.contains("work only with"));
+    // The data's source, limits and terms of use.
+    assert!(
+        page.body
+            .contains(r#"<h2 id="data">Data and terms of use</h2>"#)
+    );
+    assert!(page.body.contains("provided as is, without warranty"));
+    assert!(page.body.contains("present it as official UW–Madison data"));
 }
 
 #[tokio::test]
