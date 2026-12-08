@@ -1,0 +1,414 @@
+//! Tests the MCP server over HTTP, as an assistant's client calls it:
+//! initializing, listing the tools, calling each, bad input and the rate
+//! limit.
+
+use reqwest::{StatusCode, header};
+use serde_json::{Value, json};
+
+use crate::api::Server;
+
+/// The protocol version the tests' requests say they speak.
+const PROTOCOL_VERSION: &str = "2025-06-18";
+
+/// Posts a JSON-RPC message to `/mcp` and returns the response's status
+/// and body.
+async fn post(server: &Server, body: &Value) -> (StatusCode, Value) {
+    let response = reqwest::Client::new()
+        .post(server.url("/mcp"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .header("mcp-protocol-version", PROTOCOL_VERSION)
+        .body(body.to_string())
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let text = response.text().await.unwrap();
+    let body = if text.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&text).unwrap_or_else(|_| panic!("not JSON: {text}"))
+    };
+    (status, body)
+}
+
+/// Calls the tool `name` with `arguments` and returns its result.
+async fn call(server: &Server, name: &str, arguments: Value) -> Value {
+    let (status, body) = post(
+        server,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], 7, "{body}");
+    body["result"].clone()
+}
+
+/// A successful tool result's structured content, checking it has the
+/// summary and the JSON as text too.
+fn content(result: &Value) -> &Value {
+    assert_eq!(result["isError"], false, "{result}");
+    let text = result["content"].as_array().unwrap();
+    assert_eq!(text.len(), 2, "{result}");
+    let json: Value = serde_json::from_str(text[1]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(json, result["structuredContent"]);
+    &result["structuredContent"]
+}
+
+/// A tool error's message.
+fn error_text(result: &Value) -> &str {
+    assert_eq!(result["isError"], true, "{result}");
+    result["content"][0]["text"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn initializes_and_lists_its_tools() {
+    let server = Server::start().await;
+    let (status, body) = post(
+        &server,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "1.0"},
+            },
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let result = &body["result"];
+    assert_eq!(result["serverInfo"]["name"], "madgrades");
+    assert!(result["capabilities"]["tools"].is_object(), "{result}");
+    let instructions = result["instructions"].as_str().unwrap();
+    assert!(instructions.contains("isn't affiliated"), "{instructions}");
+
+    let (status, body) = post(
+        &server,
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    let (status, body) = post(
+        &server,
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tools = body["result"]["tools"].as_array().unwrap();
+    let mut names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "compare_courses",
+            "get_course",
+            "get_course_grades",
+            "get_instructor",
+            "get_subject",
+            "search_courses",
+            "search_instructors",
+        ]
+    );
+    for tool in tools {
+        let description = tool["description"].as_str().unwrap();
+        assert!(description.contains("not an official record"), "{tool}");
+        assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
+        assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn searches_courses() {
+    let server = Server::start().await;
+    let result = call(
+        &server,
+        "search_courses",
+        json!({"query": "programing", "limit": 3}),
+    )
+    .await;
+    let found = content(&result);
+    let first = &found["courses"][0];
+    assert_eq!(first["codes"], json!(["COMP SCI 300"]), "{found}");
+    assert_eq!(first["title"], "Programming II");
+    assert_eq!(
+        first["url"],
+        "https://madgrades.com/courses/07eabcce-fdab-3781-99ca-7dc2dc3544ae"
+    );
+    assert!(found["courses"].as_array().unwrap().len() <= 3);
+    let summary = result["content"][0]["text"].as_str().unwrap();
+    assert!(
+        summary.contains("COMP SCI 300 (Programming II)"),
+        "{summary}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn gets_a_course_by_its_code() {
+    let server = Server::start().await;
+    for course in ["COMP SCI 300", "comp sci 300", "Programming II"] {
+        let result = call(&server, "get_course", json!({"course": course})).await;
+        let course_json = content(&result);
+        assert_eq!(course_json["title"], "Programming II", "{course}");
+        assert_eq!(course_json["grades"]["graded"], 1555, "{course_json}");
+        assert_eq!(course_json["grades"]["gpa"], 3.19, "{course_json}");
+        assert_ne!(course_json["terms"], json!([]));
+        let instructors = course_json["top_instructors"].as_array().unwrap();
+        assert!(!instructors.is_empty(), "{course_json}");
+        let graded: Vec<i64> = instructors
+            .iter()
+            .map(|i| i["graded"].as_i64().unwrap())
+            .collect();
+        assert!(graded.windows(2).all(|w| w[0] >= w[1]), "{graded:?}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn gets_a_courses_grades_by_term_and_instructor() {
+    let server = Server::start().await;
+    let whole = call(&server, "get_course", json!({"course": "COMP SCI 300"})).await;
+    let whole = content(&whole).clone();
+    let term = whole["terms"][0]["term"].as_str().unwrap();
+    let instructor = &whole["top_instructors"][0];
+    let last_name = instructor["name"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .last()
+        .unwrap()
+        .to_lowercase();
+
+    let by_term = call(
+        &server,
+        "get_course_grades",
+        json!({"course": "COMP SCI 300", "term": term}),
+    )
+    .await;
+    let by_term = content(&by_term);
+    assert_eq!(by_term["shown"]["term"], term, "{by_term}");
+    assert!(by_term["grades"]["graded"].as_i64().unwrap() > 0);
+    assert_ne!(by_term["instructors_in_term"], json!([]));
+
+    let by_instructor = call(
+        &server,
+        "get_course_grades",
+        json!({"course": "COMP SCI 300", "instructor": last_name}),
+    )
+    .await;
+    let by_instructor = content(&by_instructor);
+    assert_eq!(by_instructor["shown"]["instructor"], instructor["name"]);
+    assert_eq!(by_instructor["grades"]["graded"], instructor["graded"]);
+    assert_ne!(by_instructor["by_term"], json!([]));
+    assert!(
+        by_instructor["url"]
+            .as_str()
+            .unwrap()
+            .contains("?instructorId="),
+        "{by_instructor}"
+    );
+
+    let unknown = call(
+        &server,
+        "get_course_grades",
+        json!({"course": "COMP SCI 300", "term": "Fall 1066"}),
+    )
+    .await;
+    assert!(error_text(&unknown).contains("no grades for \"Fall 1066\""));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn searches_and_gets_instructors() {
+    let server = Server::start().await;
+    let found = call(&server, "search_instructors", json!({"query": "skrentny"})).await;
+    let found = content(&found);
+    let first = &found["instructors"][0];
+    assert_eq!(first["name"], "JIM SKRENTNY", "{found}");
+    assert_eq!(first["id"], "instructors/0000636841");
+
+    for instructor in ["skrentny", "636841", "instructors/0000636841"] {
+        let result = call(&server, "get_instructor", json!({"instructor": instructor})).await;
+        let detail = content(&result);
+        assert_eq!(detail["name"], "JIM SKRENTNY", "{instructor}");
+        assert_eq!(
+            detail["url"],
+            "https://madgrades.com/instructors/0000636841"
+        );
+        let courses = detail["courses"].as_array().unwrap();
+        assert!(!courses.is_empty(), "{detail}");
+        assert!(
+            courses[0]["url"]
+                .as_str()
+                .unwrap()
+                .ends_with("?instructorId=0000636841"),
+            "{detail}"
+        );
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn gets_a_subject() {
+    let server = Server::start().await;
+    for subject in ["COMP SCI", "Computer Sciences", "266", "compsci"] {
+        let result = call(
+            &server,
+            "get_subject",
+            json!({"subject": subject, "limit": 2}),
+        )
+        .await;
+        let detail = content(&result);
+        assert_eq!(detail["abbreviation"], "COMP SCI", "{subject}");
+        assert_eq!(detail["url"], "https://madgrades.com/subjects/266");
+        assert_eq!(detail["courses"].as_array().unwrap().len(), 2, "{detail}");
+    }
+    let by_gpa = call(
+        &server,
+        "get_subject",
+        json!({"subject": "COMP SCI", "sort": "highest_gpa"}),
+    )
+    .await;
+    let gpas: Vec<f64> = content(&by_gpa)["courses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["gpa"].as_f64().unwrap())
+        .collect();
+    assert!(gpas.windows(2).all(|w| w[0] >= w[1]), "{gpas:?}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn compares_courses() {
+    let server = Server::start().await;
+    let result = call(
+        &server,
+        "compare_courses",
+        json!({"courses": ["MATH 221", "MATH 222"]}),
+    )
+    .await;
+    let comparison = content(&result);
+    let courses = comparison["courses"].as_array().unwrap();
+    assert_eq!(courses[0]["codes"], json!(["MATH 221"]), "{comparison}");
+    assert_eq!(courses[1]["codes"], json!(["MATH 222"]));
+    assert_eq!(
+        comparison["compare_url"],
+        "https://madgrades.com/courses/2c825f2f-8ffd-32eb-b4a5-5ae0b15642db?compareWith=ddd2b9ef-a078-3410-a9fc-57703c32e571"
+    );
+
+    let one = call(&server, "compare_courses", json!({"courses": ["MATH 221"]})).await;
+    assert!(error_text(&one).contains("Pass 2 to 5 courses"));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn answers_bad_input_with_errors() {
+    let server = Server::start().await;
+    // What the assistant asked for not existing is the tool's answer.
+    let empty = call(&server, "get_course", json!({"course": " "})).await;
+    assert!(error_text(&empty).contains("The course is empty"));
+    let missing = call(&server, "get_course", json!({"course": "ZZZZ 999"})).await;
+    assert!(error_text(&missing).contains("No course matches"));
+    let no_id = call(
+        &server,
+        "get_course",
+        json!({"course": "00000000-0000-0000-0000-000000000000"}),
+    )
+    .await;
+    assert!(error_text(&no_id).contains("There's no course"));
+    let no_instructor = call(
+        &server,
+        "get_instructor",
+        json!({"instructor": "9999999999"}),
+    )
+    .await;
+    assert!(error_text(&no_instructor).contains("There's no instructor"));
+    let long = call(
+        &server,
+        "search_courses",
+        json!({"query": "a b c d e f g h i j k l"}),
+    )
+    .await;
+    assert_eq!(long["isError"], true, "{long}");
+
+    // Arguments that don't fit the schema are the tool's error too, so the
+    // assistant can correct them.
+    for (name, arguments) in [
+        ("get_course", json!({})),
+        ("search_courses", json!({"query": 5})),
+        ("get_subject", json!({"subject": "MATH", "sort": "best"})),
+    ] {
+        let result = call(&server, name, arguments).await;
+        assert!(
+            error_text(&result).contains("parameters"),
+            "{name}: {result}"
+        );
+    }
+
+    // A tool that doesn't exist is a JSON-RPC error.
+    let (status, body) = post(
+        &server,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "drop_tables", "arguments": {}},
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["id"], 3);
+    assert_eq!(body["error"]["code"], -32602, "{body}");
+
+    let (status, _) = post(&server, &json!("not a request")).await;
+    assert!(status.is_client_error(), "{status}");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn limits_each_address_with_its_own_bucket() {
+    let server = Server::start().await;
+    let list = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list"});
+    // The bucket holds 120 calls and refills at one a second.
+    let mut limited = None;
+    for _ in 0..125 {
+        let (status, body) = post(&server, &list).await;
+        if status == StatusCode::TOO_MANY_REQUESTS {
+            limited = Some(body);
+            break;
+        }
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    let body = limited.expect("the 121st call within a second is over the limit");
+    assert_eq!(body["jsonrpc"], "2.0");
+    assert_eq!(body["id"], 9);
+    assert_eq!(body["error"]["code"], -32000);
+    assert!(
+        body["error"]["data"]["retry_after_seconds"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+
+    // The API's anonymous bucket is separate.
+    let version = reqwest::Client::new()
+        .post(server.url("/madgrades.v2.VersionService/GetVersion"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(r#"{"name": "version"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(version.status(), StatusCode::OK);
+    server.stop().await;
+}
