@@ -115,6 +115,13 @@ fn random() -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
+/// The server's host, which every request names.
+const HOST: &str = "api.example.com";
+
+/// The cookies' names over https.
+const SESSION: &str = "__Host-mg_session";
+const SIGN_IN: &str = "__Host-mg_sign_in";
+
 fn config(github: Option<GitHub>) -> Config {
     Config {
         api_db: ":memory:".into(),
@@ -151,7 +158,11 @@ impl Browser {
             .map(|(name, value)| format!("{name}={value}"))
             .collect::<Vec<_>>()
             .join("; ");
-        let request = request.header(header::COOKIE, cookie).body(body).unwrap();
+        let request = request
+            .header(header::HOST, HOST)
+            .header(header::COOKIE, cookie)
+            .body(body)
+            .unwrap();
         let response = madgrades_api::app(self.state.clone())
             .oneshot(request)
             .await
@@ -162,6 +173,8 @@ impl Browser {
             assert!(attributes.contains(&"HttpOnly"), "{set_cookie}");
             assert!(attributes.contains(&"Secure"), "{set_cookie}");
             assert!(attributes.contains(&"SameSite=Lax"), "{set_cookie}");
+            assert!(attributes.contains(&"Path=/"), "{set_cookie}");
+            assert!(!set_cookie.contains("Domain="), "{set_cookie}");
             let (name, value) = attributes[0].split_once('=').unwrap();
             if value.is_empty() {
                 self.cookies.remove(name);
@@ -384,9 +397,9 @@ async fn signs_in_and_makes_tokens() {
     let page = sign_in(&mut browser, &mock).await;
     assert_eq!(page.status, StatusCode::SEE_OTHER, "{}", page.body);
     assert_eq!(location(&page), "/");
-    assert!(browser.cookies.contains_key("mg_session"));
+    assert!(browser.cookies.contains_key(SESSION));
     // The sign-in cookie is used up.
-    assert!(!browser.cookies.contains_key("mg_sign_in"));
+    assert!(!browser.cookies.contains_key(SIGN_IN));
 
     let page = browser.get("/").await;
     assert!(
@@ -445,7 +458,7 @@ async fn signs_in_and_makes_tokens() {
     let csrf = Browser::csrf(&browser.get("/").await);
     let page = browser.post("/auth/sign-out", &csrf).await;
     assert_eq!(page.status, StatusCode::SEE_OTHER);
-    assert!(!browser.cookies.contains_key("mg_session"));
+    assert!(!browser.cookies.contains_key(SESSION));
     let page = browser.get("/").await;
     assert!(page.body.contains("Sign in with GitHub"));
 
@@ -484,7 +497,7 @@ async fn rejects_a_forged_session() {
     let mut browser = Browser::new(&config(Some(mock.start().await))).await;
     browser
         .cookies
-        .insert("mg_session".to_owned(), "1.0.csrf".to_owned());
+        .insert(SESSION.to_owned(), "1.0.csrf".to_owned());
     let page = browser.get("/").await;
     assert!(page.body.contains("Sign in with GitHub"));
 }
@@ -507,7 +520,7 @@ async fn rejects_a_mismatched_or_missing_sign_in() {
         .await;
     assert_eq!(page.status, StatusCode::BAD_REQUEST);
     // The sign-in can't be retried.
-    assert!(!browser.cookies.contains_key("mg_sign_in"));
+    assert!(!browser.cookies.contains_key(SIGN_IN));
 
     browser.get("/auth/github").await;
     let page = browser.get("/auth/github/callback?state=x").await;
@@ -523,7 +536,7 @@ async fn rejects_a_mismatched_or_missing_sign_in() {
         "{}",
         page.body
     );
-    assert!(!browser.cookies.contains_key("mg_session"));
+    assert!(!browser.cookies.contains_key(SESSION));
 }
 
 #[tokio::test]
@@ -539,7 +552,7 @@ async fn reports_github_failing() {
         .get(&format!("/auth/github/callback?code={CODE}&state={state}"))
         .await;
     assert_eq!(page.status, StatusCode::BAD_GATEWAY);
-    assert!(!browser.cookies.contains_key("mg_session"));
+    assert!(!browser.cookies.contains_key(SESSION));
 }
 
 #[tokio::test]
@@ -565,4 +578,108 @@ async fn accounts_use_the_cookie_key() {
     assert!(Accounts::in_memory(&config).await.is_ok());
     config.cookie_key = Some(Secret::new([1; 16]));
     assert!(Accounts::in_memory(&config).await.is_err());
+}
+
+#[tokio::test]
+async fn a_session_under_the_unprefixed_name_is_ignored() {
+    let mock = MockGitHub::default();
+    let mut browser = Browser::new(&config(Some(mock.start().await))).await;
+    sign_in(&mut browser, &mock).await;
+    // A sibling subdomain could set `mg_session`, but not the `__Host-` one.
+    let session = browser.cookies.remove(SESSION).unwrap();
+    browser.cookies.insert("mg_session".to_owned(), session);
+    let page = browser.get("/").await;
+    assert!(page.body.contains("Sign in with GitHub"));
+}
+
+#[tokio::test]
+async fn signing_in_is_rate_limited_per_address() {
+    let mock = MockGitHub::default();
+    let mut browser = Browser::new(&config(Some(mock.start().await))).await;
+    for _ in 0..5 {
+        assert_eq!(
+            browser.get("/auth/github").await.status,
+            StatusCode::SEE_OTHER
+        );
+        let page = browser.get("/auth/github/callback?state=x").await;
+        assert_eq!(page.status, StatusCode::BAD_REQUEST);
+    }
+    // The bucket refills once a second while the requests run, so it may
+    // take a few more to empty it.
+    let mut page = browser.get("/auth/github/callback?code=x&state=x").await;
+    for _ in 0..100 {
+        if page.status != StatusCode::BAD_REQUEST {
+            break;
+        }
+        page = browser.get("/auth/github/callback?code=x&state=x").await;
+    }
+    assert_eq!(page.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(page.headers[header::RETRY_AFTER], "1");
+    assert!(page.body.contains("Slow down"), "{}", page.body);
+    // The rest of the site isn't.
+    assert_eq!(browser.get("/").await.status, StatusCode::OK);
+}
+
+/// Sends a request to the app as it arrives, with no `Host` added.
+async fn send_raw(browser: &Browser, request: Request<Body>) -> axum::http::Response<Body> {
+    madgrades_api::app(browser.state.clone())
+        .oneshot(request)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn refuses_requests_for_other_hosts_over_https() {
+    let browser = Browser::new(&config(None)).await;
+    let request = |host: Option<&str>, uri: &str| {
+        let mut request = Request::get(uri);
+        if let Some(host) = host {
+            request = request.header(header::HOST, host);
+        }
+        request.body(Body::empty()).unwrap()
+    };
+    for (host, uri) in [
+        (Some("evil.example"), "/"),
+        (Some("api.example.com.evil.example"), "/docs"),
+        (Some("evil.example"), SEARCH_COURSES),
+        (None, "/"),
+        // An absolute URI names the host, whatever `Host` says.
+        (Some(HOST), "http://evil.example/"),
+    ] {
+        let response = send_raw(&browser, request(host, uri)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::MISDIRECTED_REQUEST,
+            "{host:?} {uri}"
+        );
+        let body = body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(body.is_empty(), "{host:?} {uri}");
+    }
+    for (host, uri) in [
+        (Some(HOST), "/"),
+        (Some("API.Example.com:443"), "/docs"),
+        (None, "https://api.example.com/"),
+    ] {
+        let response = send_raw(&browser, request(host, uri)).await;
+        assert_eq!(response.status(), StatusCode::OK, "{host:?} {uri}");
+    }
+}
+
+#[tokio::test]
+async fn answers_any_host_over_http() {
+    let config = Config {
+        base_url: Url::parse("http://localhost:8080").unwrap(),
+        ..config(None)
+    };
+    let browser = Browser::new(&config).await;
+    for host in [Some("localhost:8080"), Some("127.0.0.1:8080"), None] {
+        let mut request = Request::get("/");
+        if let Some(host) = host {
+            request = request.header(header::HOST, host);
+        }
+        let response = send_raw(&browser, request.body(Body::empty()).unwrap()).await;
+        assert_eq!(response.status(), StatusCode::OK, "{host:?}");
+    }
 }

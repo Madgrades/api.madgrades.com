@@ -106,7 +106,7 @@ async fn signed_in(
     state: &AppState,
     jar: &SignedCookieJar,
 ) -> Result<Option<(Account, Session)>, Response> {
-    let Some(session) = Session::from_jar(jar) else {
+    let Some(session) = Session::from_jar(jar, state.accounts.cookie_names) else {
         return Ok(None);
     };
     match state.accounts.get(session.account).await {
@@ -213,11 +213,8 @@ pub(super) async fn sign_in(State(state): State<AppState>, jar: PrivateCookieJar
         return sign_in_off();
     };
     let authorization = github.authorize();
-    let jar = SignIn {
-        state: authorization.state,
-        verifier: authorization.verifier,
-    }
-    .save(jar);
+    let jar = SignIn::new(authorization.state, authorization.verifier)
+        .save(jar, state.accounts.cookie_names);
     (jar, Redirect::to(authorization.url.as_str())).into_response()
 }
 
@@ -237,7 +234,7 @@ pub(super) async fn callback(
     signed_jar: SignedCookieJar,
     Query(callback): Query<Callback>,
 ) -> Response {
-    let (private_jar, sign_in) = SignIn::take(private_jar);
+    let (private_jar, sign_in) = SignIn::take(private_jar, state.accounts.cookie_names);
     let response = finish_sign_in(&state, signed_jar, sign_in, callback).await;
     (private_jar, response).into_response()
 }
@@ -292,7 +289,11 @@ async fn finish_sign_in(
         }
     };
     tracing::info!(%account, "signed in");
-    (session.save(jar), Redirect::to("/")).into_response()
+    (
+        session.save(jar, state.accounts.cookie_names),
+        Redirect::to("/"),
+    )
+        .into_response()
 }
 
 fn expired_sign_in() -> Response {
@@ -315,5 +316,9 @@ pub(super) async fn sign_out(
         Ok(_) => return expired_form(),
         Err(response) => return response,
     }
-    (Session::clear(jar), Redirect::to("/")).into_response()
+    (
+        Session::clear(jar, state.accounts.cookie_names),
+        Redirect::to("/"),
+    )
+        .into_response()
 }

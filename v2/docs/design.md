@@ -61,7 +61,7 @@ Every call to the API's services needs an API token, sent as `authorization: Bea
 
 People sign in with GitHub at the root of api.madgrades.com to create a token. The server keeps an account's GitHub user ID, login, name and primary verified email, and a SHA-256 hash of its token, never the token itself, so a token is shown once when it's created. Creating a new one replaces it. A token is `mg_` and 256 random bits, so it's recognizable in a leak and can't be guessed.
 
-Sign-in is GitHub's OAuth authorization code flow with PKCE. Who's signed in is kept in a signed, `HttpOnly`, `Secure`, `SameSite=Lax` cookie, which also holds a random CSRF token that the forms to create a token and to sign out must send back.
+Sign-in is GitHub's OAuth authorization code flow with PKCE. The sign-in in progress, its `state`, PKCE verifier and start time, is kept in an encrypted cookie, and the server refuses it 10 minutes after it started, so a copied cookie can't be replayed against the callback later. Who's signed in is kept in a signed cookie, which also holds a random CSRF token that the forms to create a token and to sign out must send back, and when the session started; the server ends a session after 7 days. Both cookies are `HttpOnly`, `Secure`, `SameSite=Lax` and for the whole host, and over https their names have the `__Host-` prefix (`__Host-mg_session`, `__Host-mg_sign_in`), so another subdomain can't set or shadow them. Over plain http, in local development, they're `mg_session` and `mg_sign_in`.
 
 The token check is a layer over the server's whole router. Everything under `/madgrades.v2.*` needs a token except the paths it lists as public, `VersionService`'s and gRPC reflection's, so a new service needs one without doing anything. It rejects a call with the gRPC status `UNAUTHENTICATED`.
 
@@ -74,14 +74,15 @@ madgrades.com calls the API from the browser, so whatever key it sends is public
 
 ### Rate limits
 
-Every call counts against a limit, and a call over it is rejected with `RESOURCE_EXHAUSTED` and a `retry-after` saying when to try again:
+Every request counts against a limit, and one over it is rejected with a `retry-after` saying when to try again: a gRPC call with `RESOURCE_EXHAUSTED`, anything else with `429 Too Many Requests`.
 
 - The site key is limited per IP address.
 - A personal token is limited per token, from any address, with much more room than the site key. That's what a personal token is for: anyone who wants real volume signs in and gets one, so the API knows who its heavy users are, and one abused token is revoked without affecting anyone else.
+- Everything without a token, `VersionService`, reflection, the pages, the docs and `/v1`, is limited per IP address, to a bucket of 100 that refills at 10 a second: far more than a person browsing, and only there so one address can't flood the server. Signing in has its own bucket of 10 that refills at 1 a second, since each callback makes the server call GitHub.
 
-Limits are token buckets kept in memory, which is enough for one server. An account's limit is stored with it, so one can be raised without a release. A bucket that has refilled is the same as a new one, so it's dropped, and memory holds only the callers of the last minute or so.
+Limits are token buckets kept in memory, which is enough for one server. An account's limit is stored with it, so one can be raised without a release. A bucket that has refilled is the same as a new one, so it's dropped, and memory holds only the callers of the last minute or so. The counts of each caller's calls for the logs are kept for 10,000 callers between summaries; calls from any more are counted together.
 
-A client's address is its connection's, or, when the server is configured to trust the reverse proxy in front of it, the last address in `X-Forwarded-For`, which the proxy appends; the ones before it are whatever the client sent. An IPv6 client is limited by its `/64`, since one host can usually use any address in it.
+A client's address is its connection's, or, when the server is configured to trust the reverse proxy in front of it, the last address in `X-Forwarded-For`, which the proxy appends; the ones before it are whatever the client sent. An IPv6 client is limited by its `/56`, since an ISP usually gives one subscriber a whole `/56`.
 
 The site key's limit is sized for a network, not a person, since a dorm or campus network can put many students behind one address. A page on madgrades.com makes a few calls, and searches wait for typing to pause, so someone browsing all hour makes a few thousand. The site key's bucket holds 200 calls and refills at 5 a second, about 18,000 an hour per address: room for a building of people browsing, while copying the whole dataset through it would take hours. The server logs each address's call rate, so the limit can be set from real traffic.
 
@@ -114,6 +115,10 @@ The configuration's package isn't part of the API: `build.rs` leaves it out of t
 ## Routing
 
 The server owns api.madgrades.com's port, and takes HTTP/1.1 and HTTP/2 on it, including HTTP/2 without TLS as gRPC clients send it locally. It serves the gRPC services under their package path, `/madgrades.v2.*`, and reflection under `/grpc.reflection.*`, each taking gRPC and gRPC-Web, the docs at `/docs`, the pages at the root and `/auth`, and forwards `/v1` unchanged to the Rails app, so both versions run behind one address with no separate proxy. Turning `/v1` off removes the forwarding rule.
+
+Only `/v1` and `/assets/`, which v1's pages load, are forwarded. Rails serves its own sign-in and token routes outside them, so a path that leaves them once its dot segments are resolved, such as `/v1/%2e%2e/signout`, or that has an encoded slash or backslash, is a 404 rather than forwarded. The forwarded request's `X-Forwarded-For` is just the client's address, the one the rate limits use, so Rails sees the client rather than the proxy in front.
+
+Over https, the server answers only for `base_uri`'s host, from the request's URI or its `Host` header, and refuses any other with `421 Misdirected Request` and no body: the firewall lets in any Cloudflare address, and any Cloudflare customer can send requests from those naming any host. Locally, over http, it answers for any host.
 
 ## Code
 
