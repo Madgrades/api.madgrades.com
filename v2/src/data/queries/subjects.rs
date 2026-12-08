@@ -114,11 +114,31 @@ pub async fn get(db: &Database, code: &str) -> Result<Subject> {
 ///
 /// Returns [`Error::NotFound`] if any of them doesn't exist.
 pub async fn batch_get(db: &Database, codes: &[impl AsRef<str>]) -> Result<Vec<Subject>> {
+    let found = found(db, codes).await?;
+    in_order(codes, &found, |code| format!("subjects/{code}"))
+}
+
+/// The subjects with `codes` that exist, in their order.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn existing(db: &Database, codes: &[impl AsRef<str>]) -> Result<Vec<Subject>> {
+    let mut found = found(db, codes).await?;
+    Ok(codes
+        .iter()
+        .filter_map(|code| found.remove(code.as_ref()))
+        .collect())
+}
+
+/// The subjects with `codes` that exist, by code.
+async fn found(db: &Database, codes: &[impl AsRef<str>]) -> Result<HashMap<String, Subject>> {
     let json = ids_json(codes.iter().map(AsRef::as_ref));
     // [`SELECT`] with the macros' type overrides.
-    let found: HashMap<String, Subject> = sqlx::query_as!(
+    Ok(sqlx::query_as!(
         Row,
-        r#"SELECT s.subject_code AS "code!", coalesce(s.name, '') AS "display_name!: String",
+        r#"SELECT s.subject_code AS "code!",
+               coalesce(s.display_name, s.name, '') AS "display_name!: String",
                coalesce(s.abbreviation, '') AS "abbreviation!: String",
                coalesce(g.graded, 0) AS "graded!: i64",
                coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
@@ -130,8 +150,7 @@ pub async fn batch_get(db: &Database, codes: &[impl AsRef<str>]) -> Result<Vec<S
     .await?
     .into_iter()
     .map(|row| (row.code.clone(), Subject::from(row)))
-    .collect();
-    in_order(codes, &found, |code| format!("subjects/{code}"))
+    .collect())
 }
 
 /// Lists subjects, by code unless `request` sorts them by `name` (their
