@@ -1,93 +1,82 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_course_terms\n         WHERE course_id = ?1 ORDER BY term_code",
+  "query": "SELECT a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,\n             d_count AS d, f_count AS f FROM mv_course WHERE course_id = ?1",
   "describe": {
     "columns": [
       {
-        "name": "term_code",
+        "name": "a",
         "ordinal": 0,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_terms",
-            "name": "term_code"
-          }
-        }
-      },
-      {
-        "name": "a",
-        "ordinal": 1,
-        "type_info": "Integer",
-        "origin": {
-          "Table": {
-            "table": "mv_course_terms",
-            "name": "a"
+            "table": "mv_course",
+            "name": "a_count"
           }
         }
       },
       {
         "name": "ab",
-        "ordinal": 2,
+        "ordinal": 1,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_terms",
-            "name": "ab"
+            "table": "mv_course",
+            "name": "ab_count"
           }
         }
       },
       {
         "name": "b",
-        "ordinal": 3,
+        "ordinal": 2,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_terms",
-            "name": "b"
+            "table": "mv_course",
+            "name": "b_count"
           }
         }
       },
       {
         "name": "bc",
-        "ordinal": 4,
+        "ordinal": 3,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_terms",
-            "name": "bc"
+            "table": "mv_course",
+            "name": "bc_count"
           }
         }
       },
       {
         "name": "c",
-        "ordinal": 5,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_terms",
-            "name": "c"
+            "table": "mv_course",
+            "name": "c_count"
           }
         }
       },
       {
         "name": "d",
-        "ordinal": 6,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_terms",
-            "name": "d"
+            "table": "mv_course",
+            "name": "d_count"
           }
         }
       },
       {
         "name": "f",
-        "ordinal": 7,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_terms",
-            "name": "f"
+            "table": "mv_course",
+            "name": "f_count"
           }
         }
       }
@@ -102,9 +91,8 @@
       false,
       false,
       false,
-      false,
       false
     ]
   },
-  "hash": "1d4d878eb4f8e98164314e2532a8bda000fc83a5f171dd492442113b7efd0760"
+  "hash": "f10e5b2b9a0fcadaf4a0dce5c8d01b0983d678387581eedf35be1aa86f6d20bd"
 }

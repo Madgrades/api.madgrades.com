@@ -126,8 +126,10 @@ ROWS = [
 
 # course-db's MaterializedViews, which derive the course page's views from the
 # canonical tables, in order: later ones read earlier ones.
-LETTERS = ["a", "ab", "b", "bc", "c", "d", "f"]
-SUMS = ", ".join(f"coalesce(sum(g.{x}_count), 0) AS {x}" for x in LETTERS)
+GRADES = ["a", "ab", "b", "bc", "c", "d", "f", "s", "u", "cr", "n", "p", "i", "nw", "nr", "other"]
+COUNTS = [f"{x}_count" for x in GRADES] + ["grade_reports"]
+SUMS = ", ".join([f"coalesce(sum(g.{x}_count), 0)" for x in GRADES] + ["count(g.a_count)"])
+VIEW_SUMS = ", ".join(f"sum(t.{x})" for x in COUNTS)
 CREDITED = (
     "SELECT DISTINCT g.rowid AS grade_row, t.instructor_id FROM grades g "
     "JOIN teachings t ON t.term_code = g.term_code AND t.subject_code = g.subject_code "
@@ -139,15 +141,14 @@ MATERIALIZED_VIEWS = {
     "FROM course_offerings co LEFT JOIN grades g USING (course_offering_id) "
     "GROUP BY co.course_id, co.term_code",
     "mv_course": "SELECT c.course_id, "
-    + ", ".join(f"coalesce(sum(t.{x}), 0)" for x in LETTERS)
+    + ", ".join(f"coalesce(sum(t.{x}), 0)" for x in COUNTS)
     + " FROM courses c LEFT JOIN mv_course_terms t USING (course_id) GROUP BY c.course_id",
     "mv_course_instructor_terms": f"SELECT co.course_id, c.instructor_id, co.term_code, {SUMS} "
     f"FROM ({CREDITED}) c JOIN grades g ON g.rowid = c.grade_row "
     "JOIN course_offerings co USING (course_offering_id) "
     "GROUP BY co.course_id, c.instructor_id, co.term_code",
     "mv_course_instructors": "SELECT t.course_id, t.instructor_id, coalesce(i.name, ''), "
-    + ", ".join(f"sum(t.{x})" for x in LETTERS)
-    + ", min(t.term_code), max(t.term_code) FROM mv_course_instructor_terms t "
+    f"{VIEW_SUMS}, min(t.term_code), max(t.term_code) FROM mv_course_instructor_terms t "
     "JOIN instructors i USING (instructor_id) GROUP BY t.course_id, t.instructor_id",
 }
 

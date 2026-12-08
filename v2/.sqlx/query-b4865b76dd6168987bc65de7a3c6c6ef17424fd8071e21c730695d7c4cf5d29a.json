@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_course_instructor_terms\n         WHERE course_id = ?1 AND instructor_id = ?2 ORDER BY term_code",
+  "query": "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,\n             d_count AS d, f_count AS f FROM mv_course_instructor_terms\n         WHERE course_id = ?1 AND instructor_id = ?2 ORDER BY term_code",
   "describe": {
     "columns": [
       {
@@ -21,7 +21,7 @@
         "origin": {
           "Table": {
             "table": "mv_course_instructor_terms",
-            "name": "a"
+            "name": "a_count"
           }
         }
       },
@@ -32,7 +32,7 @@
         "origin": {
           "Table": {
             "table": "mv_course_instructor_terms",
-            "name": "ab"
+            "name": "ab_count"
           }
         }
       },
@@ -43,7 +43,7 @@
         "origin": {
           "Table": {
             "table": "mv_course_instructor_terms",
-            "name": "b"
+            "name": "b_count"
           }
         }
       },
@@ -54,7 +54,7 @@
         "origin": {
           "Table": {
             "table": "mv_course_instructor_terms",
-            "name": "bc"
+            "name": "bc_count"
           }
         }
       },
@@ -65,7 +65,7 @@
         "origin": {
           "Table": {
             "table": "mv_course_instructor_terms",
-            "name": "c"
+            "name": "c_count"
           }
         }
       },
@@ -76,7 +76,7 @@
         "origin": {
           "Table": {
             "table": "mv_course_instructor_terms",
-            "name": "d"
+            "name": "d_count"
           }
         }
       },
@@ -87,7 +87,7 @@
         "origin": {
           "Table": {
             "table": "mv_course_instructor_terms",
-            "name": "f"
+            "name": "f_count"
           }
         }
       }
@@ -106,5 +106,5 @@
       false
     ]
   },
-  "hash": "0650afa9ce6ec0de6e75b568448bf64124bd6918a66de97adaea4f2f0bcd22d6"
+  "hash": "b4865b76dd6168987bc65de7a3c6c6ef17424fd8071e21c730695d7c4cf5d29a"
 }

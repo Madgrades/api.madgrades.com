@@ -64,10 +64,10 @@ Each page view that needs a fast lookup has its own denormalized read model in c
 
 - **Same build, same file.** No separate job, no incremental update, no path that writes canonical data without them. A release is immutable: a new file each time, opened `immutable=1`.
 - **Derived from the canonical tables only, by SQL in the build**, never from the raw source data in a second code path.
-- **Checked at build time.** The build fails if any view disagrees with a recomputation from the canonical tables, over every course: each term's and course's counts from its grade rows, each course's A to F total and GPA against `course_grades`, each instructor's per-term counts from the grade rows they're credited with, their totals and first and last terms against those, the terms against the course offerings, and the names against `instructors`.
+- **Checked at build time.** The build fails if any view disagrees with the canonical tables, over every course. Each view is compared both ways with a recomputation, so a missing row fails like a wrong one, and checked against what course-db's totals compute on their own (`course_grades` and `instructor_grades`) and against bounds between a course's terms and its instructors.
 - **Checked when a release opens.** The server refuses a release without the `mv_*` tables and columns it reads, or whose `mv_schema.version` is older than `MV_SCHEMA_VERSION` in `data/db.rs`, the same way it requires every other table.
 
-The course page's views, keyed by the selections it can show: `mv_course` (course), `mv_course_terms` (course and term: every term offered, all 0 without grades), `mv_course_instructors` (course and instructor, with the name and first and last terms) and `mv_course_instructor_terms` (course, instructor and term, with an index by course and term for a term's instructors). The test fixture's views are recomputed from its slice with course-db's SQL (`tests/fixtures/make-course-db.py`).
+The course page's views, keyed by the selections it can show: `mv_course` (course), `mv_course_terms` (course and term: every term offered, all 0 without grades), `mv_course_instructors` (course and instructor, with the name and first and last terms) and `mv_course_instructor_terms` (course, instructor and term). Each holds the grade report's full distribution (`{grade}_count`) and `grade_reports`; the course page reads the A to F counts. The test fixture's views are recomputed from its slice with course-db's SQL (`tests/fixtures/make-course-db.py`).
 
 ### Search
 

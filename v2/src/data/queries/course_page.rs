@@ -161,7 +161,8 @@ pub async fn read(
 async fn total(db: &Database, course: &str) -> Result<GpaCounts> {
     let row = sqlx::query_as!(
         GpaCounts,
-        "SELECT a, ab, b, bc, c, d, f FROM mv_course WHERE course_id = ?1",
+        "SELECT a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
+             d_count AS d, f_count AS f FROM mv_course WHERE course_id = ?1",
         course
     )
     .fetch_optional(db.pool())
@@ -173,7 +174,8 @@ async fn total(db: &Database, course: &str) -> Result<GpaCounts> {
 async fn terms(db: &Database, course: &str) -> Result<Vec<TermCounts>> {
     let rows = sqlx::query_as!(
         CountsRow,
-        "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_course_terms
+        "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
+             d_count AS d, f_count AS f FROM mv_course_terms
          WHERE course_id = ?1 ORDER BY term_code",
         course
     )
@@ -184,7 +186,8 @@ async fn terms(db: &Database, course: &str) -> Result<Vec<TermCounts>> {
 
 async fn instructors(db: &Database, course: &str) -> Result<Vec<InstructorCounts>> {
     let rows = sqlx::query!(
-        "SELECT instructor_id, display_name, a, ab, b, bc, c, d, f, first_term_code,
+        "SELECT instructor_id, display_name, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
+             d_count AS d, f_count AS f, first_term_code,
              last_term_code
          FROM mv_course_instructors WHERE course_id = ?1 ORDER BY instructor_id",
         course
@@ -221,7 +224,8 @@ async fn instructor_terms(
     };
     let rows = sqlx::query_as!(
         CountsRow,
-        "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_course_instructor_terms
+        "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
+             d_count AS d, f_count AS f FROM mv_course_instructor_terms
          WHERE course_id = ?1 AND instructor_id = ?2 ORDER BY term_code",
         course,
         instructor
