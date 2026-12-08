@@ -148,7 +148,7 @@ It makes the database at `target/sqlx/dev.sqlite` and runs `cargo sqlx prepare -
 
 ## Changing the API
 
-The `.proto` files in `proto/` define the API, and their comments are its reference, so every message, field and method needs one, in Markdown, and every method's comment has an example request and response. Follow the [AIPs](https://aip.dev): resources have a `name`, methods are the standard Get and List or custom methods, and each has a `google.api.http` GET mapping. Each service has a module in `src/services/` that implements the trait tonic generates for it, and `src/services.rs` routes it. A method parses its request first, its names with `services::names` and a List's or search's fields with `ListRequest::parse` or `SearchRequest::parse`, and then answers through `services::respond`, which reads the current course data, caches the response by the data's version, and returns `UNAVAILABLE` before there's any. Errors from the data become gRPC codes in `services::status`. The services' tests call them over gRPC against the fixture with `services::testing::Server`, and the matrix in `src/services.rs` checks every method's authorization.
+The `.proto` files in `proto/` define the API, and their comments are its reference, so every message, field and method needs one, in Markdown, and every method's comment has an example request and response in protobuf text format, as the existing methods write them. Follow the [AIPs](https://aip.dev): resources have a `name`, and methods are the standard Get and List or custom methods. The API is gRPC and gRPC-Web only, so methods have no `google.api.http` annotation; `api-linter.yaml` turns off the rule that asks for one. Each service has a module in `src/services/` that implements the trait tonic generates for it, and `src/services.rs` routes it. A method parses its request first, its names with `services::names` and a List's or search's fields with `ListRequest::parse` or `SearchRequest::parse`, and then answers through `services::respond`, which reads the current course data, caches the response by the data's version, and returns `UNAVAILABLE` before there's any. Errors from the data become gRPC codes in `services::status`. The services' tests call them over gRPC against the fixture with `services::testing::Server`, and the matrix in `src/services.rs` checks every method's authorization.
 
 The server's Rust types, its gRPC services, its configuration's types and its docs pages are generated from `proto/descriptor.binpb`, a descriptor set built from the `.proto` files and their imports with their comments, so the build needs neither buf nor protoc. Reflection serves it too, without the configuration's package, `madgrades.config.v1`, which `build.rs` leaves out of the API's copy, as the docs do. After changing a `.proto` file, rebuild it from `proto/` and commit it with the change:
 
@@ -162,7 +162,7 @@ CI checks the `.proto` files from `proto/` with these, so run them too:
 buf lint
 buf format -d --exit-code
 buf build -o /tmp/protos.binpb
-api-linter --descriptor-set-in /tmp/protos.binpb madgrades/v2/*.proto
+api-linter --config api-linter.yaml --descriptor-set-in /tmp/protos.binpb madgrades/v2/*.proto
 ```
 
 CI also runs `buf breaking` against the pull request's base, so a change that would break clients, such as renaming or removing a field, fails. `buf format -w` fixes formatting, and `buf dep update` updates the googleapis dependency in `buf.lock`.

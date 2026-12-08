@@ -42,7 +42,6 @@ pub(crate) struct MethodLink {
     /// The method's full gRPC name, such as
     /// `madgrades.v2.CourseService/GetCourse`.
     pub(super) grpc: String,
-    pub(super) http: Http,
     pub(super) resource: Option<String>,
 }
 
@@ -62,8 +61,7 @@ pub(crate) struct Resource {
     pub(super) enums: Vec<Enum>,
 }
 
-/// A method, with its request's fields, its response, an example call and
-/// its REST equivalent.
+/// A method, with its request's fields, its response and an example call.
 #[derive(Debug)]
 pub(crate) struct Method {
     pub(super) name: String,
@@ -72,22 +70,9 @@ pub(crate) struct Method {
     pub(super) grpc: String,
     /// A `buf curl` command that calls the method.
     pub(super) example: String,
-    pub(super) http: Http,
     pub(super) description: String,
     pub(super) request: Vec<Field>,
     pub(super) response: TypeName,
-}
-
-/// A method's REST equivalent: the HTTP verb and URL path of its
-/// `google.api.http` annotation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Http {
-    pub(crate) verb: &'static str,
-    /// The path template as written, such as `/v2/{name=courses/*}`.
-    pub(crate) template: String,
-    /// The path with each variable written as its resource's pattern, such as
-    /// `/v2/courses/{course}`.
-    pub(super) path: String,
 }
 
 /// A message and its fields.
@@ -99,7 +84,8 @@ pub(crate) struct Message {
     pub(super) fields: Vec<Field>,
 }
 
-/// A field of a message, by its JSON name.
+/// A field of a message, by its name in the `.proto` file, as the examples
+/// in the comments write it in text format.
 #[derive(Debug)]
 pub(crate) struct Field {
     pub(super) name: String,
@@ -137,7 +123,7 @@ pub(crate) enum ModelError {
     /// The descriptor set isn't valid.
     Descriptor(DescriptorError),
     /// The descriptor set doesn't define an extension, such as
-    /// `google.api.http`.
+    /// `google.api.field_behavior`.
     MissingExtension(&'static str),
 }
 
@@ -181,7 +167,6 @@ impl Api {
 
 /// The `google.api` extensions the docs read.
 struct Extensions {
-    http: ExtensionDescriptor,
     field_behavior: ExtensionDescriptor,
     resource: ExtensionDescriptor,
     resource_reference: ExtensionDescriptor,
@@ -209,7 +194,6 @@ impl<'a> Reader<'a> {
                 .ok_or(ModelError::MissingExtension(name))
         };
         let extensions = Extensions {
-            http: extension("google.api.http")?,
             field_behavior: extension("google.api.field_behavior")?,
             resource: extension("google.api.resource")?,
             resource_reference: extension("google.api.resource_reference")?,
@@ -267,7 +251,6 @@ impl<'a> Reader<'a> {
                 .map(|method| MethodLink {
                     name: method.name().to_owned(),
                     grpc: grpc_name(&method),
-                    http: self.http(&method),
                     resource: self
                         .method_resource(&method)
                         .map(|resource| resource.slug.clone()),
@@ -328,11 +311,10 @@ impl<'a> Reader<'a> {
     }
 
     fn method(&self, method: &MethodDescriptor, page: &str) -> Method {
-        let http = self.http(method);
         let grpc = grpc_name(method);
         Method {
             name: method.name().to_owned(),
-            example: self.example(method, &grpc, &http),
+            example: self.example(method, &grpc),
             grpc,
             description: describe(&method.parent_file(), method.path()),
             request: method
@@ -341,22 +323,20 @@ impl<'a> Reader<'a> {
                 .map(|field| self.field(&field, page))
                 .collect(),
             response: self.type_name(&method.output(), page),
-            http,
         }
     }
 
     /// A `buf curl` command that calls `method`, with its request's required
     /// fields. Resource names are written as their patterns, such as
     /// `courses/{course}`, and other strings as their field's name.
-    fn example(&self, method: &MethodDescriptor, grpc: &str, http: &Http) -> String {
-        let request = method.input();
-        let fields: Vec<_> = request
+    fn example(&self, method: &MethodDescriptor, grpc: &str) -> String {
+        let fields: Vec<_> = method
+            .input()
             .fields()
             .filter(|field| self.behaviors(field).iter().any(|b| b == "REQUIRED"))
             .map(|field| {
                 let value = self
-                    .path_value(&request, &http.template, field.name())
-                    .or_else(|| self.reference_pattern(&field))
+                    .reference_pattern(&field)
                     .unwrap_or_else(|| format!("{{{}}}", field.name()));
                 let value = format!("{value:?}");
                 let value = if field.is_list() {
@@ -364,7 +344,7 @@ impl<'a> Reader<'a> {
                 } else {
                     value
                 };
-                format!("{:?}: {value}", field.json_name())
+                format!("{:?}: {value}", field.name())
             })
             .collect();
 
@@ -377,23 +357,6 @@ impl<'a> Reader<'a> {
         }
         lines.push(format!("{BASE_URL}/{grpc}"));
         lines.join(" \\\n  ")
-    }
-
-    /// The value the path template gives a field, written as its resource's
-    /// pattern, such as `courses/{course}` for `{name=courses/*}`.
-    fn path_value(
-        &self,
-        request: &MessageDescriptor,
-        template: &str,
-        field: &str,
-    ) -> Option<String> {
-        let start = template.find(&format!("{{{field}="))?;
-        let end = start + template[start..].find('}')?;
-        let variable = &template[start + 1..end];
-        self.variable_pattern(request, variable).or_else(|| {
-            let (_, segments) = variable.split_once('=')?;
-            Some(segments.to_owned())
-        })
     }
 
     /// The pattern of the resource a field refers to, if it refers to one.
@@ -453,7 +416,7 @@ impl<'a> Reader<'a> {
         }
 
         Field {
-            name: field.json_name().to_owned(),
+            name: field.name().to_owned(),
             type_name,
             behaviors: self.behaviors(field),
             description: describe(&field.parent_file(), field.path()),
@@ -506,67 +469,6 @@ impl<'a> Reader<'a> {
             })
         })
     }
-
-    fn http(&self, method: &MethodDescriptor) -> Http {
-        let rule = message_extension(&method.options(), &self.extensions.http);
-        let (verb, template) = rule
-            .and_then(|rule| {
-                ["get", "put", "post", "delete", "patch"]
-                    .into_iter()
-                    .find(|verb| rule.has_field_by_name(verb))
-                    .map(|verb| (verb, string_field(&rule, verb)))
-            })
-            .unwrap_or_default();
-        let path = self.readable_path(&method.input(), &template);
-        Http {
-            verb: match verb {
-                "get" => "GET",
-                "put" => "PUT",
-                "post" => "POST",
-                "delete" => "DELETE",
-                "patch" => "PATCH",
-                _ => "",
-            },
-            template,
-            path,
-        }
-    }
-
-    /// Writes each `{field=segments}` variable in a path template as the
-    /// pattern of the resource the field refers to, such as
-    /// `courses/{course}` for `{name=courses/*}`.
-    fn readable_path(&self, request: &MessageDescriptor, template: &str) -> String {
-        let mut path = String::new();
-        let mut rest = template;
-        while let Some(start) = rest.find('{') {
-            let Some(end) = rest[start..].find('}').map(|end| start + end) else {
-                break;
-            };
-            path.push_str(&rest[..start]);
-            let variable = &rest[start + 1..end];
-            path.push_str(
-                &self
-                    .variable_pattern(request, variable)
-                    .unwrap_or_else(|| format!("{{{variable}}}")),
-            );
-            rest = &rest[end + 1..];
-        }
-        path.push_str(rest);
-        path
-    }
-
-    fn variable_pattern(&self, request: &MessageDescriptor, variable: &str) -> Option<String> {
-        let (field, segments) = variable.split_once('=')?;
-        let field = request.get_field_by_name(field)?;
-        let reference = message_extension(&field.options(), &self.extensions.resource_reference)?;
-        let resource_type = string_field(&reference, "type");
-        self.resources
-            .iter()
-            .filter(|resource| resource.resource_type == resource_type)
-            .flat_map(|resource| &resource.patterns)
-            .find(|pattern| wildcards(pattern) == segments)
-            .cloned()
-    }
 }
 
 /// A method's full gRPC name, such as
@@ -574,22 +476,6 @@ impl<'a> Reader<'a> {
 /// leading `/`.
 fn grpc_name(method: &MethodDescriptor) -> String {
     format!("{}/{}", method.parent_service().full_name(), method.name())
-}
-
-/// A resource pattern with each variable replaced by `*`, as path templates
-/// write it: `courses/*` for `courses/{course}`.
-fn wildcards(pattern: &str) -> String {
-    pattern
-        .split('/')
-        .map(|segment| {
-            if segment.starts_with('{') {
-                "*"
-            } else {
-                segment
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 fn enumeration(enumeration: &EnumDescriptor) -> Enum {
@@ -771,17 +657,17 @@ mod tests {
 
         let get = &course.methods[0];
         assert_eq!(get.grpc, "madgrades.v2.CourseService/GetCourse");
-        assert_eq!(get.http.verb, "GET");
-        assert_eq!(get.http.template, "/v2/{name=courses/*}");
-        assert_eq!(get.http.path, "/v2/courses/{course}");
         assert_eq!(get.request[0].name, "name");
         assert_eq!(get.request[0].behaviors, ["REQUIRED"]);
         assert_eq!(get.response.label, "Course");
         assert_eq!(get.response.href.as_deref(), Some("#madgrades.v2.Course"));
-        assert!(get.description.contains(">GET /v2/courses/641b1ff9"));
+        assert!(
+            get.description
+                .contains("<pre><code class=\"language-textproto\">name: \"courses/641b1ff9")
+        );
 
         let list = &course.methods[1];
-        assert_eq!(list.request[0].name, "pageSize");
+        assert_eq!(list.request[0].name, "page_size");
         assert_eq!(list.request[0].behaviors, ["OPTIONAL"]);
     }
 
@@ -831,10 +717,6 @@ mod tests {
         let api = api();
         let offering = api.resource("courseOffering").unwrap();
         assert_eq!(offering.patterns, ["courses/{course}/offerings/{offering}"]);
-        assert_eq!(
-            offering.methods[0].http.path,
-            "/v2/courses/{course}/offerings/{offering}"
-        );
         let message = &offering.messages[0];
         assert_eq!(message.name, "CourseOffering");
         let name = &message.fields[0];
@@ -861,7 +743,7 @@ mod tests {
         let offerings = message
             .fields
             .iter()
-            .find(|f| f.name == "courseOfferings")
+            .find(|f| f.name == "course_offerings")
             .unwrap();
         assert_eq!(
             offerings.type_name.href.as_deref(),
@@ -922,15 +804,15 @@ mod tests {
         let error = Api::decode(&[]).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "the descriptor set doesn't define google.api.http"
+            "the descriptor set doesn't define google.api.field_behavior"
         );
     }
 
     #[test]
     fn renders_markdown() {
         assert_eq!(
-            markdown(" Gets a `course`.\n\n ```json\n {\"a\": 1}\n ```\n"),
-            "<p>Gets a <code>course</code>.</p>\n<pre><code class=\"language-json\">{\"a\": 1}\n</code></pre>\n"
+            markdown(" Gets a `course`.\n\n ```textproto\n a: 1\n ```\n"),
+            "<p>Gets a <code>course</code>.</p>\n<pre><code class=\"language-textproto\">a: 1\n</code></pre>\n"
         );
     }
 
@@ -948,19 +830,6 @@ mod tests {
         assert_eq!(
             markdown("<script>x</script>"),
             "&lt;script&gt;x&lt;/script&gt;"
-        );
-    }
-
-    #[test]
-    fn keeps_unknown_path_variables() {
-        let pool = DescriptorPool::decode(DESCRIPTOR_SET).unwrap();
-        let reader = Reader::new(&pool).unwrap();
-        let request = pool
-            .get_message_by_name("madgrades.v2.GetCourseRequest")
-            .unwrap();
-        assert_eq!(
-            reader.readable_path(&request, "/v2/{name=other/*}/{nothing}/{"),
-            "/v2/{name=other/*}/{nothing}/{"
         );
     }
 }
