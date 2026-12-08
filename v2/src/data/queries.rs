@@ -38,6 +38,7 @@ macro_rules! term_codes {
     };
 }
 
+pub mod course_page;
 pub mod courses;
 pub mod grades;
 pub mod instructors;

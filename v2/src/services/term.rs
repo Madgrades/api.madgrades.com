@@ -72,7 +72,7 @@ impl term_service_server::TermService for TermService {
 }
 
 /// A term as its wire message.
-fn wire_term(term: terms::Term) -> Result<Term, Status> {
+pub(super) fn wire_term(term: terms::Term) -> Result<Term, Status> {
     let season = match term.season {
         None => term::Season::Unspecified,
         Some(Season::Fall) => term::Season::Fall,
