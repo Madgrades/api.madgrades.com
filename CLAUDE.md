@@ -183,5 +183,8 @@ fix forward if it goes red. How to run each kind of test is in
   that says what and why, a handful of commits per logical change.
 - Commit and PR text describes the change only: what and why, never the
   conversation, agents or plans behind it (owner, 2026-12-07).
+- Issues, PRs and commits state the need or the change directly ("Deploys
+  should be pulled by the server"), never who asked for it ("the owner
+  wants") (2026-12-08).
 - Generated output, `.env*` and keys stay out of git.
 - No `Co-Authored-By` lines for coding agents in commits (owner, 2026-12-08).
