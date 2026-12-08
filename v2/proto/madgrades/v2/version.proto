@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package madgrades.v2;
 
-import "google/api/annotations.proto";
 import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
@@ -17,7 +16,6 @@ service VersionService {
 
   // Gets the version of the course data the API is serving.
   rpc GetVersion(GetVersionRequest) returns (Version) {
-    option (google.api.http) = {get: "/v2/{name=version}"};
     option (google.api.method_signature) = "name";
   }
 }

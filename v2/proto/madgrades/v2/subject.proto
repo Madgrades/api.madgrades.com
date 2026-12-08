@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package madgrades.v2;
 
-import "google/api/annotations.proto";
 import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
@@ -17,76 +16,74 @@ service SubjectService {
 
   // Gets a subject by its code.
   //
-  // ```http
-  // GET /v2/subjects/266
+  // Request to `madgrades.v2.SubjectService/GetSubject`:
+  //
+  // ```textproto
+  // name: "subjects/266"
   // ```
   //
-  // ```json
-  // {
-  //   "name": "subjects/266",
-  //   "displayName": "COMPUTER SCIENCES",
-  //   "abbreviation": "COMP SCI",
-  //   "graded": 238780,
-  //   "gradeReports": 5049,
-  //   "gpa": 3.266272300862719
-  // }
+  // Response, a `madgrades.v2.Subject`:
+  //
+  // ```textproto
+  // name: "subjects/266"
+  // display_name: "COMPUTER SCIENCES"
+  // abbreviation: "COMP SCI"
+  // graded: 238780
+  // grade_reports: 5049
+  // gpa: 3.266272300862719
   // ```
   rpc GetSubject(GetSubjectRequest) returns (Subject) {
-    option (google.api.http) = {get: "/v2/{name=subjects/*}"};
     option (google.api.method_signature) = "name";
   }
 
   // Lists the subjects, by code unless `order_by` says otherwise.
   //
-  // ```http
-  // GET /v2/subjects?orderBy=graded%20desc&pageSize=1
+  // Request to `madgrades.v2.SubjectService/ListSubjects`:
+  //
+  // ```textproto
+  // page_size: 1
+  // order_by: "graded desc"
   // ```
   //
-  // ```json
-  // {
-  //   "subjects": [
-  //     {
-  //       "name": "subjects/600",
-  //       "displayName": "MATHEMATICS",
-  //       "abbreviation": "MATH",
-  //       "graded": 405078,
-  //       "gradeReports": 8324,
-  //       "gpa": 2.8978838643421763
-  //     }
-  //   ],
-  //   "nextPageToken": "CAE",
-  //   "totalSize": 212
+  // Response, a `madgrades.v2.ListSubjectsResponse`:
+  //
+  // ```textproto
+  // subjects {
+  //   name: "subjects/600"
+  //   display_name: "MATHEMATICS"
+  //   abbreviation: "MATH"
+  //   graded: 405078
+  //   grade_reports: 8324
+  //   gpa: 2.8978838643421763
   // }
+  // next_page_token: "CAE"
+  // total_size: 212
   // ```
-  rpc ListSubjects(ListSubjectsRequest) returns (ListSubjectsResponse) {
-    option (google.api.http) = {get: "/v2/subjects"};
-  }
+  rpc ListSubjects(ListSubjectsRequest) returns (ListSubjectsResponse) {}
 
   // Searches the subjects by their names and abbreviations, best match
   // first. A subject matches when every word of the query starts a word of
   // its name or abbreviation.
   //
-  // ```http
-  // GET /v2/subjects:search?query=comp%20sci
+  // Request to `madgrades.v2.SubjectService/SearchSubjects`:
+  //
+  // ```textproto
+  // query: "comp sci"
   // ```
   //
-  // ```json
-  // {
-  //   "subjects": [
-  //     {
-  //       "name": "subjects/266",
-  //       "displayName": "COMPUTER SCIENCES",
-  //       "abbreviation": "COMP SCI",
-  //       "graded": 238780,
-  //       "gradeReports": 5049,
-  //       "gpa": 3.266272300862719
-  //     }
-  //   ]
+  // Response, a `madgrades.v2.SearchSubjectsResponse`:
+  //
+  // ```textproto
+  // subjects {
+  //   name: "subjects/266"
+  //   display_name: "COMPUTER SCIENCES"
+  //   abbreviation: "COMP SCI"
+  //   graded: 238780
+  //   grade_reports: 5049
+  //   gpa: 3.266272300862719
   // }
   // ```
-  rpc SearchSubjects(SearchSubjectsRequest) returns (SearchSubjectsResponse) {
-    option (google.api.http) = {get: "/v2/subjects:search"};
-  }
+  rpc SearchSubjects(SearchSubjectsRequest) returns (SearchSubjectsResponse) {}
 }
 
 // A subject that courses are listed under, such as Computer Sciences. Its ID

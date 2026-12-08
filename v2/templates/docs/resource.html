@@ -15,7 +15,6 @@
 {% for method in resource.methods %}
 <h3 id="{{ method.name }}">{{ method.name }}</h3>
 <p><code class="grpc">{{ method.grpc }}</code></p>
-<p class="muted">REST: <code><span class="http">{{ method.http.verb }}</span> {{ method.http.path }}</code></p>
 {{ method.description|safe }}
 {% if !method.request.is_empty() %}
 <table>

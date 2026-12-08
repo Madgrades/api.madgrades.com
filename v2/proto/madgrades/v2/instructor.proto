@@ -2,7 +2,6 @@ syntax = "proto3";
 
 package madgrades.v2;
 
-import "google/api/annotations.proto";
 import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
@@ -18,123 +17,129 @@ service InstructorService {
 
   // Gets an instructor by their ID.
   //
-  // ```http
-  // GET /v2/instructors/0006043085
+  // Request to `madgrades.v2.InstructorService/GetInstructor`:
+  //
+  // ```textproto
+  // name: "instructors/0006043085"
   // ```
   //
-  // ```json
-  // {
-  //   "name": "instructors/0006043085",
-  //   "displayName": "MARC RENAULT",
-  //   "graded": 6001,
-  //   "gradeReports": 36,
-  //   "gpa": 2.9910848191968005
-  // }
+  // Response, a `madgrades.v2.Instructor`:
+  //
+  // ```textproto
+  // name: "instructors/0006043085"
+  // display_name: "MARC RENAULT"
+  // graded: 6001
+  // grade_reports: 36
+  // gpa: 2.9910848191968005
   // ```
   rpc GetInstructor(GetInstructorRequest) returns (Instructor) {
-    option (google.api.http) = {get: "/v2/{name=instructors/*}"};
     option (google.api.method_signature) = "name";
   }
 
   // Lists the instructors, by ID unless `order_by` says otherwise.
   //
-  // ```http
-  // GET /v2/instructors?orderBy=graded%20desc&pageSize=1
+  // Request to `madgrades.v2.InstructorService/ListInstructors`:
+  //
+  // ```textproto
+  // page_size: 1
+  // order_by: "graded desc"
   // ```
   //
-  // ```json
-  // {
-  //   "instructors": [
-  //     {
-  //       "name": "instructors/0000309711",
-  //       "displayName": "PETER ANDERSON",
-  //       "graded": 27840,
-  //       "gradeReports": 107,
-  //       "gpa": 2.848347701149425
-  //     }
-  //   ],
-  //   "nextPageToken": "CAE",
-  //   "totalSize": 32048
+  // Response, a `madgrades.v2.ListInstructorsResponse`:
+  //
+  // ```textproto
+  // instructors {
+  //   name: "instructors/0000309711"
+  //   display_name: "PETER ANDERSON"
+  //   graded: 27840
+  //   grade_reports: 107
+  //   gpa: 2.848347701149425
   // }
+  // next_page_token: "CAE"
+  // total_size: 32048
   // ```
-  rpc ListInstructors(ListInstructorsRequest) returns (ListInstructorsResponse) {
-    option (google.api.http) = {get: "/v2/instructors"};
-  }
+  rpc ListInstructors(ListInstructorsRequest) returns (ListInstructorsResponse) {}
 
   // Gets several instructors by their IDs at once, in the order asked for,
   // such as the instructors of a course offering's sections. It fails if any
   // of them doesn't exist.
   //
-  // ```http
-  // GET /v2/instructors:batchGet?names=instructors/0006043085&names=instructors/0006687561
+  // Request to `madgrades.v2.InstructorService/BatchGetInstructors`:
+  //
+  // ```textproto
+  // names: "instructors/0006043085"
+  // names: "instructors/0006687561"
   // ```
   //
-  // ```json
-  // {
-  //   "instructors": [
-  //     {"name": "instructors/0006043085", "displayName": "MARC RENAULT", "graded": 6001, "gradeReports": 36, "gpa": 2.9910848191968005},
-  //     {"name": "instructors/0006687561", "displayName": "SANDEEP SILWAL", "graded": 158, "gradeReports": 4, "gpa": 3.2246835443037973}
-  //   ]
+  // Response, a `madgrades.v2.BatchGetInstructorsResponse`:
+  //
+  // ```textproto
+  // instructors {
+  //   name: "instructors/0006043085"
+  //   display_name: "MARC RENAULT"
+  //   graded: 6001
+  //   grade_reports: 36
+  //   gpa: 2.9910848191968005
+  // }
+  // instructors {
+  //   name: "instructors/0006687561"
+  //   display_name: "SANDEEP SILWAL"
+  //   graded: 158
+  //   grade_reports: 4
+  //   gpa: 3.2246835443037973
   // }
   // ```
-  rpc BatchGetInstructors(BatchGetInstructorsRequest) returns (BatchGetInstructorsResponse) {
-    option (google.api.http) = {get: "/v2/instructors:batchGet"};
-  }
+  rpc BatchGetInstructors(BatchGetInstructorsRequest) returns (BatchGetInstructorsResponse) {}
 
   // Searches the instructors by name, best match first. An instructor
   // matches when every word of the query starts a word of their name, and
   // among similar matches, instructors who gave more grades rank higher.
   //
-  // ```http
-  // GET /v2/instructors:search?query=renault
+  // Request to `madgrades.v2.InstructorService/SearchInstructors`:
+  //
+  // ```textproto
+  // query: "renault"
   // ```
   //
-  // ```json
-  // {
-  //   "instructors": [
-  //     {
-  //       "name": "instructors/0006043085",
-  //       "displayName": "MARC RENAULT",
-  //       "graded": 6001,
-  //       "gradeReports": 36,
-  //       "gpa": 2.9910848191968005
-  //     }
-  //   ]
+  // Response, a `madgrades.v2.SearchInstructorsResponse`:
+  //
+  // ```textproto
+  // instructors {
+  //   name: "instructors/0006043085"
+  //   display_name: "MARC RENAULT"
+  //   graded: 6001
+  //   grade_reports: 36
+  //   gpa: 2.9910848191968005
   // }
   // ```
-  rpc SearchInstructors(SearchInstructorsRequest) returns (SearchInstructorsResponse) {
-    option (google.api.http) = {get: "/v2/instructors:search"};
-  }
+  rpc SearchInstructors(SearchInstructorsRequest) returns (SearchInstructorsResponse) {}
 
   // Gets the grades an instructor gave, in total and in each course offering
   // they taught.
   //
-  // ```http
-  // GET /v2/instructors/0006043085/grades
+  // Request to `madgrades.v2.InstructorService/GetInstructorGrades`:
+  //
+  // ```textproto
+  // name: "instructors/0006043085/grades"
   // ```
   //
-  // ```json
-  // {
-  //   "name": "instructors/0006043085/grades",
-  //   "distribution": {"aCount": 1629, "abCount": 991, "bCount": 1438, "bcCount": 788, "cCount": 649, "dCount": 383, "fCount": 123, "sCount": 9, "uCount": 6, "crCount": 179, "nCount": 18, "iCount": 43, "nrCount": 6, "otherCount": 2, "graded": 6001, "gpa": 2.9910848191968005},
-  //   "courseOfferings": [
-  //     {
-  //       "courseOffering": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
-  //       "term": "terms/1252",
-  //       "distribution": {"aCount": 101, "abCount": 68, "bCount": 95, "bcCount": 56, "cCount": 95, "dCount": 45, "fCount": 4, "iCount": 4, "nrCount": 1, "graded": 464, "gpa": 2.806},
-  //       "sections": [
-  //         {
-  //           "section": "001",
-  //           "instructors": ["instructors/0006043085"],
-  //           "distribution": {"aCount": 41, "abCount": 38, "bCount": 51, "bcCount": 25, "cCount": 45, "dCount": 31, "fCount": 1, "iCount": 1, "nrCount": 1, "graded": 232, "gpa": 2.7306}
-  //         }
-  //       ]
-  //     }
-  //   ]
+  // Response, a `madgrades.v2.InstructorGrades`:
+  //
+  // ```textproto
+  // name: "instructors/0006043085/grades"
+  // distribution { a_count: 1629 ab_count: 991 b_count: 1438 bc_count: 788 c_count: 649 d_count: 383 f_count: 123 s_count: 9 u_count: 6 cr_count: 179 n_count: 18 i_count: 43 nr_count: 6 other_count: 2 graded: 6001 gpa: 2.9910848191968005 }
+  // course_offerings {
+  //   course_offering: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94"
+  //   term: "terms/1252"
+  //   distribution { a_count: 101 ab_count: 68 b_count: 95 bc_count: 56 c_count: 95 d_count: 45 f_count: 4 i_count: 4 nr_count: 1 graded: 464 gpa: 2.806 }
+  //   sections {
+  //     section: "001"
+  //     instructors: "instructors/0006043085"
+  //     distribution { a_count: 41 ab_count: 38 b_count: 51 bc_count: 25 c_count: 45 d_count: 31 f_count: 1 i_count: 1 nr_count: 1 graded: 232 gpa: 2.7306 }
+  //   }
   // }
   // ```
   rpc GetInstructorGrades(GetInstructorGradesRequest) returns (InstructorGrades) {
-    option (google.api.http) = {get: "/v2/{name=instructors/*/grades}"};
     option (google.api.method_signature) = "name";
   }
 }
