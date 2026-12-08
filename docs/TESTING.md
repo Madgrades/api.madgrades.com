@@ -13,8 +13,44 @@ production or to GitHub.
 | Contract | breaking clients | `buf lint`, `api-linter`, `buf breaking`, descriptor freshness | every PR |
 | External service goldens | parsing GitHub's responses, course-db's data | `cd v2 && cargo test` with `tests/fixtures/` | every PR |
 | Statement counts | N+1 reads: a page or batch running a statement per item | `cd v2 && cargo test statement_counts` | local, every PR |
+| Time budget | a method slower than its budget on real data, uncached | see [Time budget](#time-budget) | CI's Budget job, every PR |
 | Search parity | v2's search ranking the same as course-db's | `cd v2 && cargo test data::search` | every PR |
 | Coverage floor | untested code | `cd v2 && cargo llvm-cov --fail-under-lines 90` | every PR |
+
+## Time budget
+
+Every method should be fast without the response cache: a page on
+madgrades.com makes several calls, and the production server is about 10
+times slower than a dev machine. `services::budget` calls every method over
+gRPC against a real course-db release, at the worst inputs the release has
+(the course with the most offerings and grade reports, the offering with the
+most sections, the instructor with the most teachings, the largest subject,
+each explore order and filter, broad searches), and fails when a call's
+median of 7 uncached runs is over its budget. It prints each call's median,
+slowest run and budget.
+
+The fixture is too small to time, so the test is ignored unless asked for.
+CI's Budget job downloads the latest release, caches it by tag, and runs it in
+a release build. To run it yourself, download a release
+(`gh release download -R Madgrades/madgrades-course-db -p course-db.sqlite.gz`,
+then `gunzip`) and, from `v2/`:
+
+```sh
+MADGRADES_BUDGET_DB=/path/to/course-db.sqlite cargo test --release --lib services::budget -- --ignored --nocapture
+```
+
+Budgets are times on a GitHub-hosted runner. Calibrated on
+2026-12-08 against release `db-2026-12-08-9ff0049`: a runner takes about the
+same as a dev machine for small calls and 1.5 to 2 times as long for the
+large lists, and the production server is about 10 times slower than a dev
+machine, so about 6 times a runner. The default budget, 10 ms, is about 60 ms
+on the production server. The calls over it today have their own budgets in
+`services::budget`, about 1.5 times what they take on a runner, each with the
+issue that would bring it down; lower one when its issue is fixed.
+
+It times the gRPC call on localhost, so it doesn't include the network
+between madgrades.com and the API, or the token check's write of when a token
+was last used, which happens once a minute off the request's path.
 
 ## The hermetic stack
 

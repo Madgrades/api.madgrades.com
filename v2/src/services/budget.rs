@@ -32,9 +32,21 @@ use crate::{
     services::testing::Server,
 };
 
-/// A method's budget unless it has its own: about 100 ms on the production
-/// server, which is about 10 times slower than a dev machine.
+/// A method's budget on a GitHub-hosted runner unless it has its own. The
+/// production server is about 6 times slower than a runner, so it's about
+/// 60 ms there.
 const BUDGET_MS: f64 = 10.0;
+
+/// The budgets of the methods that are over the default today, about 1.5
+/// times what they take on a runner, each with the issue that would bring it
+/// down. Lower one when its issue is fixed.
+///
+/// Lists of courses and instructors sort and count every row that matches,
+/// until course-db's releases index each order (#182).
+const LIST_COURSES_MS: f64 = 50.0;
+const LIST_INSTRUCTORS_MS: f64 = 35.0;
+/// Course search ranks every match with BM25 before it pages (#182).
+const SEARCH_COURSES_MS: f64 = 40.0;
 
 /// How many times each call is timed; its median is checked.
 const RUNS: usize = 7;
@@ -276,17 +288,20 @@ fn course_calls(worst: &Worst) -> Vec<Call> {
             }),
         ),
         call(
+            // Crediting each grade report's instructors reads every teaching
+            // of its listing, until course-db indexes teachings by section
+            // (#182).
             "GetCourseGrades, 100th most grade reports",
-            BUDGET_MS,
+            20.0,
             Rpc::GetCourseGrades(GetCourseGradesRequest {
                 name: format!("courses/{}/grades", worst.large_course),
             }),
         ),
         // Its response has every section of every term, about 17,500 for
-        // the course with the most grade reports (#182).
+        // the course with the most grade reports (#188).
         call(
             "GetCourseGrades, most grade reports",
-            400.0,
+            600.0,
             Rpc::GetCourseGrades(GetCourseGradesRequest {
                 name: format!("{graded_course}/grades"),
             }),
@@ -307,20 +322,20 @@ fn course_calls(worst: &Worst) -> Vec<Call> {
         ),
         call(
             "ListCourseOfferings, most offerings, 100",
-            60.0,
+            50.0,
             offerings(&course),
         ),
-        // Its response has about 5,400 sections (#182).
+        // Its response has about 5,400 sections (#188).
         call(
             "ListCourseOfferings, most sections, 100",
-            150.0,
+            50.0,
             offerings(&sectioned_course),
         ),
         // course-db has no index on course_offerings by term, so this sorts
         // all 250,000 offerings until a release has one (#182).
         call(
             "ListCourseOfferings, every course, 100",
-            100.0,
+            200.0,
             offerings("courses/-"),
         ),
     ]
@@ -403,7 +418,7 @@ fn list_calls(subject: &str) -> Vec<Call> {
             let label = format!("[{order_by}] [{filter}]");
             calls.push(call(
                 &format!("ListCourses {label}"),
-                30.0,
+                LIST_COURSES_MS,
                 Rpc::ListCourses(ListCoursesRequest {
                     page_size: 100,
                     order_by: order_by.clone(),
@@ -413,7 +428,7 @@ fn list_calls(subject: &str) -> Vec<Call> {
             ));
             calls.push(call(
                 &format!("ListInstructors {label}"),
-                20.0,
+                LIST_INSTRUCTORS_MS,
                 Rpc::ListInstructors(ListInstructorsRequest {
                     page_size: 100,
                     order_by: order_by.clone(),
@@ -450,7 +465,7 @@ fn search_calls(subject: &str, instructor: &str) -> Vec<Call> {
     ] {
         calls.push(call(
             &format!("SearchCourses {query:?}"),
-            30.0,
+            SEARCH_COURSES_MS,
             Rpc::SearchCourses(SearchCoursesRequest {
                 query: query.to_owned(),
                 page_size: 100,
@@ -484,7 +499,7 @@ fn search_calls(subject: &str, instructor: &str) -> Vec<Call> {
     ] {
         calls.push(call(
             &format!("SearchCourses {query:?} [{order_by}] [{filter}]"),
-            30.0,
+            SEARCH_COURSES_MS,
             Rpc::SearchCourses(SearchCoursesRequest {
                 query: query.to_owned(),
                 page_size: 100,
