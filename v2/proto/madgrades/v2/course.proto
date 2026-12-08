@@ -346,13 +346,18 @@ message CourseOffering {
 
   // A time and place a section meets every week.
   message Meeting {
-    // The time the meeting starts, in Madison's time zone, or unset if it
-    // has no set time.
-    google.type.TimeOfDay start_time = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+    // When a meeting starts and ends, in Madison's time zone.
+    message Times {
+      // The time the meeting starts.
+      google.type.TimeOfDay start_time = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-    // The time the meeting ends, in Madison's time zone, or unset if it has no
-    // set time.
-    google.type.TimeOfDay end_time = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+      // The time the meeting ends.
+      google.type.TimeOfDay end_time = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+    }
+
+    // When the meeting starts and ends, or unset if it has no set times. A
+    // meeting has both times or neither.
+    Times times = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 
     // The days of the week the meeting is on, Monday first.
     repeated google.type.DayOfWeek days = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -360,6 +365,9 @@ message CourseOffering {
     // The registrar's code for where the meeting is, its building's number
     // and room, such as `0060 1220`, or empty if it has no set place.
     string facility = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    reserved 1, 2;
+    reserved "start_time", "end_time";
   }
 
   // The course offering's resource name, such as

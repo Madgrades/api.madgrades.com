@@ -84,12 +84,12 @@ message SectionGrades {
     (google.api.resource_reference) = {type: "api.madgrades.com/Instructor"}
   ];
 
-  // Whether the registrar redacted the section's grades because it had 5 or
-  // fewer. A redacted section has an empty distribution.
-  bool redacted = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
-
-  // The section's grades.
+  // The section's grades, or unset if the registrar redacted them because
+  // it had 5 or fewer.
   GradeDistribution distribution = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  reserved 3;
+  reserved "redacted";
 }
 
 // The grades an instructor gave in a course or course offering.
