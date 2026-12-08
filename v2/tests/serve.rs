@@ -47,15 +47,28 @@ async fn serves_until_shutdown() {
         "{response}"
     );
 
-    // It backs up when it starts.
+    // It backs up when it starts. Only whole backups count, since a backup
+    // in progress also has a partial file and its journal.
     let backups = dir.path().join("backups");
+    let count = || {
+        let Ok(entries) = backups.read_dir() else {
+            return 0;
+        };
+        entries
+            .filter(|entry| {
+                let name = entry.as_ref().unwrap().file_name();
+                let name = name.to_str().unwrap();
+                name.starts_with("api-") && name.ends_with(".sqlite")
+            })
+            .count()
+    };
     for _ in 0..500 {
-        if backups.exists() && backups.read_dir().unwrap().count() > 0 {
+        if count() > 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(backups.read_dir().unwrap().count(), 1);
+    assert_eq!(count(), 1);
 
     shutdown.send(()).unwrap();
     server.await.unwrap().unwrap();
