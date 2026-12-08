@@ -24,6 +24,7 @@ The server keeps accounts in `api.sqlite`, which it creates in the current direc
 - `MADGRADES_GITHUB_CLIENT_ID` and `MADGRADES_GITHUB_CLIENT_SECRET`: the GitHub OAuth app people sign in with. Without them, sign-in is off.
 - `MADGRADES_COOKIE_KEY`: the key that signs and encrypts cookies, at least 64 bytes in base64. Without it, the server makes one when it starts, so everyone is signed out when it restarts.
 - `MADGRADES_TRUSTED_PROXY`: `true` when the server is behind a reverse proxy that appends the client's address to `X-Forwarded-For`, `false` by default. The site key's rate limit is per client address, which is then the header's last entry rather than the connection's. Leave it off when clients reach the server directly, or they can pick their own address.
+- `MADGRADES_V1_URL`: the URL of the v1 server, such as `http://api-v1:80`. The server forwards `/v1` and `/assets` to it. Without it, the server doesn't serve `/v1`.
 
 The rate limits log a summary of calls every ten minutes: the busiest callers at `info` and the rest at `debug`, which `RUST_LOG=madgrades_api::limits=debug` shows. A personal token's limit is stored with its account, 1,000 calls refilling at 20 a second by default. To raise one, change `rate_burst` and `rate_per_second` in `api.sqlite`; the server picks it up on the account's next call.
 

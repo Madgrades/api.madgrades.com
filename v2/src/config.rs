@@ -44,6 +44,10 @@ pub const COOKIE_KEY: &str = "MADGRADES_COOKIE_KEY";
 /// default. When it's `true`, the rate limits take a client's address from
 /// that header's last entry rather than the connection's.
 pub const TRUSTED_PROXY: &str = "MADGRADES_TRUSTED_PROXY";
+/// The variable with the URL of the v1 server, such as `http://api-v1:80`,
+/// which `/v1` and v1's assets are forwarded to. Without it, `/v1` isn't
+/// served.
+pub const V1_URL: &str = "MADGRADES_V1_URL";
 
 /// The server's configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,6 +70,8 @@ pub struct Config {
     /// Whether the server is behind a reverse proxy whose `X-Forwarded-For`
     /// has the client's address.
     pub trusted_proxy: bool,
+    /// The v1 server that `/v1` is forwarded to, if it's served.
+    pub v1_url: Option<Url>,
 }
 
 /// Where to back `api.sqlite` up to, and how many backups to keep.
@@ -180,16 +186,11 @@ impl Config {
             kept,
         });
         let base_url = match var(BASE_URL) {
-            Some(value) => match Url::parse(&value) {
-                Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => url,
-                _ => {
-                    return Err(ConfigError {
-                        name: BASE_URL,
-                        value: Value::Shown(value),
-                        expected: "an http or https URL such as https://api.madgrades.com",
-                    });
-                }
-            },
+            Some(value) => http_url(
+                BASE_URL,
+                value,
+                "an http or https URL such as https://api.madgrades.com",
+            )?,
             None => url("http://localhost:8080"),
         };
         let github = match (var(GITHUB_CLIENT_ID), var(GITHUB_CLIENT_SECRET)) {
@@ -224,6 +225,15 @@ impl Config {
             None => None,
         };
         let trusted_proxy = parse_bool(TRUSTED_PROXY, var(TRUSTED_PROXY))?;
+        let v1_url = var(V1_URL)
+            .map(|value| {
+                http_url(
+                    V1_URL,
+                    value,
+                    "an http or https URL such as http://api-v1:80",
+                )
+            })
+            .transpose()?;
         // Over HTTPS, the server is in production, where starting without
         // sign-in or with sessions that end on restart is a mistake.
         if base_url.scheme() == "https" {
@@ -248,6 +258,7 @@ impl Config {
             github,
             cookie_key,
             trusted_proxy,
+            v1_url,
         })
     }
 }
@@ -261,6 +272,19 @@ fn parse_bool(name: &'static str, value: Option<String>) -> Result<bool, ConfigE
             name,
             value: Value::Shown(value.unwrap_or_default()),
             expected: "true or false",
+        }),
+    }
+}
+
+/// Parses `value`, the value of the variable `name`, as an http or https URL
+/// with a host, or returns an error saying it should be `expected`.
+fn http_url(name: &'static str, value: String, expected: &'static str) -> Result<Url, ConfigError> {
+    match Url::parse(&value) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Ok(url),
+        _ => Err(ConfigError {
+            name,
+            value: Value::Shown(value),
+            expected,
         }),
     }
 }
@@ -324,6 +348,7 @@ mod tests {
                 github: None,
                 cookie_key: None,
                 trusted_proxy: false,
+                v1_url: None,
             })
         );
     }
@@ -342,6 +367,7 @@ mod tests {
             (GITHUB_CLIENT_SECRET, "client-secret"),
             (COOKIE_KEY, &STANDARD.encode(key)),
             (TRUSTED_PROXY, "true"),
+            (V1_URL, "http://api-v1:80"),
         ])
         .unwrap();
         assert_eq!(
@@ -361,6 +387,7 @@ mod tests {
                 )),
                 cookie_key: Some(Secret::new(key)),
                 trusted_proxy: true,
+                v1_url: Some(Url::parse("http://api-v1:80").unwrap()),
             }
         );
     }
@@ -430,6 +457,16 @@ mod tests {
         ] {
             assert!(
                 error(&[(BASE_URL, url)]).starts_with("MADGRADES_BASE_URL is "),
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_v1_url() {
+        for url in ["api-v1:80", "ftp://api-v1"] {
+            assert!(
+                error(&[(V1_URL, url)]).starts_with("MADGRADES_V1_URL is "),
                 "{url}"
             );
         }

@@ -1,6 +1,6 @@
 //! The Madgrades API's server, which serves the v2 API over gRPC and
 //! gRPC-Web, its docs, and the pages at the root where people sign in to get
-//! an API token, all on one port.
+//! an API token, all on one port, and forwards `/v1` to the v1 server.
 //!
 //! [`app`] builds the router, so tests can send it requests without a
 //! socket, and [`serve`] runs it on a listener until a shutdown signal.
@@ -14,6 +14,7 @@ mod docs;
 pub mod limits;
 pub mod proto;
 mod services;
+pub mod v1;
 
 use std::{error::Error, future::Future, io, net::SocketAddr, sync::Arc};
 
@@ -27,7 +28,7 @@ use axum::{
 use tokio::net::TcpListener;
 
 use crate::cache::ResponseCache;
-pub use crate::{accounts::Accounts, config::Config, limits::Limits};
+pub use crate::{accounts::Accounts, config::Config, limits::Limits, v1::V1};
 
 /// What request handlers share.
 #[derive(Clone, Debug)]
@@ -36,6 +37,7 @@ pub struct AppState {
     accounts: Accounts,
     limits: Arc<Limits>,
     cache: ResponseCache,
+    v1: Option<V1>,
 }
 
 impl AppState {
@@ -58,6 +60,7 @@ impl AppState {
             accounts,
             limits: Arc::new(Limits::new(config.trusted_proxy)),
             cache: ResponseCache::default(),
+            v1: config.v1_url.clone().map(V1::new),
         }
     }
 
@@ -82,6 +85,7 @@ impl AppState {
 /// layer over the whole router. Inside it, the rate limits count each call
 /// with a token.
 pub fn app(state: AppState) -> Router {
+    let v1 = state.v1.clone().map_or_default(v1::routes);
     Router::new()
         .merge(accounts::routes())
         .merge(services::routes(&state))
@@ -96,6 +100,8 @@ pub fn app(state: AppState) -> Router {
             accounts::require_token,
         ))
         .with_state(state)
+        // v1 checks its own tokens.
+        .merge(v1)
 }
 
 /// Serves the API on `listener` until `shutdown` completes, then waits for
