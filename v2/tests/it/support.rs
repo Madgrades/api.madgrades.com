@@ -1,5 +1,8 @@
 //! Setup the integration tests share.
 
+pub mod browser;
+pub mod github;
+
 use std::path::Path;
 
 use sqlx::{

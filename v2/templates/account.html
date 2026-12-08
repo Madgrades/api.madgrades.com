@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+
+{% block title %}Your account · Madgrades API{% endblock %}
+
+{% block content %}
+<div class="profile">
+  <img class="avatar" src="{{ avatar }}" alt="" width="64" height="64">
+  <div>
+    <h1>{% if let Some(name) = account.name %}{{ name }}{% else %}{{ account.github_login }}{% endif %}</h1>
+    <a href="https://github.com/{{ account.github_login }}">github.com/{{ account.github_login }}</a>
+  </div>
+</div>
+
+<ul class="subnav">
+  <li><a href="/account" aria-current="page">Profile</a></li>
+  <li><a href="/account/tokens">Tokens</a></li>
+</ul>
+
+<dl>
+  <dt>GitHub login</dt>
+  <dd>{{ account.github_login }}</dd>
+  <dt>Name</dt>
+  <dd>{% if let Some(name) = account.name %}{{ name }}{% else %}<span class="muted">None set</span>{% endif %}</dd>
+  <dt>Email</dt>
+  <dd>{% if let Some(email) = account.email %}{{ email }}{% else %}<span class="muted">None verified</span>{% endif %}</dd>
+  <dt>Member since</dt>
+  <dd>{{ member_since }}</dd>
+  <dt>Rate limit</dt>
+  <dd>{{ limit }} All your tokens share it.</dd>
+</dl>
+
+<p class="muted">
+  Your profile comes from GitHub and refreshes each time you sign in. To change
+  it, change it on GitHub, then sign out and in again.
+</p>
+
+<form method="post" action="/auth/sign-out">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button class="button" type="submit">Sign out</button>
+</form>
+{% endblock %}

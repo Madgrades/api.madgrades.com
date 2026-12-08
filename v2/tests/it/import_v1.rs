@@ -7,7 +7,7 @@ use axum::{
 use madgrades_api::{
     AppState, Config,
     accounts::{
-        GitHubUser, Kind, Token,
+        AccountId, ApiToken, GitHubUser, Kind, Token, TokenSource,
         v1::{self, Summary},
     },
 };
@@ -64,6 +64,11 @@ async fn account_count(state: &AppState) -> i64 {
         .fetch_one(state.accounts().db().pool())
         .await
         .unwrap()
+}
+
+/// An account's tokens.
+async fn tokens_of(state: &AppState, id: AccountId) -> Vec<ApiToken> {
+    state.accounts().tokens(id).await.unwrap()
 }
 
 /// Whether a gRPC call with `token` gets past the token check.
@@ -124,11 +129,21 @@ async fn imports_github_users_and_their_tokens() {
     assert_eq!(id, caller.account);
     let account = state.accounts().get(id).await.unwrap().unwrap();
     assert_eq!(account.created_at.to_string(), "2017-09-01T12:34:56Z");
-    assert_eq!(
-        account.token_created_at.map(|at| at.to_string()).as_deref(),
-        Some("2017-09-01T12:34:56Z")
-    );
     assert_eq!(account.name.as_deref(), Some("Ada L."));
+
+    // Her token is in `api_tokens`, named for where it came from.
+    let imported = tokens_of(&state, id).await;
+    assert_eq!(imported.len(), 1);
+    let token = &imported[0];
+    assert_eq!(token.name, "Imported from v1");
+    assert_eq!(token.source, TokenSource::V1);
+    assert_eq!(token.hint.as_deref(), Some(&ada[28..]));
+    assert_eq!(token.created_at.to_string(), "2017-09-01T12:34:56Z");
+    assert_eq!(token.last_used_at, None);
+    assert_eq!(
+        token.hint_text(),
+        format!("…{}, imported from v1", &ada[28..])
+    );
 }
 
 #[tokio::test]
@@ -148,6 +163,18 @@ async fn reruns_update_rather_than_duplicate() {
     assert_eq!(account_count(&state).await, 3);
     assert!(works(&state, &new).await);
     assert!(!works(&state, &old).await);
+    // The token was updated in place, not added.
+    let caller = state.accounts().authenticate(&new).await.unwrap().unwrap();
+    let ada = tokens_of(&state, caller.account).await;
+    assert_eq!(ada.len(), 1);
+    assert_eq!(ada[0].hint.as_deref(), Some(&new[28..]));
+
+    // And a token v1 no longer has is deleted.
+    let summary = import(&state, &["", &other, &other, &other]).await;
+    // Ada's, and user 2's, who never had one.
+    assert_eq!(summary.without_token, 2);
+    assert!(!works(&state, &new).await);
+    assert_eq!(tokens_of(&state, caller.account).await, []);
 }
 
 #[tokio::test]
@@ -168,22 +195,32 @@ async fn keeps_tokens_made_on_v2_and_names_from_github() {
         })
         .await
         .unwrap();
+    // She regenerates her v1 token, so its value is made on v2.
+    let imported = tokens_of(&state, id).await[0].id;
     let v2_token = Token::generate().unwrap();
-    assert!(state.accounts().replace_token(id, &v2_token).await.unwrap());
+    assert!(
+        state
+            .accounts()
+            .regenerate_token(id, imported, &v2_token)
+            .await
+            .unwrap()
+    );
     assert!(!works(&state, &ada).await);
 
+    // The import doesn't bring the old value back.
     let summary = import(&state, &[&ada, &other, &other, &other]).await;
     assert_eq!(summary.kept_v2_tokens, 1);
     assert_eq!(summary.updated, 3);
     assert!(works(&state, v2_token.as_str()).await);
     assert!(!works(&state, &ada).await);
+    let after = tokens_of(&state, id).await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].id, imported);
+    assert_eq!(after[0].name, "Imported from v1");
+    assert_eq!(after[0].source, TokenSource::V2);
     let account = state.accounts().get(id).await.unwrap().unwrap();
     assert_eq!(account.name.as_deref(), Some("Ada L."));
     assert_eq!(account.email.as_deref(), Some("ada@example.org"));
-    assert_ne!(
-        account.token_created_at.map(|at| at.to_string()).as_deref(),
-        Some("2017-09-01T12:34:56Z")
-    );
 }
 
 #[tokio::test]

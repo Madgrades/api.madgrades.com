@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+
+{% block title %}Your tokens · Madgrades API{% endblock %}
+
+{% block content %}
+<h1>Your tokens</h1>
+
+<ul class="subnav">
+  <li><a href="/account">Profile</a></li>
+  <li><a href="/account/tokens" aria-current="page">Tokens</a></li>
+</ul>
+
+{% if let Some(notice) = notice %}
+{% match notice %}
+{% when Notice::Value { heading, value } %}
+<div class="notice" role="status">
+  <p><strong>{{ heading }}</strong> Copy it now; it won't be shown again.</p>
+  <code class="token" aria-label="Your new API token">{{ value }}</code>
+</div>
+{% when Notice::Done(message) %}
+<p class="notice" role="status">{{ message }}</p>
+{% when Notice::Refused(message) %}
+<p class="notice error" role="alert">{{ message }}</p>
+{% endmatch %}
+{% endif %}
+
+<p>
+  Send a token as <code>authorization: Bearer &lt;token&gt;</code> metadata.
+  Make one per app, so you can replace or delete one without touching the
+  others. A token's value is shown only once, when it's made.
+</p>
+
+{% if tokens.is_empty() %}
+<p>You don't have any tokens yet.</p>
+{% else %}
+<table>
+  <thead>
+    <tr><th>Name</th><th>Created</th><th>Last used</th><th><span class="visually-hidden">Actions</span></th></tr>
+  </thead>
+  <tbody>
+    {% for token in tokens %}
+    <tr>
+      <td class="name"><strong>{{ token.name }}</strong>{% let hint = token.hint_text() %}{% if !hint.is_empty() %}<code class="muted">{{ hint }}</code>{% endif %}</td>
+      <td class="date" data-label="Created">{{ token.created_at.date() }}</td>
+      <td class="date" data-label="Last used">{% if let Some(at) = token.last_used_at %}{{ at.date() }}{% else %}never{% endif %}</td>
+      <td>
+        <div class="actions">
+          <details>
+            <summary>Regenerate</summary>
+            <form method="post" action="/account/tokens/{{ token.id }}/regenerate">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <p>It gets a new value, and the current one stops working right away.</p>
+              <button class="button" type="submit">Regenerate “{{ token.name }}”</button>
+            </form>
+          </details>
+          <details>
+            <summary>Delete</summary>
+            <form method="post" action="/account/tokens/{{ token.id }}/delete">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <p>It stops working right away. This can't be undone.</p>
+              <button class="button danger" type="submit">Delete “{{ token.name }}”</button>
+            </form>
+          </details>
+        </div>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2>New token</h2>
+{% if has_room() %}
+<form method="post" action="/account/tokens">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label for="name">Name</label>
+  <div class="field">
+    <input type="text" id="name" name="name" value="{{ name }}" required maxlength="{{ Self::MAX_NAME_LENGTH }}" placeholder="Such as the app that will use it">
+    <button class="button" type="submit">Make a token</button>
+  </div>
+</form>
+<p class="muted">An account can have up to {{ Self::MAX_TOKENS }} tokens. You have {{ tokens.len() }}.</p>
+{% else %}
+<p>You have {{ Self::MAX_TOKENS }} tokens, the most an account can have. Delete one to make another.</p>
+{% endif %}
+{% endblock %}

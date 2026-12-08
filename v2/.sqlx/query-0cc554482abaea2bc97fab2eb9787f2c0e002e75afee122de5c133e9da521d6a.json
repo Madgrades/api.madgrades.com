@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT (SELECT count(*) FROM personal_accounts)\n                    + (SELECT count(*) FROM tokens) AS \"n!: i64\"",
+  "query": "SELECT (SELECT count(*) FROM personal_accounts)\n                    + (SELECT count(*) FROM tokens)\n                    + (SELECT count(*) FROM api_tokens) AS \"n!: i64\"",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       null
     ]
   },
-  "hash": "a2f6daad6e243b67e75f39430d02895b0cdf347b95992304ec198852ab669aa6"
+  "hash": "0cc554482abaea2bc97fab2eb9787f2c0e002e75afee122de5c133e9da521d6a"
 }

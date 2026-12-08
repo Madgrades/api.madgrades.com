@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT a.kind, s.allowed_origin, t.hash, t.source FROM accounts a\n         JOIN site_accounts s ON s.account_id = a.id JOIN tokens t ON t.account_id = a.id",
+  "query": "SELECT a.kind, s.allowed_origin, t.name, t.hash, t.source FROM accounts a\n         JOIN site_accounts s ON s.account_id = a.id JOIN api_tokens t ON t.account_id = a.id",
   "describe": {
     "columns": [
       {
@@ -26,23 +26,34 @@
         }
       },
       {
-        "name": "hash",
+        "name": "name",
         "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "api_tokens",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "hash",
+        "ordinal": 3,
         "type_info": "Blob",
         "origin": {
           "Table": {
-            "table": "tokens",
+            "table": "api_tokens",
             "name": "hash"
           }
         }
       },
       {
         "name": "source",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tokens",
+            "table": "api_tokens",
             "name": "source"
           }
         }
@@ -55,8 +66,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "adefed5c6337940aae420612be9e80b01c892ee672d1f989b9438500ccd95147"
+  "hash": "7d924a8a75da6c1d0cd29c43d17e3567b48e82e1aa4b300ba53914df609de63f"
 }

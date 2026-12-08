@@ -1,63 +1,95 @@
-//! The pages at the root, where people sign in with GitHub and get a token.
+//! The pages: the landing page at `/`, the account's profile and tokens
+//! under `/account`, and signing in under `/auth`. Every page has the same
+//! header, whose links depend on whether someone's signed in.
+
+pub(super) mod account;
+pub(super) mod sign_in;
+pub(super) mod tokens;
 
 use askama::Template;
 use axum::{
-    Form,
-    extract::{Query, State},
+    extract::State,
     http::{HeaderName, HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
 };
-use axum_extra::extract::cookie::{PrivateCookieJar, SignedCookieJar};
+use axum_extra::extract::cookie::SignedCookieJar;
 use serde::Deserialize;
 
-use super::{
-    Account, Token,
-    session::{Session, SignIn},
-};
+use super::{Account, SIGN_IN_PATH, session::Session};
 use crate::AppState;
 
 /// The headers every page has.
 const PAGE_HEADERS: [(HeaderName, &str); 4] = [
     // Pages can show a token or a CSRF token, so nothing should keep them.
     (header::CACHE_CONTROL, "no-store"),
+    // GitHub's avatar host is the only image source: the header and the
+    // profile show the account's avatar.
     (
         header::CONTENT_SECURITY_POLICY,
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; \
+        "default-src 'none'; style-src 'unsafe-inline'; \
+         img-src https://avatars.githubusercontent.com; form-action 'self'; \
          frame-ancestors 'none'; base-uri 'none'",
     ),
     (header::REFERRER_POLICY, "no-referrer"),
     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
 ];
 
-/// The page at `/`: what the API is, and the signed-in account's token.
+/// The links in a page's header after Docs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Nav {
+    /// Someone's signed in: a link to their account, with their avatar and
+    /// login.
+    SignedIn {
+        /// Their GitHub login.
+        login: String,
+        /// Their GitHub avatar's URL.
+        avatar: String,
+    },
+    /// Nobody's signed in: a link to sign in with GitHub.
+    SignedOut,
+    /// Sign-in isn't set up on this server: no link.
+    SignInOff,
+    /// A page that doesn't look up who's signed in, such as an error from
+    /// the rate limits: a plain link to the account, which signs in if
+    /// needed.
+    Unknown,
+}
+
+impl Nav {
+    /// The header for `account`, or for nobody.
+    fn new(state: &AppState, account: Option<&Account>) -> Self {
+        match account {
+            Some(account) => Self::SignedIn {
+                login: account.github_login.clone(),
+                avatar: avatar_url(account.github_id),
+            },
+            None if state.accounts.github.is_some() => Self::SignedOut,
+            None => Self::SignInOff,
+        }
+    }
+}
+
+/// A GitHub user's avatar, 128 pixels square, which the header shows at a
+/// fraction of that.
+fn avatar_url(github_id: i64) -> String {
+    format!("https://avatars.githubusercontent.com/u/{github_id}?s=128")
+}
+
+/// The page at `/`: what the API is, a quickstart and links.
 #[derive(Template)]
 #[template(path = "index.html")]
 struct IndexPage {
+    nav: Nav,
     /// The URL of the server without a trailing slash, such as
     /// `https://api.madgrades.com`.
     base_url: String,
-    /// Whether sign-in is on.
-    sign_in: bool,
-    /// The signed-in account.
-    account: Option<Account>,
-    /// The signed-in session's CSRF token, for forms.
-    csrf: String,
-    /// A token that was just made, to show once.
-    new_token: Option<String>,
-}
-
-impl IndexPage {
-    /// The date, `YYYY-MM-DD` in UTC, the signed-in account's token was
-    /// made, if it has one.
-    fn token_date(&self) -> Option<String> {
-        Some(self.account.as_ref()?.token_created_at?.date().to_string())
-    }
 }
 
 /// A page that says what went wrong.
 #[derive(Template)]
 #[template(path = "error.html")]
 struct ErrorPage<'a> {
+    nav: Nav,
     title: &'a str,
     message: &'a str,
 }
@@ -81,7 +113,14 @@ fn page(status: StatusCode, template: &impl Template) -> Response {
 
 /// A page explaining an error, such as a page that doesn't exist.
 pub(crate) fn error_page(status: StatusCode, title: &str, message: &str) -> Response {
-    page(status, &ErrorPage { title, message })
+    page(
+        status,
+        &ErrorPage {
+            nav: Nav::Unknown,
+            title,
+            message,
+        },
+    )
 }
 
 fn server_error() -> Response {
@@ -118,11 +157,44 @@ async fn signed_in(
     }
 }
 
-fn index_page(
+/// The signed-in account for a page only they can see, or a redirect to
+/// sign in.
+async fn require_signed_in(
     state: &AppState,
-    account: Option<(Account, Session)>,
-    new_token: Option<&Token>,
-) -> Response {
+    jar: &SignedCookieJar,
+) -> Result<(Account, Session), Response> {
+    signed_in(state, jar)
+        .await?
+        .ok_or_else(|| Redirect::to(SIGN_IN_PATH).into_response())
+}
+
+/// A form's CSRF token, which every form sends.
+#[derive(Deserialize)]
+pub(super) struct CsrfForm {
+    #[serde(default)]
+    csrf: String,
+}
+
+/// The signed-in account for a form, if its CSRF token is the session's.
+/// Anything else, including being signed out, is an expired form: a form
+/// that can't be trusted is never acted on.
+async fn check_form(
+    state: &AppState,
+    jar: &SignedCookieJar,
+    csrf: &str,
+) -> Result<(Account, Session), Response> {
+    match signed_in(state, jar).await? {
+        Some((account, session)) if session.check_csrf(csrf) => Ok((account, session)),
+        _ => Err(expired_form()),
+    }
+}
+
+/// `GET /`.
+pub(super) async fn index(State(state): State<AppState>, jar: SignedCookieJar) -> Response {
+    let account = match signed_in(&state, &jar).await {
+        Ok(account) => account,
+        Err(response) => return response,
+    };
     let base_url = state
         .accounts
         .base_url
@@ -132,193 +204,8 @@ fn index_page(
     page(
         StatusCode::OK,
         &IndexPage {
+            nav: Nav::new(&state, account.as_ref().map(|(account, _)| account)),
             base_url,
-            sign_in: state.accounts.github.is_some(),
-            csrf: account
-                .as_ref()
-                .map_or_else(String::new, |(_, session)| session.csrf.clone()),
-            account: account.map(|(account, _)| account),
-            new_token: new_token.map(|token| token.as_str().to_owned()),
         },
     )
-}
-
-/// `GET /`.
-pub(super) async fn index(State(state): State<AppState>, jar: SignedCookieJar) -> Response {
-    match signed_in(&state, &jar).await {
-        Ok(account) => index_page(&state, account, None),
-        Err(response) => response,
-    }
-}
-
-/// A form's fields: just the CSRF token.
-#[derive(Deserialize)]
-pub(super) struct CsrfForm {
-    #[serde(default)]
-    csrf: String,
-}
-
-/// `POST /account/token`: makes a new token for the signed-in account,
-/// replacing its old one, and shows it once.
-pub(super) async fn create_token(
-    State(state): State<AppState>,
-    jar: SignedCookieJar,
-    Form(form): Form<CsrfForm>,
-) -> Response {
-    let (account, session) = match signed_in(&state, &jar).await {
-        Ok(Some(signed_in)) => signed_in,
-        Ok(None) => return expired_form(),
-        Err(response) => return response,
-    };
-    if !session.check_csrf(&form.csrf) {
-        return expired_form();
-    }
-    let token = match Token::generate() {
-        Ok(token) => token,
-        Err(error) => {
-            tracing::error!(%error, "failed to generate a token");
-            return server_error();
-        }
-    };
-    match state.accounts.replace_token(account.id, &token).await {
-        Ok(true) => {}
-        Ok(false) => return expired_form(),
-        Err(error) => {
-            tracing::error!(%error, "failed to save a token");
-            return server_error();
-        }
-    }
-    tracing::info!(account = %account.id, "created a token");
-    match state.accounts.get(account.id).await {
-        Ok(Some(account)) => index_page(&state, Some((account, session)), Some(&token)),
-        Ok(None) => expired_form(),
-        Err(error) => {
-            tracing::error!(%error, "failed to get the signed-in account");
-            server_error()
-        }
-    }
-}
-
-fn sign_in_off() -> Response {
-    error_page(
-        StatusCode::NOT_FOUND,
-        "Sign-in is off",
-        "This server isn't set up to sign in with GitHub.",
-    )
-}
-
-/// `GET /auth/github`: sends the browser to GitHub to sign in.
-pub(super) async fn sign_in(State(state): State<AppState>, jar: PrivateCookieJar) -> Response {
-    let Some(github) = &state.accounts.github else {
-        return sign_in_off();
-    };
-    let authorization = github.authorize();
-    let jar = SignIn::new(authorization.state, authorization.verifier)
-        .save(jar, state.accounts.cookie_names);
-    (jar, Redirect::to(authorization.url.as_str())).into_response()
-}
-
-/// What GitHub sends back to `/auth/github/callback`.
-#[derive(Deserialize)]
-pub(super) struct Callback {
-    code: Option<String>,
-    state: Option<String>,
-    error: Option<String>,
-}
-
-/// `GET /auth/github/callback`: finishes signing in with the code GitHub
-/// sent back, then sends the browser to `/`.
-pub(super) async fn callback(
-    State(state): State<AppState>,
-    private_jar: PrivateCookieJar,
-    signed_jar: SignedCookieJar,
-    Query(callback): Query<Callback>,
-) -> Response {
-    let (private_jar, sign_in) = SignIn::take(private_jar, state.accounts.cookie_names);
-    let response = finish_sign_in(&state, signed_jar, sign_in, callback).await;
-    (private_jar, response).into_response()
-}
-
-async fn finish_sign_in(
-    state: &AppState,
-    jar: SignedCookieJar,
-    sign_in: Option<SignIn>,
-    callback: Callback,
-) -> Response {
-    let Some(github) = &state.accounts.github else {
-        return sign_in_off();
-    };
-    if callback.error.is_some() {
-        return error_page(
-            StatusCode::BAD_REQUEST,
-            "You weren't signed in",
-            "GitHub didn't sign you in. You can try again from the home page.",
-        );
-    }
-    let (Some(sign_in), Some(code), Some(returned_state)) =
-        (sign_in, callback.code, callback.state)
-    else {
-        return expired_sign_in();
-    };
-    if !sign_in.check_state(&returned_state) {
-        return expired_sign_in();
-    }
-    let user = match github.sign_in(code, sign_in.verifier).await {
-        Ok(user) => user,
-        Err(error) => {
-            tracing::warn!(%error, "failed to sign in with GitHub");
-            return error_page(
-                StatusCode::BAD_GATEWAY,
-                "GitHub didn't answer",
-                "The server couldn't finish signing you in with GitHub. Try again in a minute.",
-            );
-        }
-    };
-    let account = match state.accounts.upsert(user).await {
-        Ok(account) => account,
-        Err(error) => {
-            tracing::error!(%error, "failed to save an account");
-            return server_error();
-        }
-    };
-    let session = match Session::new(account) {
-        Ok(session) => session,
-        Err(error) => {
-            tracing::error!(%error, "failed to start a session");
-            return server_error();
-        }
-    };
-    tracing::info!(%account, "signed in");
-    (
-        session.save(jar, state.accounts.cookie_names),
-        Redirect::to("/"),
-    )
-        .into_response()
-}
-
-fn expired_sign_in() -> Response {
-    error_page(
-        StatusCode::BAD_REQUEST,
-        "That sign-in expired",
-        "It took too long, or it started in another browser. Try signing in again from the \
-         home page.",
-    )
-}
-
-/// `POST /auth/sign-out`.
-pub(super) async fn sign_out(
-    State(state): State<AppState>,
-    jar: SignedCookieJar,
-    Form(form): Form<CsrfForm>,
-) -> Response {
-    match signed_in(&state, &jar).await {
-        Ok(Some((_, session))) if session.check_csrf(&form.csrf) => {}
-        Ok(_) => return expired_form(),
-        Err(response) => return response,
-    }
-    (
-        Session::clear(jar, state.accounts.cookie_names),
-        Redirect::to("/"),
-    )
-        .into_response()
 }

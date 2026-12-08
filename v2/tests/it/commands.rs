@@ -68,14 +68,15 @@ async fn makes_the_site_key_and_shows_it_once() {
     .await
     .unwrap();
     let row = sqlx::query!(
-        "SELECT a.kind, s.allowed_origin, t.hash, t.source FROM accounts a
-         JOIN site_accounts s ON s.account_id = a.id JOIN tokens t ON t.account_id = a.id"
+        "SELECT a.kind, s.allowed_origin, t.name, t.hash, t.source FROM accounts a
+         JOIN site_accounts s ON s.account_id = a.id JOIN api_tokens t ON t.account_id = a.id"
     )
     .fetch_one(&db)
     .await
     .unwrap();
     let (kind, origin, hash) = (row.kind, row.allowed_origin, row.hash);
     assert_eq!(row.source, "v2");
+    assert_eq!(row.name, "Site key");
     assert_eq!(kind, "site");
     assert_eq!(origin, "https://madgrades.com");
     assert_eq!(hash, token::hash(key));

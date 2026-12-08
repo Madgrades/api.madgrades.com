@@ -1,9 +1,11 @@
-//! Accounts and API tokens: signing in with GitHub, the pages at the root
-//! where people get a token, and the check that calls to the API's services
-//! have one.
+//! Accounts and API tokens: signing in with GitHub, the pages where people
+//! see their account and manage their tokens, and the check that calls to
+//! the API's services have one.
 
+pub mod api_tokens;
 pub(crate) mod auth;
 mod github;
+mod last_used;
 mod pages;
 mod session;
 pub mod site_key;
@@ -23,11 +25,12 @@ use oauth2::url::Url;
 
 pub(crate) use self::pages::error_page;
 pub use self::{
+    api_tokens::{ApiToken, Created, TokenId, TokenName},
     auth::{PROTECTED_PREFIXES, PUBLIC_PREFIXES, needs_token, require_token},
     store::{Account, AccountId, Caller, GitHubUser, Kind, Limit, TokenSource},
     token::Token,
 };
-use self::{github::GitHub, session::CookieNames};
+use self::{github::GitHub, last_used::LastUsed, session::CookieNames};
 use crate::{
     AppState, Config,
     api_db::{self, ApiDb},
@@ -53,6 +56,7 @@ pub struct Accounts {
     cookie_key: Key,
     cookie_names: CookieNames,
     base_url: Url,
+    last_used: LastUsed,
 }
 
 impl Accounts {
@@ -94,6 +98,7 @@ impl Accounts {
             cookie_key,
             cookie_names: CookieNames::for_base_url(&config.base_url),
             base_url: config.base_url.clone(),
+            last_used: LastUsed::default(),
         })
     }
 
@@ -130,15 +135,72 @@ impl Accounts {
         Ok(store::get(self.db.pool(), id).await?)
     }
 
-    /// Gives an account a new token, replacing its old one. Returns `false`
-    /// if the account doesn't exist.
+    /// An account's tokens, oldest first.
     ///
     /// # Errors
     ///
     /// Returns an error if the database fails.
-    pub async fn replace_token(&self, id: AccountId, token: &Token) -> Result<bool, api_db::Error> {
-        let mut connection = self.db.pool().acquire().await?;
-        Ok(store::replace_token(&mut connection, id, &token.hash()).await?)
+    pub async fn tokens(&self, account: AccountId) -> Result<Vec<ApiToken>, api_db::Error> {
+        Ok(api_tokens::list(self.db.pool(), account).await?)
+    }
+
+    /// Gives an account a new token, unless it has
+    /// [`api_tokens::MAX_TOKENS`] already.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database fails.
+    pub async fn create_token(
+        &self,
+        account: AccountId,
+        name: &TokenName,
+        token: &Token,
+    ) -> Result<Created, api_db::Error> {
+        Ok(api_tokens::create(self.db.pool(), account, name, token).await?)
+    }
+
+    /// Gives one of an account's tokens a new value. Returns `false` if the
+    /// account has no such token.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database fails.
+    pub async fn regenerate_token(
+        &self,
+        account: AccountId,
+        id: TokenId,
+        token: &Token,
+    ) -> Result<bool, api_db::Error> {
+        Ok(api_tokens::regenerate(self.db.pool(), account, id, token).await?)
+    }
+
+    /// Deletes one of an account's tokens, returning its name, or `None` if
+    /// the account has no such token.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database fails.
+    pub async fn delete_token(
+        &self,
+        account: AccountId,
+        id: TokenId,
+    ) -> Result<Option<String>, api_db::Error> {
+        Ok(api_tokens::delete(self.db.pool(), account, id).await?)
+    }
+
+    /// Writes when tokens were last used, which the server does every minute
+    /// and when it stops.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the database fails.
+    pub async fn flush_last_used(&self) -> Result<(), api_db::Error> {
+        Ok(self.last_used.flush(self.db.pool()).await?)
+    }
+
+    /// Writes when tokens were last used every minute, until it's aborted.
+    pub(crate) async fn run_last_used(self) {
+        self.last_used.run(self.db.pool().clone()).await;
     }
 
     /// The account a token belongs to, if any. A token made on v2 or
@@ -167,7 +229,8 @@ impl Accounts {
             })
             .await?;
         let token = Token::generate()?;
-        self.replace_token(id, &token).await?;
+        self.create_token(id, &TokenName::parse("Test")?, &token)
+            .await?;
         Ok(token)
     }
 }
@@ -182,8 +245,17 @@ impl FromRef<AppState> for Key {
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/", get(pages::index))
-        .route("/account/token", post(pages::create_token))
-        .route(SIGN_IN_PATH, get(pages::sign_in))
-        .route(CALLBACK_PATH, get(pages::callback))
-        .route("/auth/sign-out", post(pages::sign_out))
+        .route("/account", get(pages::account::show))
+        .route(
+            "/account/tokens",
+            get(pages::tokens::list).post(pages::tokens::create),
+        )
+        .route(
+            "/account/tokens/{id}/regenerate",
+            post(pages::tokens::regenerate),
+        )
+        .route("/account/tokens/{id}/delete", post(pages::tokens::delete))
+        .route(SIGN_IN_PATH, get(pages::sign_in::start))
+        .route(CALLBACK_PATH, get(pages::sign_in::callback))
+        .route("/auth/sign-out", post(pages::sign_in::sign_out))
 }

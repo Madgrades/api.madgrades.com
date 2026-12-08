@@ -39,6 +39,23 @@ impl Token {
     pub fn hash(&self) -> [u8; 32] {
         hash(&self.0)
     }
+
+    /// The token's last 4 characters, which are stored so its owner can
+    /// tell their tokens apart.
+    #[must_use]
+    pub fn hint(&self) -> &str {
+        hint(&self.0)
+    }
+}
+
+/// A token's last 4 characters: ASCII in both v1's and v2's tokens, so they
+/// are the last 4 bytes. A shorter token is its own hint.
+pub(crate) fn hint(token: &str) -> &str {
+    token
+        .char_indices()
+        .rev()
+        .nth(3)
+        .map_or(token, |(start, _)| &token[start..])
 }
 
 impl fmt::Debug for Token {
@@ -80,6 +97,14 @@ mod tests {
         );
         let token = Token::generate().unwrap();
         assert_eq!(token.hash(), hash(token.as_str()));
+    }
+
+    #[test]
+    fn hints_are_the_last_4_characters() {
+        let token = Token::generate().unwrap();
+        assert_eq!(token.hint(), &token.as_str()[token.as_str().len() - 4..]);
+        assert_eq!(hint("0123456789abcdef"), "cdef");
+        assert_eq!(hint("abc"), "abc");
     }
 
     #[test]
