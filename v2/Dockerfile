@@ -14,6 +14,7 @@ COPY --from=build /madgrades-api /usr/local/bin/madgrades-api
 COPY --from=build --chown=nonroot:nonroot /data /data
 ENV MADGRADES_ADDR=0.0.0.0:8080
 ENV MADGRADES_API_DB=/data/api.sqlite
+ENV MADGRADES_DATA_DIR=/data
 VOLUME /data
 EXPOSE 8080
 USER nonroot

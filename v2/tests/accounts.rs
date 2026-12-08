@@ -240,8 +240,8 @@ async fn grpc_call(browser: &mut Browser, path: &str, token: Option<&str>) -> Pa
 const SEARCH_COURSES: &str = "/madgrades.v2.CourseService/SearchCourses";
 
 /// The `grpc-status` of a call to a method that needs a token: `16`,
-/// `UNAUTHENTICATED`, without a valid one, or `12`, `UNIMPLEMENTED`, since the
-/// method isn't implemented yet.
+/// `UNAUTHENTICATED`, without a valid one, or `3`, `INVALID_ARGUMENT`, from
+/// the service, since the call's empty search has no query.
 async fn api_status(browser: &mut Browser, token: Option<&str>) -> String {
     let page = grpc_call(browser, SEARCH_COURSES, token).await;
     page.headers["grpc-status"].to_str().unwrap().to_owned()
@@ -278,12 +278,12 @@ async fn grpc_services_need_a_valid_token() {
     assert_eq!(page.headers[header::CONTENT_TYPE], "application/grpc");
     assert_eq!(page.headers["grpc-status"], "16");
 
-    // With a token, the call reaches the service, which doesn't implement
-    // the method yet.
+    // With a token, the call reaches the service, which rejects an empty
+    // search.
     let token = browser.state.accounts().create_test_token().await.unwrap();
     let page = grpc_call(&mut browser, SEARCH_COURSES, Some(token.as_str())).await;
     assert_eq!(page.status, StatusCode::OK);
-    assert_eq!(page.headers["grpc-status"], "12");
+    assert_eq!(page.headers["grpc-status"], "3");
 }
 
 #[tokio::test]
@@ -293,8 +293,11 @@ async fn version_and_reflection_need_no_token() {
         "/madgrades.v2.VersionService/GetVersion",
         "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
     ] {
+        // Reflection answers, and the version is `UNAVAILABLE`, since these
+        // tests' server has no course data, but neither asks for a token.
         let page = grpc_call(&mut browser, path, None).await;
-        assert!(!page.headers.contains_key("grpc-status"), "{path}");
+        let status = page.headers.get("grpc-status").map(|s| s.to_str().unwrap());
+        assert!(matches!(status, None | Some("14")), "{path}: {status:?}");
     }
 }
 
@@ -325,7 +328,7 @@ async fn a_new_token_replaces_the_old_one() {
     assert!(accounts.replace_token(id, &old).await.unwrap());
     assert!(accounts.replace_token(id, &new).await.unwrap());
     assert_eq!(api_status(&mut browser, Some(old.as_str())).await, "16");
-    assert_eq!(api_status(&mut browser, Some(new.as_str())).await, "12");
+    assert_eq!(api_status(&mut browser, Some(new.as_str())).await, "3");
 }
 
 #[tokio::test]
@@ -412,7 +415,7 @@ async fn signs_in_and_makes_tokens() {
     let start = page.body.find("mg_").unwrap();
     let first = page.body[start..start + 46].to_owned();
     assert!(page.body.contains("it won't be shown again"));
-    assert_eq!(api_status(&mut browser, Some(&first)).await, "12");
+    assert_eq!(api_status(&mut browser, Some(&first)).await, "3");
 
     // It's shown once.
     let page = browser.get("/").await;
@@ -425,11 +428,11 @@ async fn signs_in_and_makes_tokens() {
     let second = page.body[start..start + 46].to_owned();
     assert_ne!(first, second);
     assert_eq!(api_status(&mut browser, Some(&first)).await, "16");
-    assert_eq!(api_status(&mut browser, Some(&second)).await, "12");
+    assert_eq!(api_status(&mut browser, Some(&second)).await, "3");
 
     // Signing in again keeps the account and its token.
     sign_in(&mut browser, &mock).await;
-    assert_eq!(api_status(&mut browser, Some(&second)).await, "12");
+    assert_eq!(api_status(&mut browser, Some(&second)).await, "3");
 
     let page = browser.post("/auth/sign-out", "forged").await;
     assert_eq!(page.status, StatusCode::FORBIDDEN);

@@ -2,7 +2,12 @@
 
 use std::time::Duration;
 
-use madgrades_api::{AppState, Config, config::Backups};
+mod support;
+
+use madgrades_api::{
+    AppState, Config,
+    config::{Backups, Updates},
+};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -25,9 +30,14 @@ async fn serves_until_shutdown() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let dir = TempDir::new().unwrap();
+    let version = support::write_release(dir.path()).await;
     let config = Config {
         addr,
-        data_version: "v2026.1".to_owned(),
+        updates: Updates {
+            data_dir: dir.path().to_owned(),
+            interval: None,
+            github_token: None,
+        },
         api_db: dir.path().join("api.sqlite"),
         backups: Some(Backups {
             dir: dir.path().join("backups"),
@@ -44,13 +54,24 @@ async fn serves_until_shutdown() {
         },
     ));
 
-    let mut stream = TcpStream::connect(addr).await.unwrap();
-    stream.write_all(GET_VERSION).await.unwrap();
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).await.unwrap();
-    let response = String::from_utf8_lossy(&response);
+    // It serves the release in its data directory once it's open.
+    let get_version = async || {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        stream.write_all(GET_VERSION).await.unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        String::from_utf8_lossy(&response).into_owned()
+    };
+    let mut response = get_version().await;
+    for _ in 0..500 {
+        if !response.contains("grpc-status: 14") {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        response = get_version().await;
+    }
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
-    assert!(response.contains("v2026.1"), "{response}");
+    assert!(response.contains(version), "{response}");
     assert!(response.contains("grpc-status:0"), "{response}");
 
     // It backs up when it starts. Only whole backups count, since a backup

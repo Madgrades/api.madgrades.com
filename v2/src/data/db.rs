@@ -13,12 +13,11 @@ use std::{
     sync::Arc,
 };
 
-use arc_swap::ArcSwap;
+use arc_swap::ArcSwapOption;
 use sqlx::{
     AssertSqlSafe, Connection as _, SqliteConnection, SqlitePool,
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
-use tokio::sync::watch;
 
 use super::search;
 
@@ -271,60 +270,37 @@ async fn configure(connection: &mut SqliteConnection) -> sqlx::Result<()> {
 /// The database the server reads from, which [`update`](super::update) swaps
 /// for each new release. Clones share it.
 ///
-/// Each swap bumps a generation, starting at 0, which [`subscribe`] watches,
-/// so a cache of responses can clear itself when the data changes. A cache
-/// should key its entries by the version of the [`Database`] it read them
-/// from, which a swap can't change in the middle of a request.
-///
-/// [`subscribe`]: CourseDb::subscribe
-#[derive(Clone)]
-pub struct CourseDb(Arc<Shared>);
-
-struct Shared {
-    current: ArcSwap<Database>,
-    generation: watch::Sender<u64>,
-}
+/// It's empty until the first release is open, such as while a fresh server
+/// downloads one. A cache of responses should key its entries by the version
+/// of the [`Database`] it read them from, which a swap can't change in the
+/// middle of a request.
+#[derive(Clone, Default)]
+pub struct CourseDb(Arc<ArcSwapOption<Database>>);
 
 impl CourseDb {
     /// Creates a handle that reads from `db`.
     #[must_use]
     pub fn new(db: Database) -> Self {
-        Self(Arc::new(Shared {
-            current: ArcSwap::from_pointee(db),
-            generation: watch::Sender::new(0),
-        }))
+        Self(Arc::new(ArcSwapOption::from_pointee(db)))
     }
 
-    /// The current database. A request should get it once and read from it
-    /// throughout, so all it reads is from one version.
+    /// Creates a handle with no database yet.
     #[must_use]
-    pub fn current(&self) -> Arc<Database> {
-        self.0.current.load_full()
+    pub fn empty() -> Self {
+        Self::default()
     }
 
-    /// The release tag of the current database, the data's version.
+    /// The current database, or `None` before the first. A request should get
+    /// it once and read from it throughout, so all it reads is from one
+    /// version.
     #[must_use]
-    pub fn current_version(&self) -> String {
-        self.0.current.load().version().to_owned()
-    }
-
-    /// How many times a database has been swapped in.
-    #[must_use]
-    pub fn generation(&self) -> u64 {
-        *self.0.generation.borrow()
-    }
-
-    /// A receiver of the generation, which changes with each swap.
-    #[must_use]
-    pub fn subscribe(&self) -> watch::Receiver<u64> {
-        self.0.generation.subscribe()
+    pub fn current(&self) -> Option<Arc<Database>> {
+        self.0.load_full()
     }
 
     /// Makes `db` the current database, returning the one it replaces.
-    pub fn swap(&self, db: Database) -> Arc<Database> {
-        let old = self.0.current.swap(Arc::new(db));
-        self.0.generation.send_modify(|generation| *generation += 1);
-        old
+    pub fn swap(&self, db: Database) -> Option<Arc<Database>> {
+        self.0.swap(Some(Arc::new(db)))
     }
 }
 
@@ -422,19 +398,16 @@ mod tests {
     async fn swaps_databases() {
         let first = testing::Fixture::new().await;
         let second = testing::Fixture::with_version("db-2").await;
-        let course_db = CourseDb::new(first.database().await);
-        let before = course_db.current();
-        let mut changes = course_db.subscribe();
-        assert_eq!(course_db.generation(), 0);
-        assert_eq!(course_db.current_version(), testing::VERSION);
+        let course_db = CourseDb::empty();
+        assert!(course_db.current().is_none());
+        assert!(course_db.swap(first.database().await).is_none());
+        let before = course_db.current().unwrap();
+        assert_eq!(before.version(), testing::VERSION);
 
-        let replaced = course_db.swap(second.database().await);
+        let replaced = course_db.swap(second.database().await).unwrap();
 
         assert_eq!(replaced.version(), testing::VERSION);
-        assert_eq!(course_db.current_version(), "db-2");
-        assert_eq!(course_db.generation(), 1);
-        assert!(changes.has_changed().unwrap());
-        assert_eq!(*changes.borrow_and_update(), 1);
+        assert_eq!(course_db.current().unwrap().version(), "db-2");
         // A request that started before the swap still reads the old file.
         assert_eq!(before.version(), testing::VERSION);
         sqlx::query!("SELECT 1 AS x")
@@ -442,5 +415,6 @@ mod tests {
             .await
             .unwrap();
         assert!(format!("{course_db:?}").contains("db-2"));
+        assert!(format!("{:?}", CourseDb::new(first.database().await)).contains(testing::VERSION));
     }
 }

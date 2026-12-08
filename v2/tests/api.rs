@@ -1,10 +1,13 @@
 //! Tests the API's gRPC services over a socket, as clients call them: with
 //! gRPC over HTTP/2, and with gRPC-Web over HTTP/1.1.
 
-use std::net::SocketAddr;
+mod support;
+
+use std::{net::SocketAddr, time::Duration};
 
 use madgrades_api::{
     AppState, Config,
+    config::Updates,
     proto::madgrades::v2::{
         GetCourseRequest, GetVersionRequest, Version, course_service_client::CourseServiceClient,
         version_service_client::VersionServiceClient,
@@ -12,13 +15,18 @@ use madgrades_api::{
 };
 use prost::Message;
 use reqwest::{StatusCode, Version as HttpVersion};
+use tempfile::TempDir;
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 use tonic::{Code, Request, metadata::MetadataValue, transport::Channel};
 
-/// A server on a local port.
+/// The course data's version, the fixture's release tag.
+const VERSION: &str = "db-test";
+
+/// A server on a local port, serving the course-db fixture.
 struct Server {
     addr: SocketAddr,
     state: AppState,
+    _data_dir: TempDir,
     shutdown: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<std::io::Result<()>>>,
 }
@@ -27,9 +35,15 @@ impl Server {
     async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let data_dir = TempDir::new().unwrap();
+        assert_eq!(support::write_release(data_dir.path()).await, VERSION);
         let config = Config {
             addr,
-            data_version: "v2026.1".to_owned(),
+            updates: Updates {
+                data_dir: data_dir.path().to_owned(),
+                interval: None,
+                github_token: None,
+            },
             api_db: ":memory:".into(),
             ..Config::from_vars(|_| None).unwrap()
         };
@@ -38,9 +52,18 @@ impl Server {
         let task = tokio::spawn(madgrades_api::serve(listener, state.clone(), async {
             let _ = shutdown_received.await;
         }));
+        // The server opens the release in its data directory once it starts.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while state.course_db().current().is_none() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         Self {
             addr,
             state,
+            _data_dir: data_dir,
             shutdown: Some(shutdown),
             task: Some(task),
         }
@@ -84,7 +107,7 @@ async fn gets_the_version_over_grpc() {
         version,
         Version {
             name: "version".to_owned(),
-            data_version: "v2026.1".to_owned(),
+            data_version: VERSION.to_owned(),
         }
     );
 
@@ -128,12 +151,13 @@ async fn protected_methods_need_a_token_over_grpc() {
     assert_eq!(status.code(), Code::Unauthenticated);
 
     let token = server.state.accounts().create_test_token().await.unwrap();
+    // With a token, the call reaches the service, which has no such course.
     let status = client
         .get_course(with_token(request(), token.as_str()))
         .await
         .unwrap_err();
-    assert_eq!(status.code(), Code::Unimplemented);
-    assert_eq!(status.message(), "GetCourse isn't implemented yet.");
+    assert_eq!(status.code(), Code::NotFound);
+    assert_eq!(status.message(), "courses/x doesn't exist.");
     server.stop().await;
 }
 
@@ -227,7 +251,7 @@ async fn gets_the_version_over_grpc_web() {
         Version::decode(messages[0].as_slice()).unwrap(),
         Version {
             name: "version".to_owned(),
-            data_version: "v2026.1".to_owned(),
+            data_version: VERSION.to_owned(),
         }
     );
     assert!(trailers.contains("grpc-status:0"), "{trailers}");
@@ -247,10 +271,10 @@ async fn protected_methods_need_a_token_over_grpc_web() {
 
     let token = server.state.accounts().create_test_token().await.unwrap();
     let response = grpc_web_call(&server, method, &request, Some(token.as_str())).await;
-    assert_eq!(response.headers()["grpc-status"], "12");
+    assert_eq!(response.headers()["grpc-status"], "5");
     assert_eq!(
         response.headers()["grpc-message"],
-        "GetCourse%20isn't%20implemented%20yet."
+        "courses/x%20doesn't%20exist."
     );
     server.stop().await;
 }
