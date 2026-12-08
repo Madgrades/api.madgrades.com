@@ -356,3 +356,40 @@ fn requires_sign_in_and_a_cookie_key_over_https() {
         }))
     );
 }
+
+#[gtest]
+fn rejects_removed_variables() {
+    let cases = [
+        (
+            "MADGRADES_ADDR",
+            "MADGRADES_ADDR is set, but the server no longer reads it: it moved to \
+             listen_address in the configuration file MADGRADES_CONFIG names, so set that \
+             and unset the variable",
+        ),
+        (
+            "MADGRADES_BASE_URL",
+            "MADGRADES_BASE_URL is set, but the server no longer reads it: it moved to \
+             base_uri in the configuration file MADGRADES_CONFIG names, so set that and \
+             unset the variable",
+        ),
+        (
+            "MADGRADES_DATA_VERSION",
+            "MADGRADES_DATA_VERSION is set, but the server no longer reads it: the data's \
+             version is the course-db release's tag, so unset the variable",
+        ),
+    ];
+    for (name, expected) in cases {
+        expect_that!(error("", &[(name, "anything")]), eq(expected), "{name}");
+    }
+    // Every one is refused, even empty, and even with a valid file.
+    for (name, replacement) in RETIRED {
+        expect_that!(
+            config(DOCKER, &[(name, "")]),
+            err(matches_pattern!(ConfigError::Retired {
+                name: eq(&name),
+                replacement: eq(&replacement),
+            })),
+            "{name}"
+        );
+    }
+}

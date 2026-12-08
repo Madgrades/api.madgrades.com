@@ -31,7 +31,7 @@ mounts into its container and names with `MADGRADES_CONFIG`. It holds no
 secrets, so it lives in the Madgrades/dockerfiles repo;
 [v2/config/example.textproto](../v2/config/example.textproto) is a starting
 point, and [v2/CONTRIBUTING.md](../v2/CONTRIBUTING.md#configuration) lists
-the fields. Only the secrets above go in `.env`. Without a mounted file, the
+the fields. Only the secrets above go in `.env`; v2 refuses to start while one of the `MADGRADES_*` variables the file replaced is set. Without a mounted file, the
 image runs with `v2/config/docker.textproto`: no sign-in, backups or `/v1`.
 
 ## Deploying

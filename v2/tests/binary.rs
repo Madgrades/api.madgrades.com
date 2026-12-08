@@ -125,6 +125,28 @@ fn rejects_unknown_fields() {
 }
 
 #[test]
+fn refuses_to_start_with_a_removed_variable() {
+    let dir = TempDir::new().unwrap();
+    let config = format!(
+        "listen_address: \"{}\"\napi_db_path: {:?}\n",
+        unused_addr(),
+        dir.path().join("api.sqlite"),
+    );
+    let output = binary(&dir, &config)
+        .env("MADGRADES_BASE_URL", "https://api.example.com")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("MADGRADES_BASE_URL is set, but the server no longer reads it")
+            && stderr.contains("it moved to base_uri"),
+        "{stderr}"
+    );
+    assert!(!dir.path().join("api.sqlite").exists());
+}
+
+#[test]
 fn fails_without_its_config_file() {
     let dir = TempDir::new().unwrap();
     let output = Command::new(BINARY)

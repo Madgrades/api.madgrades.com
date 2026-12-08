@@ -47,7 +47,7 @@ Secrets never go in the file. The server reads them from environment variables:
 - `MADGRADES_COOKIE_KEY`: the key that signs and encrypts cookies, at least 64 bytes in base64. Without it, the server makes one when it starts, so everyone is signed out when it restarts.
 - `MADGRADES_GITHUB_TOKEN`: a GitHub token the server checks course-db's releases with, which raises GitHub's rate limit of 60 calls an hour per address. It needs no scopes, since the releases are public. Without it, the server checks without one.
 
-Over plain HTTP, as on `localhost`, all of them are optional, but when `base_uri` is `https`, the server refuses to start without `github_app` and the cookie key.
+Over plain HTTP, as on `localhost`, all of them are optional, but when `base_uri` is `https`, the server refuses to start without `github_app` and the cookie key. It also refuses to start while a variable it used to read instead of the file is set, such as `MADGRADES_BASE_URL`, and names the field that replaced it, so a deployment that hasn't moved to the file doesn't run on the defaults.
 
 ### Signing in locally
 

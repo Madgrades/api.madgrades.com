@@ -37,6 +37,54 @@ pub const GITHUB_CLIENT_SECRET: &str = "MADGRADES_GITHUB_CLIENT_SECRET";
 /// sessions end when it restarts.
 pub const COOKIE_KEY: &str = "MADGRADES_COOKIE_KEY";
 
+/// The variables the server read its configuration from before the file,
+/// and what replaced each. Setting one is an error.
+const RETIRED: [(&str, Replacement); 11] = [
+    ("MADGRADES_ADDR", Replacement::Field("listen_address")),
+    ("MADGRADES_BASE_URL", Replacement::Field("base_uri")),
+    ("MADGRADES_API_DB", Replacement::Field("api_db_path")),
+    ("MADGRADES_BACKUP_DIR", Replacement::Field("backups.dir")),
+    ("MADGRADES_BACKUPS_KEPT", Replacement::Field("backups.kept")),
+    (
+        "MADGRADES_GITHUB_CLIENT_ID",
+        Replacement::Field("github_app.client_id"),
+    ),
+    (
+        "MADGRADES_TRUSTED_PROXY",
+        Replacement::Field("trusted_proxy"),
+    ),
+    ("MADGRADES_V1_URL", Replacement::Field("v1_uri")),
+    ("MADGRADES_DATA_DIR", Replacement::Field("course_data.dir")),
+    (
+        "MADGRADES_UPDATE_INTERVAL",
+        Replacement::Field("course_data.update_interval or course_data.no_updates"),
+    ),
+    ("MADGRADES_DATA_VERSION", Replacement::ReleaseTag),
+];
+
+/// What replaced a removed variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replacement {
+    /// A field of the configuration file, by its path.
+    Field(&'static str),
+    /// Nothing: the data's version is the course-db release's tag.
+    ReleaseTag,
+}
+
+impl fmt::Display for Replacement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Field(field) => write!(
+                f,
+                "it moved to {field} in the configuration file {CONFIG} names, so set that and unset the variable"
+            ),
+            Self::ReleaseTag => f.write_str(
+                "the data's version is the course-db release's tag, so unset the variable",
+            ),
+        }
+    }
+}
+
 /// The address the server listens on by default.
 const DEFAULT_ADDR: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 8080);
@@ -224,6 +272,11 @@ impl Config {
         textproto: &str,
         var: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, ConfigError> {
+        // A deployment that still sets a removed variable would otherwise run
+        // on the defaults, such as plain HTTP without sign-in.
+        if let Some(&(name, replacement)) = RETIRED.iter().find(|(name, _)| var(name).is_some()) {
+            return Err(ConfigError::Retired { name, replacement });
+        }
         let message = DynamicMessage::parse_text_format(CONFIG_MESSAGE.clone(), textproto)
             .map_err(ConfigError::Syntax)?;
         // The dynamic message was parsed against this message's descriptor, so
@@ -455,6 +508,14 @@ pub enum ConfigError {
     /// The parsed file doesn't decode as the generated message.
     #[error("the configuration file isn't a valid madgrades.config.v1.Config: {0}")]
     Decode(prost::DecodeError),
+    /// A variable the server no longer reads is set.
+    #[error("{name} is set, but the server no longer reads it: {replacement}")]
+    Retired {
+        /// The variable's name.
+        name: &'static str,
+        /// What replaced it.
+        replacement: Replacement,
+    },
     /// A field or variable has a value that isn't valid.
     #[error("{}", invalid(name, value, expected))]
     Invalid {
