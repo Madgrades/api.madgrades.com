@@ -152,5 +152,6 @@ fn card(course: &courses::Course, abbreviations: &HashMap<String, String>) -> Se
         course: names::course(&course.id),
         title: course.title.clone(),
         codes: page_filters::codes(course, abbreviations),
+        code: course.code.clone(),
     }
 }

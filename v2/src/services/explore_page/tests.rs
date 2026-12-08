@@ -63,6 +63,7 @@ async fn lists_courses_most_graded_first_with_their_codes() {
         cs_252.codes,
         unordered_elements_are![eq("COMP SCI 252"), eq("E C E 252")]
     );
+    expect_that!(cs_252.code, eq("ixjw"));
     expect_that!(
         page.first_term.as_ref().map(|t| t.name.as_str()),
         some(eq("terms/1244"))
@@ -144,6 +145,7 @@ async fn lists_the_courses_an_instructor_taught_without_minimums() {
         eq(&format!("instructors/{SKRENTNY}"))
     );
     expect_that!(page.instructors[0].display_name, not(eq("")));
+    expect_that!(page.rows[0].code, eq("ixjw"));
 }
 
 #[gtest]
@@ -162,6 +164,8 @@ async fn lists_picked_instructors_who_taught_in_the_subjects() {
         names(&page),
         elements_are![eq(&format!("instructors/{SKRENTNY}"))]
     );
+    expect_true!(page.rows[0].code.chars().all(|c| c.is_ascii_lowercase()));
+    expect_that!(page.rows[0].code.len(), ge(4));
     let page = show(&server, picked("subjects/600")).await.unwrap();
     expect_that!(page.rows, is_empty());
     expect_that!(page.page_count, eq(1));
@@ -197,6 +201,10 @@ async fn sorts_subjects_by_gpa_either_way() {
     expect_true!(gpas(&ascending).is_sorted_by(|a, b| a <= b));
     expect_true!(gpas(&descending).is_sorted_by(|a, b| a >= b));
     expect_that!(ascending.rows.first().map(|r| r.codes.len()), some(eq(0)));
+    expect_that!(
+        ascending.rows.first().map(|r| r.code.as_str()),
+        some(eq(""))
+    );
 }
 
 #[gtest]

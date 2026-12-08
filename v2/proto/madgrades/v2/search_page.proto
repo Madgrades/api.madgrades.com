@@ -116,6 +116,9 @@ message SearchPageCourse {
   // The course's codes, one per subject it's listed under, such as
   // `COMP SCI 577`, by abbreviation.
   repeated string codes = 3;
+
+  // The course's short code, such as `gxsj`, which its page's URL uses.
+  string code = 4;
 }
 
 // How the search page sorts its courses.
