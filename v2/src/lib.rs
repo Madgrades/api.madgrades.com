@@ -11,6 +11,7 @@ mod cache;
 pub mod config;
 pub mod data;
 mod docs;
+pub mod health;
 pub mod limits;
 pub mod proto;
 mod services;
@@ -135,6 +136,7 @@ pub fn app(state: AppState) -> Router {
         .merge(accounts::routes())
         .merge(services::routes(&state))
         .merge(docs::routes())
+        .merge(health::routes())
         .merge(v1)
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(
@@ -173,9 +175,10 @@ fn request_host(request: &Request) -> Option<String> {
 }
 
 /// Serves the API on `listener` until `shutdown` completes, then waits for
-/// requests in flight to finish. Meanwhile it gets the course data and keeps
-/// it up to date, backs `api.sqlite` up, drops idle rate limit buckets and
-/// records when tokens were last used.
+/// requests in flight to finish. Before it accepts a connection, it opens the
+/// newest course-db release on disk, if there's one. Meanwhile it gets the
+/// course data and keeps it up to date, backs `api.sqlite` up, drops idle
+/// rate limit buckets and records when tokens were last used.
 /// Until it has the course data, the services answer `UNAVAILABLE`.
 ///
 /// Each connection is HTTP/1.1 or HTTP/2, which gRPC needs, as the client
@@ -191,6 +194,12 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     tracing::info!(addr = %listener.local_addr()?, "listening");
+    // A restart opens the release already on disk before it accepts a
+    // connection, so during a rolling deploy no call reaches a server without
+    // data: calls that arrive meanwhile wait in the listen backlog.
+    if let Err(error) = state.updater.open_from_disk(&state.course_db).await {
+        tracing::warn!(%error, "opening the course-db release on disk failed");
+    }
     let updates = tokio::spawn(state.updater.clone().run(state.course_db.clone()));
     let backups = tokio::spawn(state.accounts.db().clone().run_backups());
     let limits = tokio::spawn(Arc::clone(&state.limits).run());

@@ -99,6 +99,39 @@ fn serves_until_sigterm() {
 }
 
 #[test]
+fn healthcheck_passes_once_the_server_has_course_data() {
+    let addr = unused_addr();
+    let dir = TempDir::new().unwrap();
+    tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(crate::support::write_release(dir.path()));
+    let config = format!(
+        "listen_address: \"0.0.0.0:{}\"\n\
+         api_db_path: {:?}\n\
+         course_data {{ dir: {:?} no_updates {{}} }}\n",
+        addr.port(),
+        dir.path().join("api.sqlite"),
+        dir.path(),
+    );
+
+    // Nothing listens yet.
+    let output = binary(&dir, &config).arg("healthcheck").output().unwrap();
+    assert!(!output.status.success());
+
+    let mut server = binary(&dir, &config).stderr(Stdio::null()).spawn().unwrap();
+    let local = SocketAddr::from(([127, 0, 0, 1], addr.port()));
+    drop(connect(&mut server, local));
+    let output = binary(&dir, &config).arg("healthcheck").output().unwrap();
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn rejects_invalid_config() {
     let dir = TempDir::new().unwrap();
     let output = binary(&dir, r#"listen_address: "localhost""#)
