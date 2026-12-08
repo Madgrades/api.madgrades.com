@@ -138,6 +138,29 @@ a new entry, not an edit.
   [RFC 9110, 421 Misdirected Request](https://www.rfc-editor.org/rfc/rfc9110#name-421-misdirected-request).
   #155.
 
+- **Named tokens in `api_tokens`, last use written once a minute**
+  (2026-12-08). Tokens move from `tokens` (one per account, keyed by the
+  account) to `api_tokens`, keyed by a UUIDv7 with the account as a foreign
+  key, by expand and contract: migration 0002 copies every row (named
+  "Imported from v1", "Default" or "Site key", with no hint, since only the
+  hash was kept) and the server stops reading and writing `tokens`, which a
+  later migration drops once the deploy is done. The 10-token cap is checked
+  in the insert's own `WHERE`, so two requests can't both pass it, with a
+  trigger as a backstop. A token's last 4 characters are stored as a hint,
+  as GitHub and Stripe show them; 4 of 43 random base64 characters leave
+  about 232 bits unknown. Last use is kept in an in-memory map by the token
+  check and written by a task every minute, rather than an `UPDATE` per
+  call or a spawned conditional `UPDATE`: no write or spawn on the request
+  path, one transaction a minute for all tokens, and losing a minute of
+  uses in a crash costs only an older date. A personal account's rate limit
+  stays per account, shared by its tokens, so more tokens don't mean more
+  calls. Regenerating keeps a token's ID and name and resets when its value
+  was made and last used. Another account's token is `404`, the same as a
+  missing one, as [GitHub does for private resources](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api#404-not-found-for-an-existing-resource).
+  Sources: [SQLite UPDATE](https://sqlite.org/lang_update.html) (all
+  right-hand sides see the old row), [SQLite triggers](https://sqlite.org/lang_createtrigger.html),
+  [RFC 9562, UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7). #165.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's
@@ -146,3 +169,12 @@ a new entry, not an edit.
   retries. Details in [v2/docs/design.md](../v2/docs/design.md#the-site-key).
 - **v1 accounts and tokens are imported** (owner, 2026-12-07), so existing
   keys keep working on v2.
+- **A developer portal: profile and named tokens** (2026-12-08). Every
+  page has a header with Docs and Account (with the GitHub avatar and
+  login) or "Sign in with GitHub". `/` is the landing page only; `/account`
+  shows the GitHub profile, member since, the rate limit in words and Sign
+  out; `/account/tokens` lists up to 10 named tokens, each regenerated or
+  deleted on its own behind a confirm step, with a new or regenerated value
+  shown once in the form's response. v1 tokens were imported and work with
+  `/v1` and v2, which the landing page says. Details in
+  [v2/docs/design.md](../v2/docs/design.md#pages). #165.

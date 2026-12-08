@@ -6,7 +6,7 @@
 <h1>Reference</h1>
 <p>The Madgrades API serves UW–Madison's courses and grades over <a href="https://grpc.io">gRPC</a>, and <a href="https://github.com/grpc/grpc-web">gRPC-Web</a> for browsers, at <code>https://api.madgrades.com</code>. It's defined in Protocol Buffers following the <a href="https://aip.dev">API Improvement Proposals</a>, and errors are gRPC statuses with the canonical code, such as <code>NOT_FOUND</code>, as <a href="https://aip.dev/193">AIP-193</a> describes. The server supports gRPC reflection, so <a href="https://buf.build/docs/reference/cli/buf/curl/"><code>buf curl</code></a> and <code>grpcurl</code> can call it without the <code>.proto</code> files.</p>
 <p>Requests and responses are protobuf messages; there are no REST or JSON endpoints. Call a method by its full name, such as <code>madgrades.v2.CourseService/GetCourse</code>, with <code>buf curl</code>, <code>grpcurl</code>, or a gRPC or gRPC-Web client generated from the <code>.proto</code> files. Each method's example writes its request and response in <a href="https://protobuf.dev/reference/protobuf/textformat-spec/">protobuf text format</a>.</p>
-<p>Every call but <code>VersionService</code>'s needs an API token, sent as <code>authorization: Bearer &lt;token&gt;</code> metadata. <a href="/">Sign in</a> to get one.</p>
+<p>Every call but <code>VersionService</code>'s needs an API token, sent as <code>authorization: Bearer &lt;token&gt;</code> metadata. <a href="/account/tokens">Sign in</a> to get one.</p>
 
 <h2>Resources</h2>
 <table>
