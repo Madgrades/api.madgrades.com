@@ -151,9 +151,12 @@ impl Limit {
     /// A new personal account's limit, per token: room for real volume.
     pub const PERSONAL: Self = Self::new(1000, 20);
 
-    /// A site key's limit, per client address: room for a building of people
-    /// browsing the site.
-    pub const SITE: Self = Self::new(200, 5);
+    /// A site key's limit, per client address, in calls, where each page the
+    /// site renders is charged as [`PAGE_CALLS`](crate::limits::PAGE_CALLS)
+    /// (16) calls: a bucket of 60 pages that refills at 1 page a second. A
+    /// person clicking through a page a second, with bursts of 10, never
+    /// empties it; a script going faster is stopped within a minute or two.
+    pub const SITE: Self = Self::new(960, 16);
 
     /// The limit per client address for requests without a token: the
     /// pages, the docs, `/v1` and the services that need none. A page is a
@@ -396,6 +399,71 @@ pub(crate) async fn upsert_site(
     api_tokens::replace_site_token(&mut transaction, id, token).await?;
     transaction.commit().await?;
     Ok(id)
+}
+
+/// Every site account's origin and limit, by origin.
+pub(crate) async fn site_limits(pool: &SqlitePool) -> sqlx::Result<Vec<(Origin, Limit)>> {
+    let rows = sqlx::query!(
+        r#"SELECT s.allowed_origin AS "origin: Origin",
+               a.rate_burst AS "rate_burst: NonZeroU32",
+               a.rate_per_second AS "rate_per_second: NonZeroU32"
+           FROM site_accounts s
+           JOIN accounts a ON a.id = s.account_id
+           ORDER BY s.allowed_origin"#
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let limit = Limit {
+                burst: row.rate_burst,
+                per_second: row.rate_per_second,
+            };
+            (row.origin, limit)
+        })
+        .collect())
+}
+
+/// Sets the limit of the site account for `origin` and returns its old
+/// limit, or `None` if the origin has no site account.
+pub(crate) async fn set_site_limit(
+    pool: &SqlitePool,
+    origin: &Origin,
+    limit: Limit,
+) -> sqlx::Result<Option<Limit>> {
+    let origin = origin.as_str();
+    let mut transaction = pool.begin().await?;
+    let Some(old) = sqlx::query!(
+        r#"SELECT a.id AS "id: [u8; 16]",
+               a.rate_burst AS "rate_burst: NonZeroU32",
+               a.rate_per_second AS "rate_per_second: NonZeroU32"
+           FROM site_accounts s
+           JOIN accounts a ON a.id = s.account_id
+           WHERE s.allowed_origin = ?1"#,
+        origin
+    )
+    .fetch_optional(&mut *transaction)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let id = &old.id[..];
+    let updated_at = now()?;
+    sqlx::query!(
+        "UPDATE accounts SET rate_burst = ?2, rate_per_second = ?3, updated_at = ?4 WHERE id = ?1",
+        id,
+        limit.burst,
+        limit.per_second,
+        updated_at,
+    )
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(Some(Limit {
+        burst: old.rate_burst,
+        per_second: old.rate_per_second,
+    }))
 }
 
 #[cfg(test)]

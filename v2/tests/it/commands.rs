@@ -83,6 +83,66 @@ async fn makes_the_site_key_and_shows_it_once() {
 }
 
 #[test]
+fn lists_and_sets_site_key_limits() {
+    let dir = TempDir::new().unwrap();
+    let origin = "https://staging.madgrades.com";
+    let output = run(dir.path(), &["site-key", "create", "--origin", origin]);
+    assert!(output.status.success(), "{}", stderr(&output));
+
+    let output = run(dir.path(), &["site-key", "list"]);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "https://staging.madgrades.com: a bucket of 960 calls that refills at 16 a second; in \
+         pages of 16 calls, 60 that refills at 1 a second\n"
+    );
+
+    let set = |burst: &str, per_second: &str| {
+        run(
+            dir.path(),
+            &[
+                "site-key",
+                "set-limit",
+                "--origin",
+                origin,
+                "--burst",
+                burst,
+                "--per-second",
+                per_second,
+            ],
+        )
+    };
+    let output = set("1920", "32");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "https://staging.madgrades.com's site key was a bucket of 960 calls that refills at 16 \
+         a second; in pages of 16 calls, 60 that refills at 1 a second.\nIt's now a bucket of \
+         1920 calls that refills at 32 a second; in pages of 16 calls, 120 that refills at 2 a \
+         second.\n"
+    );
+    let output = run(dir.path(), &["site-key", "list"]);
+    assert!(
+        stdout(&output).contains("a bucket of 1920 calls"),
+        "{}",
+        stdout(&output)
+    );
+
+    // A bucket smaller than a page, or a 0, is refused.
+    for (burst, per_second) in [("15", "1"), ("0", "1"), ("16", "0")] {
+        let output = set(burst, per_second);
+        assert!(!output.status.success());
+        assert_eq!(stdout(&output), "");
+    }
+    let output = run(dir.path(), &["site-key", "list"]);
+    assert!(
+        stdout(&output).contains("a bucket of 1920 calls"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
 fn rejects_an_invalid_origin() {
     let dir = TempDir::new().unwrap();
     let output = run(
