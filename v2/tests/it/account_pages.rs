@@ -213,10 +213,10 @@ async fn makes_regenerates_and_deletes_tokens() {
 }
 
 #[tokio::test]
-async fn an_account_has_at_most_10_tokens() {
+async fn an_account_has_at_most_3_tokens() {
     let (mut browser, _mock) = signed_in().await;
     let csrf = Browser::csrf(&browser.get("/account/tokens").await);
-    for n in 0..10 {
+    for n in 0..3 {
         let page = make(&mut browser, &csrf, &format!("App {n}")).await;
         assert_eq!(page.status, StatusCode::OK);
     }

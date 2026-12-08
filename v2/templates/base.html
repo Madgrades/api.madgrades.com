@@ -36,15 +36,16 @@
       background: var(--background);
     }
     header, main, footer { max-width: 60rem; margin: 0 auto; padding: 0 1rem; }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1.5rem; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1.5rem; line-height: 1; }
     header a { color: var(--text); font-weight: 600; text-decoration: none; }
-    nav { display: flex; align-items: center; gap: 1rem; }
+    nav { display: flex; align-items: center; gap: 1.25rem; }
     nav a { font-weight: 400; color: var(--muted); }
     nav a:hover, nav a[aria-current] { color: var(--text); }
-    .menu { position: relative; }
-    .menu summary { display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; list-style: none; color: var(--text); }
+    .menu { position: relative; display: flex; }
+    .menu summary { display: flex; align-items: center; gap: 0.5rem; padding: 0.2rem 0.65rem 0.2rem 0.2rem; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; list-style: none; color: var(--text); line-height: 1; }
+    .menu summary:hover, .menu[open] summary { background: var(--surface); }
     .menu summary::-webkit-details-marker { display: none; }
-    .menu summary::after { content: ""; border: 0.3rem solid transparent; border-top-color: var(--muted); margin-top: 0.3rem; }
+    .menu summary::after { content: ""; border: 0.3rem solid transparent; border-top-color: var(--muted); border-bottom-width: 0; }
     .menu-items { position: absolute; right: 0; top: calc(100% + 0.5rem); z-index: 1; min-width: 10rem; display: flex; flex-direction: column; padding: 0.25rem 0; background: var(--background); border: 1px solid var(--border); border-radius: 6px; }
     .menu-items a, .menu-items button { display: block; width: 100%; padding: 0.5rem 1rem; text-align: left; color: var(--text); text-decoration: none; font: inherit; background: none; border: 0; cursor: pointer; }
     .menu-items a:hover, .menu-items button:hover { background: var(--surface); }
@@ -52,7 +53,7 @@
     .copy { display: flex; gap: 0.5rem; align-items: stretch; }
     .copy .token { flex: 1; margin: 0; }
     .avatar { border-radius: 50%; background: var(--surface); }
-    nav .avatar { width: 1.75rem; height: 1.75rem; }
+    nav .avatar { display: block; width: 1.75rem; height: 1.75rem; }
     nav .button { color: var(--accent-text); font-weight: 600; padding: 0.35rem 0.75rem; }
     main > p, main > dl, main > form, .notice { max-width: 42rem; }
     h1 { font-size: 2rem; line-height: 1.2; margin: 2.5rem 0 1rem; }

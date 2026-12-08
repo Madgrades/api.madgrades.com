@@ -144,7 +144,7 @@ a new entry, not an edit.
   key, by expand and contract: migration 0002 copies every row (named
   "Imported from v1", "Default" or "Site key", with no hint, since only the
   hash was kept) and the server stops reading and writing `tokens`, which a
-  later migration drops once the deploy is done. The 10-token cap is checked
+  later migration drops once the deploy is done. The token cap (3, lowered from 10 on 2026-12-08) is checked
   in the insert's own `WHERE`, so two requests can't both pass it, with a
   trigger as a backstop. A token's last 4 characters are stored as a hint,
   as GitHub and Stripe show them; 4 of 43 random base64 characters leave
@@ -173,7 +173,7 @@ a new entry, not an edit.
   page has a header with Docs and Account (with the GitHub avatar and
   login) or "Sign in with GitHub". `/` is the landing page only; `/account`
   shows the GitHub profile, member since, the rate limit in words and Sign
-  out; `/account/tokens` lists up to 10 named tokens, each regenerated or
+  out; `/account/tokens` lists up to 3 named tokens, each regenerated or
   deleted on its own behind a confirm step, with a new or regenerated value
   shown once in the form's response. v1 tokens were imported and work with
   `/v1` and v2, which the landing page says. Details in

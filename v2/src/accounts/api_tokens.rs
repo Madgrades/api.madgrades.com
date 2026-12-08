@@ -13,7 +13,7 @@ use super::{AccountId, Token, TokenSource, store::now};
 use crate::time::Timestamp;
 
 /// The most tokens a person's account can have.
-pub const MAX_TOKENS: i64 = 10;
+pub const MAX_TOKENS: i64 = 3;
 
 /// The longest a token's name can be, in characters.
 pub const MAX_NAME_LENGTH: usize = 60;
@@ -405,7 +405,7 @@ mod tests {
         .execute(db.pool())
         .await
         .unwrap_err();
-        expect_that!(error.to_string(), contains_substring("at most 10 tokens"));
+        expect_that!(error.to_string(), contains_substring("at most 3 tokens"));
         // Another account has its own cap.
         expect_that!(
             create(db.pool(), other, &name("App"), &extra).await,
@@ -416,7 +416,7 @@ mod tests {
             expect_that!(owner(&db, token).await, some(eq(id)));
         }
         let tokens = list(db.pool(), id).await.unwrap();
-        expect_that!(tokens.len(), eq(10));
+        expect_that!(tokens.len(), eq(3));
         expect_that!(
             tokens[0],
             matches_pattern!(ApiToken {
@@ -427,7 +427,7 @@ mod tests {
                 ..
             })
         );
-        expect_that!(tokens[9].name, eq("App 9"));
+        expect_that!(tokens[2].name, eq("App 2"));
         expect_that!(
             tokens[0].hint_text(),
             eq(&format!("mg_…{}", made[0].hint()))
