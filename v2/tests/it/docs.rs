@@ -39,11 +39,11 @@ async fn index_lists_services_and_resources() {
     assert!(html.contains("<p>Lists and searches courses"));
     assert!(html.contains(r#"<a href="/docs/courseOffering">CourseOffering</a>"#));
     assert!(html.contains(r#"<a href="/docs/course#SearchCourses">SearchCourses</a>"#));
-    assert!(html.contains(
-        "<td><code>madgrades.v2.CourseService/GetCourseOfferingGrades</code><br>\
-         <span class=\"muted\">REST: <code><span class=\"http\">GET</span> \
-         /v2/courses/{course}/offerings/{offering}/grades</code></span></td>"
-    ));
+    assert!(
+        html.contains("<td><code>madgrades.v2.CourseService/GetCourseOfferingGrades</code></td>")
+    );
+    assert!(html.contains("there are no REST or JSON endpoints"));
+    assert!(!html.contains("REST:"));
 }
 
 #[tokio::test]
@@ -55,8 +55,9 @@ async fn resource_page_has_fields_and_methods() {
     assert!(html.contains("<h3 id=\"ListCourseOfferings\">ListCourseOfferings</h3>"));
     assert!(html.contains(
         r#"<p><code class="grpc">madgrades.v2.CourseService/ListCourseOfferings</code></p>
-<p class="muted">REST: <code><span class="http">GET</span> /v2/courses/{course}/offerings</code></p>"#
+<p>Lists a course's offerings"#
     ));
+    assert!(!html.contains("REST:"));
     // A request field, linking to the resource it names.
     assert!(html.contains(
         r#"<td><code>parent</code></td>
@@ -76,7 +77,7 @@ async fn resource_page_has_fields_and_methods() {
 <td><p>The course offering's resource name, such as"#
     ));
     // The method's example, as written in its comment.
-    assert!(html.contains(r#"<pre><code class="language-http">GET /v2/courses/641b1ff9"#));
+    assert!(html.contains(r#"<pre><code class="language-textproto">name: "courses/641b1ff9"#));
     // Messages from other packages are described on the page too.
     assert!(html.contains(r#"<h3 id="google.type.TimeOfDay">google.type.TimeOfDay</h3>"#));
     assert!(html.contains("<code>WEDNESDAY</code>"));
