@@ -149,6 +149,16 @@ impl Limit {
     /// browsing the site.
     pub const SITE: Self = Self::new(200, 5);
 
+    /// The limit per client address for requests without a token: the
+    /// pages, the docs, `/v1` and the services that need none. A page is a
+    /// handful of requests, so this is generous; it only stops one address
+    /// flooding the server.
+    pub const ANONYMOUS: Self = Self::new(100, 10);
+
+    /// The limit per client address for the sign-in routes, since each
+    /// callback makes the server call GitHub. Signing in is two requests.
+    pub const SIGN_IN: Self = Self::new(10, 1);
+
     /// A limit from constants, which fails the build if either is 0.
     #[expect(
         clippy::panic,

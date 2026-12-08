@@ -95,6 +95,27 @@ a new entry, not an edit.
   [STRICT tables](https://sqlite.org/stricttables.html),
   [jiff](https://docs.rs/jiff/1.0.3/jiff/struct.Timestamp.html). #142, #143.
 
+- **Security fixes before the first deploy** (2026-12-08). `/v1`
+  forwarding accepts only paths still under `/v1` or `/assets/` after `Url`
+  resolves their dot segments, and none with an encoded slash or backslash,
+  so it can't reach Rails's other routes. The sign-in cookie carries its
+  start time and expires on the server after 10 minutes, like the session.
+  Over https both cookies use the `__Host-` prefix, which browsers enforce
+  as `Secure`, `Path=/` and no `Domain`; plain http keeps the unprefixed
+  names, since browsers may refuse a `__Host-` cookie there. Requests
+  without a token get a per-address bucket of 100 refilling at 10 a second
+  through the same governor limiter, and the sign-in routes one of 10 at 1 a
+  second; IPv6 clients are bucketed by `/56`, the prefix ISPs commonly
+  delegate to one subscriber, and the per-caller counts for the logs are
+  capped at 10,000 callers per summary. `/v1` gets `X-Forwarded-For` set to
+  the address the limiter uses. Over https a request for another host is
+  refused with 421. Sources:
+  [WHATWG URL, single-dot and double-dot segments](https://url.spec.whatwg.org/#single-dot-path-segment),
+  [RFC 6265bis, cookie name prefixes](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-rfc6265bis#name-cookie-name-prefixes),
+  [RFC 6177, IPv6 assignment to end sites](https://www.rfc-editor.org/rfc/rfc6177),
+  [RFC 9110, 421 Misdirected Request](https://www.rfc-editor.org/rfc/rfc9110#name-421-misdirected-request).
+  #155.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's
