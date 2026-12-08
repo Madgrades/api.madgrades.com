@@ -277,3 +277,16 @@ a new entry, not an edit.
   indexes (the per-instructor credit and per-term sums still read every
   grade row of a course per request). Details in
   [v2/docs/design.md](../v2/docs/design.md#page-methods).
+- **v1 shuts down June 1, 2027** (owner, 2026-12-08). v1 is deprecated
+  from 2026-12-08 and turned off on 2027-06-01, about 6 months' notice. The
+  docs' shared notice (landing page, docs index, tokens page and migration
+  guide) and the README give the date. Every `/v1` response, errors
+  included, carries `Deprecation: @1796688000` (RFC 9745),
+  `Sunset: Tue, 01 Jun 2027 00:00:00 GMT` (RFC 8594) and a `Link` to the
+  migration guide with `rel="deprecation"` and `rel="sunset"`. v2 adds them
+  where it forwards `/v1`, since all public v1 traffic reaches Rails through
+  it (the Rails container publishes no port and Caddy sends
+  api.madgrades.com only to api-v2), so the Rails app is unchanged. Both
+  dates are one constant each in `v2/src/v1.rs`. Turning v1 off is a
+  separate step. Sources: [RFC 9745](https://www.rfc-editor.org/rfc/rfc9745),
+  [RFC 8594](https://www.rfc-editor.org/rfc/rfc8594). #197.

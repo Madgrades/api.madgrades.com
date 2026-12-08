@@ -127,8 +127,9 @@ impl AppState {
 /// [`accounts::needs_token`] lists as public, since the token check is a
 /// layer over the whole router. Inside it, the rate limits count every
 /// request: a call with a token against its caller's limit, anything else
-/// against its address's. Outside it, a Connect call is translated to gRPC
-/// and its response back, so it passes the same checks; outside that, CORS
+/// against its address's. Outside those, every `/v1` response is marked
+/// deprecated; outside that, a Connect call is translated to gRPC and its
+/// response back, so it passes the same checks; outside that, CORS
 /// preflights for the services are answered; and outermost, a request for
 /// another host is refused.
 pub fn app(state: AppState) -> Router {
@@ -148,6 +149,10 @@ pub fn app(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(
             state.clone(),
             accounts::require_token,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.v1.clone(),
+            v1::mark_deprecated,
         ))
         .layer(middleware::from_fn_with_state(
             services::connect::Methods::new(),

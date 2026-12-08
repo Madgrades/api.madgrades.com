@@ -86,6 +86,26 @@ async fn server_with(v1_url: Option<String>, trusted_proxy: bool) -> SocketAddr 
     addr
 }
 
+/// The headers that say v1 is deprecated, as an HTTP/1.1 response sends them.
+const DEPRECATION_HEADERS: [&str; 4] = [
+    "deprecation: @1796688000\r\n",
+    "sunset: Tue, 01 Jun 2027 00:00:00 GMT\r\n",
+    "link: <https://api.madgrades.com/docs/migrate-from-v1>; rel=\"deprecation\"; type=\"text/html\"\r\n",
+    "link: <https://api.madgrades.com/docs/migrate-from-v1>; rel=\"sunset\"; type=\"text/html\"\r\n",
+];
+
+fn assert_deprecated(response: &str) {
+    for header in DEPRECATION_HEADERS {
+        assert!(response.contains(header), "{header}: {response}");
+    }
+}
+
+fn assert_not_deprecated(response: &str) {
+    for name in ["deprecation:", "sunset:", "link:"] {
+        assert!(!response.contains(name), "{name}: {response}");
+    }
+}
+
 async fn send(addr: SocketAddr, request: &str) -> String {
     let mut stream = TcpStream::connect(addr).await.unwrap();
     stream.write_all(request.as_bytes()).await.unwrap();
@@ -153,6 +173,54 @@ async fn forwards_v1_root_assets_bodies_and_statuses() {
 }
 
 #[tokio::test]
+async fn v1_responses_and_errors_say_v1_is_deprecated() {
+    let addr = server(Some(format!("http://{}", v1().await))).await;
+    for path in ["/v1", "/v1/courses?query=calc", "/v1/missing"] {
+        let response = send(
+            addr,
+            &format!("GET {path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert!(response.contains("x-v1: yes\r\n"), "{path}: {response}");
+        assert_deprecated(&response);
+    }
+    // A path the proxy refuses is still a v1 response.
+    let refused = send(
+        addr,
+        "GET /v1/..%2fsignout HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(
+        refused.starts_with("HTTP/1.1 404 Not Found\r\n"),
+        "{refused}"
+    );
+    assert_deprecated(&refused);
+}
+
+#[tokio::test]
+async fn v2_responses_and_v1_assets_are_not_marked_deprecated() {
+    let addr = server(Some(format!("http://{}", v1().await))).await;
+    for path in ["/", "/docs", "/v1x", "/assets/app.css"] {
+        let response = send(
+            addr,
+            &format!("GET {path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"),
+        )
+        .await;
+        assert_not_deprecated(&response);
+    }
+    // A gRPC-Web call to a v2 service, refused for want of a token.
+    let call = send(
+        addr,
+        "POST /madgrades.v2.CourseService/GetCourse HTTP/1.1\r\nHost: a\r\n\
+         Content-Type: application/grpc-web+proto\r\nContent-Length: 0\r\n\
+         Connection: close\r\n\r\n",
+    )
+    .await;
+    assert!(call.contains("grpc-status"), "{call}");
+    assert_not_deprecated(&call);
+}
+
+#[tokio::test]
 async fn forwards_the_client_a_trusted_proxy_saw() {
     let addr = server_with(Some(format!("http://{}", v1().await)), true).await;
     let response = send(
@@ -214,6 +282,7 @@ async fn v1_unavailable_is_bad_gateway() {
         response.starts_with("HTTP/1.1 502 Bad Gateway\r\n"),
         "{response}"
     );
+    assert_deprecated(&response);
 }
 
 #[tokio::test]
@@ -228,6 +297,7 @@ async fn v1_without_a_url_is_not_served() {
         response.starts_with("HTTP/1.1 404 Not Found\r\n"),
         "{response}"
     );
+    assert_not_deprecated(&response);
 }
 
 #[tokio::test]
@@ -242,4 +312,5 @@ async fn too_large_a_body_is_refused() {
         response.starts_with("HTTP/1.1 413 Payload Too Large\r\n"),
         "{response}"
     );
+    assert_deprecated(&response);
 }
