@@ -7,17 +7,23 @@
 //! pages load assets from `/assets`, which is forwarded too. Nothing else
 //! is: Rails serves its sign-in and token pages outside `/v1`, and those
 //! stay unreachable.
+//!
+//! Every `/v1` response, errors included, says v1 is deprecated and when it
+//! is turned off, with the `Deprecation` (RFC 9745), `Sunset` (RFC 8594) and
+//! `Link` headers, so clients and their monitoring can see it.
 
 use axum::{
     Router,
     body::Body,
     extract::{ConnectInfo, Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header},
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::any,
 };
+use jiff::{Timestamp, fmt::rfc2822::DateTimePrinter};
 use oauth2::url::Url;
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{error::Error, net::SocketAddr, sync::Arc, time::Duration};
 
 use crate::limits;
 
@@ -36,12 +42,30 @@ const HOP_BY_HOP: [HeaderName; 7] = [
     header::TRANSFER_ENCODING,
 ];
 
+/// When v1 was deprecated: 2026-12-08T00:00:00Z, the day its shutdown date
+/// was set.
+const DEPRECATED: Timestamp = Timestamp::constant(1_796_688_000, 0);
+
+/// When v1 is turned off: 2027-06-01T00:00:00Z.
+const SUNSET: Timestamp = Timestamp::constant(1_811_808_000, 0);
+
+/// The guide to moving from v1 to v2, which the `Link` headers point at.
+const MIGRATION_GUIDE: &str = "https://api.madgrades.com/docs/migrate-from-v1";
+
+/// The day v1 is turned off, as the pages write it, such as "June 1, 2027",
+/// so the notice and the `Sunset` header can't disagree.
+pub fn sunset_day() -> impl std::fmt::Display {
+    SUNSET.strftime("%B %-d, %Y")
+}
+
 /// Where `/v1` is forwarded to.
 #[derive(Clone, Debug)]
 pub struct V1 {
     url: Arc<Url>,
     http: reqwest::Client,
     trusted_proxy: bool,
+    /// The headers every `/v1` response gets, from [`deprecation_headers`].
+    deprecation: Arc<HeaderMap>,
 }
 
 impl V1 {
@@ -53,7 +77,7 @@ impl V1 {
     ///
     /// Returns an error if the HTTP client can't be built, which happens only
     /// if the TLS backend can't load.
-    pub fn new(url: Url, trusted_proxy: bool) -> Result<Self, reqwest::Error> {
+    pub fn new(url: Url, trusted_proxy: bool) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
@@ -63,8 +87,57 @@ impl V1 {
             url: Arc::new(url),
             http,
             trusted_proxy,
+            deprecation: Arc::new(deprecation_headers()?),
         })
     }
+}
+
+/// `Deprecation` as `@` and the Unix time (RFC 9745), `Sunset` as an
+/// IMF-fixdate (RFC 8594), and a `Link` to the migration guide for each.
+fn deprecation_headers() -> Result<HeaderMap, Box<dyn Error + Send + Sync>> {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        HeaderName::from_static("deprecation"),
+        HeaderValue::try_from(format!("@{}", DEPRECATED.as_second()))?,
+    );
+    headers.insert(
+        HeaderName::from_static("sunset"),
+        HeaderValue::try_from(DateTimePrinter::new().timestamp_to_rfc9110_string(&SUNSET)?)?,
+    );
+    for rel in ["deprecation", "sunset"] {
+        headers.append(
+            header::LINK,
+            HeaderValue::try_from(format!(
+                "<{MIGRATION_GUIDE}>; rel=\"{rel}\"; type=\"text/html\""
+            ))?,
+        );
+    }
+    Ok(headers)
+}
+
+/// Middleware that adds the deprecation headers to every `/v1` response
+/// while v1 is served. It wraps the rate limits too, so a `429` for `/v1`
+/// says it as well.
+pub async fn mark_deprecated(
+    State(v1): State<Option<V1>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let deprecation = v1
+        .filter(|_| is_v1_api(request.uri().path()))
+        .map(|v1| v1.deprecation);
+    let mut response = next.run(request).await;
+    if let Some(deprecation) = deprecation {
+        for (name, value) in deprecation.iter() {
+            response.headers_mut().append(name, value.clone());
+        }
+    }
+    response
+}
+
+/// Whether `path` is v1's API, `/v1` or under it.
+fn is_v1_api(path: &str) -> bool {
+    path == "/v1" || path.starts_with("/v1/")
 }
 
 /// The routes that forward to v1.
@@ -154,8 +227,7 @@ fn upstream_url(base: &Url, uri: &Uri) -> Option<Url> {
     url.set_path(path);
     url.set_query(uri.query());
     let forwarded = url.path();
-    let served =
-        forwarded == "/v1" || forwarded.starts_with("/v1/") || forwarded.starts_with("/assets/");
+    let served = is_v1_api(forwarded) || forwarded.starts_with("/assets/");
     (forwarded == path && served).then_some(url)
 }
 
@@ -188,6 +260,41 @@ mod tests {
         expect_that!(
             upstream("/assets/app.css"),
             some(eq("http://api:3000/assets/app.css"))
+        );
+    }
+
+    #[gtest]
+    fn the_dates_are_the_announced_ones() {
+        expect_that!(DEPRECATED.to_string(), eq("2026-12-08T00:00:00Z"));
+        expect_that!(SUNSET.to_string(), eq("2027-06-01T00:00:00Z"));
+        expect_that!(sunset_day().to_string(), eq("June 1, 2027"));
+    }
+
+    #[gtest]
+    fn deprecation_headers_are_the_rfc_formats() {
+        let headers = deprecation_headers().unwrap();
+        let values = |name: &str| -> Vec<String> {
+            headers
+                .get_all(name)
+                .iter()
+                .map(|value| value.to_str().unwrap().to_owned())
+                .collect()
+        };
+        expect_that!(values("deprecation"), elements_are![eq("@1796688000")]);
+        expect_that!(
+            values("sunset"),
+            elements_are![eq("Tue, 01 Jun 2027 00:00:00 GMT")]
+        );
+        expect_that!(
+            values("link"),
+            elements_are![
+                eq(
+                    r#"<https://api.madgrades.com/docs/migrate-from-v1>; rel="deprecation"; type="text/html""#
+                ),
+                eq(
+                    r#"<https://api.madgrades.com/docs/migrate-from-v1>; rel="sunset"; type="text/html""#
+                ),
+            ]
         );
     }
 

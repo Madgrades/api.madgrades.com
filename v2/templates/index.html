@@ -43,7 +43,7 @@ buf curl --schema descriptor.binpb --protocol grpcweb \
 {% include "docs/v1_deprecated.html" %}
 <p>
   Deprecated means v1 keeps answering calls as it does today, with no new
-  features, until it's turned off. There's no shutdown date yet.
+  features, until it's turned off on {{ crate::v1::sunset_day() }}.
 </p>
 <p>
   Tokens from v1 were carried over: they work with both <code>/v1</code> and

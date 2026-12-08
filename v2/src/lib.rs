@@ -127,8 +127,8 @@ impl AppState {
 /// [`accounts::needs_token`] lists as public, since the token check is a
 /// layer over the whole router. Inside it, the rate limits count every
 /// request: a call with a token against its caller's limit, anything else
-/// against its address's. Outside it, a request for another host is
-/// refused.
+/// against its address's. Outside those, every `/v1` response is marked
+/// deprecated, and outside that, a request for another host is refused.
 pub fn app(state: AppState) -> Router {
     // v1 checks its own tokens, and none of its paths needs one of v2's.
     let v1 = state.v1.clone().map_or_default(v1::routes);
@@ -146,6 +146,10 @@ pub fn app(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(
             state.clone(),
             accounts::require_token,
+        ))
+        .layer(middleware::from_fn_with_state(
+            state.v1.clone(),
+            v1::mark_deprecated,
         ))
         .layer(middleware::from_fn_with_state(state.clone(), require_host))
         .with_state(state)

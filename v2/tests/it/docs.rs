@@ -45,7 +45,11 @@ async fn index_lists_services_and_resources() {
     assert!(html.contains("there are no REST or JSON endpoints"));
     assert!(html.contains(r#"<a href="/#data">data and terms of use</a>"#));
     assert!(!html.contains("REST:"));
-    assert!(html.contains("<strong>API v1 is deprecated.</strong>"));
+    assert!(
+        html.contains(
+            "<strong>API v1 is deprecated and will be turned off on June 1, 2027.</strong>"
+        )
+    );
     assert!(html.contains(r#"<a href="/docs/migrate-from-v1">migration guide</a>"#));
 }
 
@@ -55,7 +59,11 @@ async fn migration_guide_maps_v1_to_v2() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(content_type, "text/html; charset=utf-8");
     assert!(html.contains("<h1>Migrate from v1 to v2</h1>"));
-    assert!(html.contains("<strong>API v1 is deprecated.</strong>"));
+    assert!(
+        html.contains(
+            "<strong>API v1 is deprecated and will be turned off on June 1, 2027.</strong>"
+        )
+    );
     assert!(html.contains(r#"<a href="/docs/migrate-from-v1" aria-current="page">"#));
     assert!(html.contains("<code>GET /v1/courses/:id/grades</code>"));
     assert!(html.contains(r#"<a href="/docs/course#SearchCourses">"#));
