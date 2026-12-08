@@ -2,12 +2,14 @@
 //! where people get a token, and the check that calls to the API's services
 //! have one.
 
-mod auth;
+pub(crate) mod auth;
 mod github;
 mod pages;
 mod session;
+pub mod site_key;
 mod store;
 pub mod token;
+pub mod v1;
 
 use std::{error::Error, path::Path, sync::Arc};
 
@@ -23,7 +25,7 @@ use self::github::GitHub;
 pub(crate) use self::pages::error_page;
 pub use self::{
     auth::{PROTECTED_PREFIXES, PUBLIC_PREFIXES, needs_token, require_token},
-    store::{Account, AccountId, GitHubUser},
+    store::{Account, AccountId, Caller, GitHubUser, Kind, Limit},
     token::Token,
 };
 use crate::{
@@ -130,12 +132,13 @@ impl Accounts {
             .await
     }
 
-    /// The account a token belongs to, if any.
+    /// The account a token belongs to, if any. A token made on v2 or
+    /// imported from v1 is checked the same way, by its hash.
     ///
     /// # Errors
     ///
     /// Returns an error if the database fails.
-    pub async fn authenticate(&self, token: &str) -> Result<Option<AccountId>, api_db::Error> {
+    pub async fn authenticate(&self, token: &str) -> Result<Option<Caller>, api_db::Error> {
         let hash = token::hash(token);
         self.db.call(move |c| store::find_by_hash(c, &hash)).await
     }

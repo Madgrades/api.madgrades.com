@@ -1,0 +1,6 @@
+# Formatters the PostToolUse hook runs on each edited file (read by
+# .claude/hooks/format-edit.sh). Each line: <glob> <command>. The file's
+# path is appended as the last argument. Failures are ignored; the Stop
+# hook's checks report real errors.
+**/*.rs rustfmt --edition 2024
+**/*.proto buf format -w

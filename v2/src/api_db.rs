@@ -21,7 +21,10 @@ use crate::config::Backups;
 /// The migrations, in order. Migration `n` (from 1) is applied when
 /// `user_version` is below `n`, and sets it to `n`. Never change one that's
 /// been released; add another.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_accounts.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_accounts.sql"),
+    include_str!("../migrations/0002_site_keys_and_limits.sql"),
+];
 
 /// How often to back up.
 const BACKUP_INTERVAL: Duration = Duration::from_hours(24);
@@ -287,6 +290,60 @@ mod tests {
         let db = ApiDb::open(&path, None).unwrap();
         let version = db.call(|c| Ok(user_version(c))).await.unwrap();
         assert_eq!(version as usize, MIGRATIONS.len());
+    }
+
+    #[test]
+    fn keeps_accounts_and_their_tokens_through_the_site_key_migration() {
+        let mut connection = Connection::open_in_memory().unwrap();
+        migrate(&mut connection, &MIGRATIONS[..1]).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO accounts
+                     (github_id, github_login, token_hash, token_created_at, created_at,
+                      updated_at)
+                 VALUES
+                     (1, 'a', zeroblob(32), '2026-01-01T00:00:00Z', '2025-01-01T00:00:00Z',
+                      '2026-01-01T00:00:00Z'),
+                     (2, 'b', NULL, NULL, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
+            )
+            .unwrap();
+        migrate(&mut connection, MIGRATIONS).unwrap();
+        let rows: Vec<(i64, String, Option<String>, i64, i64)> = connection
+            .prepare(
+                "SELECT github_id, kind, token_source, rate_burst, rate_per_second
+                 FROM accounts ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                (1, "personal".to_owned(), Some("v2".to_owned()), 1000, 20),
+                (2, "personal".to_owned(), None, 1000, 20),
+            ]
+        );
+        // A site account has an origin and no GitHub user, and a personal
+        // one the reverse.
+        for insert in [
+            "INSERT INTO accounts (kind, created_at, updated_at) VALUES ('site', '', '')",
+            "INSERT INTO accounts (kind, github_id, allowed_origin, created_at, updated_at)
+             VALUES ('personal', 3, 'https://madgrades.com', '', '')",
+            "INSERT INTO accounts (github_id, token_hash, created_at, updated_at)
+             VALUES (3, randomblob(32), '', '')",
+        ] {
+            assert!(connection.execute_batch(insert).is_err(), "{insert}");
+        }
     }
 
     #[test]
