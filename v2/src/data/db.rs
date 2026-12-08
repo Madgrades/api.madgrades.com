@@ -10,7 +10,10 @@
 use std::{
     fmt,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -21,6 +24,11 @@ use sqlx::{
 };
 
 use super::search;
+
+/// The schema version of course-db's materialized views (`mv_*` tables) that
+/// this server reads: course-db's `MaterializedViews.SCHEMA_VERSION`. A
+/// release with an older one isn't opened.
+const MV_SCHEMA_VERSION: i64 = 1;
 
 /// The most connections a database opens. Reads are short, so a few serve
 /// many requests, and a request waits for one when all are busy.
@@ -35,6 +43,11 @@ pub const STATEMENT_TIME: Duration = Duration::from_secs(2);
 /// often enough to stop within about a millisecond of it, rarely enough that
 /// reading the clock costs nothing measurable.
 const STEPS_PER_CHECK: i32 = 10_000;
+
+/// The most of a release SQLite maps into memory, more than a release's
+/// 410 MB, so it maps all of it. Address space, not memory: pages are read in
+/// as they're touched.
+const MMAP_SIZE: &str = "1073741824";
 
 /// The tables and columns the server reads, which a file must have to be
 /// served.
@@ -156,6 +169,66 @@ const SCHEMA: &[(&str, &[&str])] = &[
         "instructor_grades",
         &["instructor_id", "graded", "grade_reports", "gpa"],
     ),
+    // The materialized views, whose schema version is checked too.
+    (
+        "mv_course",
+        &[
+            "course_id",
+            "a_count",
+            "ab_count",
+            "b_count",
+            "bc_count",
+            "c_count",
+            "d_count",
+            "f_count",
+        ],
+    ),
+    (
+        "mv_course_terms",
+        &[
+            "course_id",
+            "term_code",
+            "a_count",
+            "ab_count",
+            "b_count",
+            "bc_count",
+            "c_count",
+            "d_count",
+            "f_count",
+        ],
+    ),
+    (
+        "mv_course_instructors",
+        &[
+            "course_id",
+            "instructor_id",
+            "display_name",
+            "a_count",
+            "ab_count",
+            "b_count",
+            "bc_count",
+            "c_count",
+            "d_count",
+            "f_count",
+            "first_term_code",
+            "last_term_code",
+        ],
+    ),
+    (
+        "mv_course_instructor_terms",
+        &[
+            "course_id",
+            "instructor_id",
+            "term_code",
+            "a_count",
+            "ab_count",
+            "b_count",
+            "bc_count",
+            "c_count",
+            "d_count",
+            "f_count",
+        ],
+    ),
     (
         "course_search",
         &["course_id", "number", "subjects", "titles", "aliases"],
@@ -182,6 +255,7 @@ pub struct Database {
     version: String,
     pool: SqlitePool,
     vocabularies: search::Vocabularies,
+    statements: Arc<AtomicU64>,
 }
 
 impl Database {
@@ -201,16 +275,30 @@ impl Database {
         let options = SqliteConnectOptions::new()
             .filename(&path)
             .read_only(true)
-            .pragma("trusted_schema", "OFF");
+            // A release's file never changes once it's downloaded: a new
+            // release is a new file. So SQLite can skip locking it and
+            // checking whether another process changed it, before every
+            // statement.
+            .immutable(true)
+            .pragma("trusted_schema", "OFF")
+            // Read the file through memory mapping, which shares the OS's
+            // page cache across the pool's connections instead of copying
+            // each page into every connection's own 2 MB cache. The file is
+            // never written, so nothing can change it under the mapping.
+            .pragma("mmap_size", MMAP_SIZE);
         // Check the file with one connection first: a pool would retry a file
         // that isn't a database until it timed out.
         check(&options).await.map_err(|source| OpenError {
             path: path.clone(),
             source,
         })?;
+        let statements = Arc::new(AtomicU64::new(0));
+        let (connected, acquired) = (Arc::clone(&statements), Arc::clone(&statements));
         let pool = SqlitePoolOptions::new()
             .max_connections(MAX_CONNECTIONS)
-            .after_connect(|connection, _| {
+            // A new connection is acquired without `before_acquire`.
+            .after_connect(move |connection, _| {
+                connected.fetch_add(1, Ordering::Relaxed);
                 Box::pin(async move {
                     configure(connection).await?;
                     start_deadline(connection).await
@@ -218,11 +306,15 @@ impl Database {
             })
             // Every request acquires a connection per statement, so a deadline
             // set on acquiring one is a deadline for its statement.
-            .before_acquire(|connection, _| {
+            .before_acquire(move |connection, _| {
+                acquired.fetch_add(1, Ordering::Relaxed);
                 Box::pin(async move { start_deadline(connection).await.map(|()| true) })
             })
             .connect_lazy_with(options);
-        Ok(Self::with_pool(path, version, pool))
+        Ok(Self {
+            statements,
+            ..Self::with_pool(path, version, pool)
+        })
     }
 
     /// A database of `pool`'s connections, which [`search::prepare`] has
@@ -233,7 +325,17 @@ impl Database {
             version: version.into(),
             pool,
             vocabularies: search::Vocabularies::default(),
+            statements: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    /// How many statements have run on the database's pool since it opened,
+    /// counted as connections acquired: each statement acquires one. Tests
+    /// read it to check a request runs a fixed number of statements however
+    /// many items it returns.
+    #[must_use]
+    pub fn statements(&self) -> u64 {
+        self.statements.load(Ordering::Relaxed)
     }
 
     /// The database's file.
@@ -296,6 +398,17 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<()> {
         sqlx::query(AssertSqlSafe(sql))
             .fetch_optional(&mut connection)
             .await?;
+    }
+    // An older build's views could have the same columns with another
+    // meaning, so their version has to be at least the one this server reads.
+    let version: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM mv_schema")
+        .fetch_one(&mut connection)
+        .await?;
+    if version.is_none_or(|version| version < MV_SCHEMA_VERSION) {
+        return Err(sqlx::Error::Protocol(format!(
+            "its materialized views' schema version is {version:?}, older than \
+             {MV_SCHEMA_VERSION}"
+        )));
     }
     configure(&mut connection).await?;
     connection.close().await
@@ -361,6 +474,12 @@ impl CourseDb {
     pub fn swap(&self, db: Database) -> Option<Arc<Database>> {
         self.0.swap(Some(Arc::new(db)))
     }
+
+    /// Makes `db`, which may have been current before, the current database.
+    #[cfg(test)]
+    pub(crate) fn store(&self, db: Arc<Database>) {
+        self.0.store(Some(db));
+    }
 }
 
 impl fmt::Debug for CourseDb {
@@ -417,6 +536,41 @@ mod tests {
             "{error}"
         );
         assert!(error.to_string().contains("abbreviation"), "{error}");
+    }
+
+    /// The fixture's database after `sql` changes it.
+    async fn changed_fixture(sql: &'static str) -> testing::Fixture {
+        let fixture = testing::Fixture::new().await;
+        let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(fixture.path()))
+            .await
+            .unwrap();
+        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        pool.close().await;
+        fixture
+    }
+
+    #[tokio::test]
+    async fn rejects_a_release_without_the_materialized_views() {
+        let fixture = changed_fixture("DROP TABLE mv_course_instructor_terms").await;
+        let error = Database::open(fixture.path(), "v").await.unwrap_err();
+        assert!(
+            error.to_string().contains("mv_course_instructor_terms"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_materialized_views_of_an_older_schema() {
+        for sql in ["UPDATE mv_schema SET version = 0", "DELETE FROM mv_schema"] {
+            let fixture = changed_fixture(sql).await;
+            let error = Database::open(fixture.path(), "v").await.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("materialized views' schema version"),
+                "{sql}: {error}"
+            );
+        }
     }
 
     #[tokio::test]

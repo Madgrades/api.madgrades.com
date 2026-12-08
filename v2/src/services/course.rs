@@ -208,7 +208,7 @@ impl course_service_server::CourseService for CourseService {
 }
 
 /// A course as its wire message.
-fn course(course: courses::Course) -> Result<Course, Status> {
+pub(super) fn course(course: courses::Course) -> Result<Course, Status> {
     Ok(Course {
         name: names::course(&course.id),
         number: course.number,

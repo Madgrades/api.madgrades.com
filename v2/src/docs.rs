@@ -1,6 +1,7 @@
 //! The API's docs, generated from the descriptor set the server embeds: an
 //! index of its services and resources at `/docs`, a page per resource at
-//! `/docs/{resource}`.
+//! `/docs/{resource}`, and the guide to moving from v1 at
+//! `/docs/migrate-from-v1`.
 
 mod model;
 
@@ -37,6 +38,7 @@ pub(crate) static API: LazyLock<Api> = LazyLock::new(|| {
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/docs", get(index))
+        .route("/docs/migrate-from-v1", get(migrate))
         .route("/docs/{resource}", get(resource))
 }
 
@@ -55,6 +57,12 @@ struct ResourcePage {
 }
 
 #[derive(Template)]
+#[template(path = "docs/migrate.html")]
+struct MigratePage {
+    nav: Nav,
+}
+
+#[derive(Template)]
 #[template(path = "docs/not_found.html")]
 struct NotFoundPage<'a> {
     nav: Nav,
@@ -64,6 +72,13 @@ struct NotFoundPage<'a> {
 async fn index(State(state): State<AppState>, jar: SignedCookieJar) -> Response {
     match nav(&state, &jar).await {
         Ok(nav) => page(StatusCode::OK, &IndexPage { nav, api: &API }),
+        Err(response) => response,
+    }
+}
+
+async fn migrate(State(state): State<AppState>, jar: SignedCookieJar) -> Response {
+    match nav(&state, &jar).await {
+        Ok(nav) => page(StatusCode::OK, &MigratePage { nav }),
         Err(response) => response,
     }
 }

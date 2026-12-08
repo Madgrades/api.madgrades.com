@@ -42,6 +42,11 @@ GitHub has no access to it: #132. Deploying v2 is #131.
 
 - Deploy the server before client code that depends on it.
 - `api.sqlite`'s migrations run when v2 starts.
+- Deploys replace v2 without dropping a request: Madgrades/dockerfiles'
+  `deploy/rollout.sh` starts the new container beside the old one, waits
+  for the image's healthcheck (`madgrades-api healthcheck`), then stops the
+  old one, which finishes its requests in flight. For a moment both serve,
+  sharing the data volume.
 - After a deploy, verify on the live system.
 
 ## Rolling back

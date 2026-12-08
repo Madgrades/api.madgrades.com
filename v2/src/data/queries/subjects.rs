@@ -1,9 +1,11 @@
 //! `subjects/{subject}`: a subject by its code, such as `subjects/266`.
 
+use std::collections::HashMap;
+
 use sqlx::FromRow;
 
 use super::{
-    GradeTotals,
+    GradeTotals, ids_json, in_order,
     list::{
         AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
         text,
@@ -104,6 +106,32 @@ pub async fn get(db: &Database, code: &str) -> Result<Subject> {
     .await?;
     row.map(Subject::from)
         .ok_or_else(|| Error::NotFound(format!("subjects/{code} doesn't exist.")))
+}
+
+/// Gets the subjects with `codes`, in their order.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if any of them doesn't exist.
+pub async fn batch_get(db: &Database, codes: &[impl AsRef<str>]) -> Result<Vec<Subject>> {
+    let json = ids_json(codes.iter().map(AsRef::as_ref));
+    // [`SELECT`] with the macros' type overrides.
+    let found: HashMap<String, Subject> = sqlx::query_as!(
+        Row,
+        r#"SELECT s.subject_code AS "code!", coalesce(s.name, '') AS "display_name!: String",
+               coalesce(s.abbreviation, '') AS "abbreviation!: String",
+               coalesce(g.graded, 0) AS "graded!: i64",
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+           FROM subjects s LEFT JOIN subject_grades g USING (subject_code)
+           WHERE s.subject_code IN (SELECT value FROM json_each(?1))"#,
+        json
+    )
+    .fetch_all(db.pool())
+    .await?
+    .into_iter()
+    .map(|row| (row.code.clone(), Subject::from(row)))
+    .collect();
+    in_order(codes, &found, |code| format!("subjects/{code}"))
 }
 
 /// Lists subjects, by code unless `request` sorts them by `name` (their

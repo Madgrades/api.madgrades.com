@@ -10,7 +10,10 @@
 //! [`ListRequest`]: crate::data::queries::ListRequest
 //! [`SearchRequest`]: crate::data::search::SearchRequest
 
+#[cfg(test)]
+mod budget;
 mod course;
+mod course_page;
 mod grades;
 mod instructor;
 mod names;
@@ -34,6 +37,7 @@ use crate::{
     proto::{
         DESCRIPTOR_SET,
         madgrades::v2::{
+            course_page_service_server::CoursePageServiceServer,
             course_service_server::CourseServiceServer,
             instructor_service_server::InstructorServiceServer,
             subject_service_server::SubjectServiceServer, term_service_server::TermServiceServer,
@@ -75,6 +79,13 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     let router = route(
         router,
         CourseServiceServer::new(course::CourseService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        CoursePageServiceServer::new(course_page::CoursePageService {
             state: state.clone(),
         })
         .max_decoding_message_size(MAX_REQUEST_BYTES),
@@ -243,6 +254,11 @@ mod tests {
         statuses
     }
 
+    /// Whether `method` is a page service's, which only the site key may call.
+    fn is_page(method: &str) -> bool {
+        method.starts_with("madgrades.v2.CoursePageService/")
+    }
+
     fn is_version(method: &str) -> bool {
         method.starts_with("madgrades.v2.VersionService/")
     }
@@ -288,15 +304,19 @@ mod tests {
 
     #[gtest]
     #[tokio::test]
-    async fn every_method_takes_a_token_or_the_site_key_from_its_origin() {
+    async fn every_method_takes_a_token_or_the_site_key_from_its_origin_but_pages_only_the_key() {
         let (state, _fixture) = testing::state().await;
         let token = state.accounts().create_test_token().await.unwrap();
         let key = site_key(&state).await;
         for caller in [Caller::Token(token.as_str()), Caller::SiteKey(&key, SITE)] {
             for (method, content_type, status) in statuses(&state, caller).await {
+                let expected = match caller {
+                    Caller::Token(_) if is_page(&method) => Some("7"),
+                    _ => empty_request_status(&method),
+                };
                 expect_that!(
                     status.as_deref(),
-                    eq(empty_request_status(&method)),
+                    eq(expected),
                     "{method} with {content_type} as {caller:?}"
                 );
             }
@@ -333,6 +353,7 @@ mod tests {
             // A request that doesn't parse is invalid whether or not there's
             // data, so it's rejected first.
             let expected = match empty_request_status(&method) {
+                _ if is_page(&method) => Some("7"),
                 None => Some("14"),
                 invalid => invalid,
             };

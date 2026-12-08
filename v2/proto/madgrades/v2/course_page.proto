@@ -1,0 +1,208 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "madgrades/v2/course.proto";
+import "madgrades/v2/term.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "CoursePageProto";
+option java_package = "com.madgrades.v2";
+
+// madgrades.com's course page, in one call: the course page's view model,
+// read from course-db's materialized views. Only the site key may call it,
+// and its messages change with the site's page; the resource services are
+// the stable API.
+service CoursePageService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Returns what the course page shows for a course, optionally narrowed to an
+  // instructor or a term, and optionally compared with another course.
+  //
+  // Request to `madgrades.v2.CoursePageService/ShowCoursePage`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a"
+  // selection { term: "terms/1252" }
+  // ```
+  //
+  // Response, a `madgrades.v2.ShowCoursePageResponse`:
+  //
+  // ```textproto
+  // course {
+  //   course { name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a" number: "577" title: "Introduction to Algorithms" }
+  //   selection { term: "terms/1252" }
+  //   cumulative { a: 3409 ab: 1683 b: 2825 bc: 1423 c: 1129 d: 437 f: 164 }
+  //   grades { a: 127 ab: 76 b: 108 bc: 63 c: 103 d: 53 f: 7 }
+  //   first_term { name: "terms/1252" display_name: "Fall 2024" season: SEASON_FALL year: 2024 }
+  //   last_term { name: "terms/1252" display_name: "Fall 2024" season: SEASON_FALL year: 2024 }
+  //   instructors { instructor: "instructors/0006043085" display_name: "MARC RENAULT" gpa: 2.9333 first_year: 2008 last_year: 2025 }
+  //   terms { term { name: "terms/1252" display_name: "Fall 2024" season: SEASON_FALL year: 2024 } gpa: 2.8203 }
+  //   gpa_series { term { name: "terms/1252" display_name: "Fall 2024" season: SEASON_FALL year: 2024 } grades { a: 127 ab: 76 b: 108 bc: 63 c: 103 d: 53 f: 7 } }
+  // }
+  // ```
+  rpc ShowCoursePage(ShowCoursePageRequest) returns (ShowCoursePageResponse) {
+    option (google.api.method_signature) = "name";
+  }
+}
+
+// The request message for `ShowCoursePage`.
+message ShowCoursePageRequest {
+  // The resource name of the course, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a`. Its ID may be a legacy
+  // ID.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "api.madgrades.com/Course"
+  ];
+
+  // What of the course to show: everything when unset.
+  CoursePageSelection selection = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // The resource name of a course to compare it with, such as
+  // `courses/61023628-b546-3f2d-88f9-632e971aebae`, or empty for none.
+  string compare_course = 3 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "api.madgrades.com/Course"
+  ];
+
+  // What of the compared course to show: everything when unset.
+  CoursePageSelection compare_selection = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// What of a course its page shows: one instructor's grades, one term's, or
+// both. An instructor the course has no grade reports from, or a term the
+// selection has no grades in, is dropped, so a stale link shows the rest.
+message CoursePageSelection {
+  // The resource name of an instructor, such as `instructors/0006043085`,
+  // or empty for all of them.
+  string instructor = 1 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "api.madgrades.com/Instructor"
+  ];
+
+  // The resource name of a term, such as `terms/1252`, or empty for all of
+  // them.
+  string term = 2 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "api.madgrades.com/Term"
+  ];
+}
+
+// Everything madgrades.com's course page shows, shaped as it shows it.
+// It's the site's view model: only the site key may read it, and its shape
+// follows the site's page rather than the API's compatibility rules.
+message ShowCoursePageResponse {
+  // The course, with its selection.
+  CoursePageCourse course = 1;
+
+  // The course it's compared with, when the request names one that exists
+  // and isn't the course itself.
+  CoursePageCourse compared = 2;
+}
+
+// One course on its page.
+message CoursePageCourse {
+  // The course, with its current ID.
+  Course course = 1;
+
+  // The selection the page shows, after dropping what the course doesn't
+  // have.
+  CoursePageSelection selection = 2;
+
+  // The course's A to F grades in every term, unset when it has none.
+  GpaGradeCounts cumulative = 3;
+
+  // The selection's A to F grades, unset when it has none.
+  GpaGradeCounts grades = 4;
+
+  // The first term with grades in the selection, unset when it has none.
+  Term first_term = 5;
+
+  // The last term with grades in the selection, unset when it has none.
+  Term last_term = 6;
+
+  // The instructor picker's choices: the instructors with grade reports in
+  // the course, or once a term is selected, in that term. Whoever taught it
+  // most recently comes first, then by name.
+  repeated CoursePageInstructor instructors = 7;
+
+  // The term picker's choices: the terms with grades in the selection's
+  // instructor's sections, or in the course, newest first.
+  repeated CoursePageTerm terms = 8;
+
+  // The selection's GPA over time, oldest first. A fall or spring term the
+  // course was offered in without grades is a point without grades, unless
+  // an instructor is selected; leading ones are left out.
+  repeated GpaPoint gpa_series = 9;
+
+  // The whole course's GPA over time, which the page draws behind a
+  // selected instructor's: empty unless an instructor is selected, since
+  // it's then `gpa_series`.
+  repeated GpaPoint cumulative_gpa_series = 10;
+}
+
+// A choice in the course page's instructor picker.
+message CoursePageInstructor {
+  // The instructor's resource name, such as `instructors/0006043085`.
+  string instructor = 1 [(google.api.resource_reference).type = "api.madgrades.com/Instructor"];
+
+  // The instructor's name, as the grade reports print it.
+  string display_name = 2;
+
+  // The instructor's GPA in the course, unset without A to F grades.
+  optional double gpa = 3;
+
+  // The year of the first term they taught the course in.
+  int32 first_year = 4;
+
+  // The year of the last term they taught the course in.
+  int32 last_year = 5;
+}
+
+// A choice in the course page's term picker.
+message CoursePageTerm {
+  // The term.
+  Term term = 1;
+
+  // The whole course's GPA that term, unset without A to F grades.
+  optional double gpa = 2;
+}
+
+// A point of a GPA over time chart.
+message GpaPoint {
+  // The term.
+  Term term = 1;
+
+  // The A to F grades that term, unset when the course was offered without
+  // grades.
+  GpaGradeCounts grades = 2;
+}
+
+// How many students got each grade that counts toward a GPA. At least one
+// is more than 0; a message with none is left unset instead.
+message GpaGradeCounts {
+  // How many students got an A.
+  int64 a = 1;
+
+  // How many students got an AB.
+  int64 ab = 2;
+
+  // How many students got a B.
+  int64 b = 3;
+
+  // How many students got a BC.
+  int64 bc = 4;
+
+  // How many students got a C.
+  int64 c = 5;
+
+  // How many students got a D.
+  int64 d = 6;
+
+  // How many students got an F.
+  int64 f = 7;
+}

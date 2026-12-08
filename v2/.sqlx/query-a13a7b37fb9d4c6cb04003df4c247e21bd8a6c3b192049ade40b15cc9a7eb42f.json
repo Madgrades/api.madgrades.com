@@ -1,29 +1,40 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT DISTINCT coalesce(x.section, '') AS \"number!: String\",\n               coalesce(x.component, '') AS \"component!: String\",\n               coalesce(x.session, '') AS \"session!: String\",\n               x.start_time AS \"start_time?: String\", x.end_time AS \"end_time?: String\",\n               x.mon AS \"mon?: i64\", x.tue AS \"tue?: i64\", x.wed AS \"wed?: i64\",\n               x.thu AS \"thu?: i64\", x.fri AS \"fri?: i64\", x.sat AS \"sat?: i64\",\n               x.sun AS \"sun?: i64\", coalesce(x.facility, '') AS \"facility!: String\"\n           FROM offerings o JOIN meetings x ON x.term_code = o.term_code\n               AND x.subject_code = o.subject_code AND x.course_number = o.course_number\n               AND x.offer IS o.offer\n           WHERE o.course_offering_id = ?1\n           ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13",
+  "query": "SELECT DISTINCT o.course_offering_id AS \"offering!: String\",\n               coalesce(x.section, '') AS \"number!: String\",\n               coalesce(x.component, '') AS \"component!: String\",\n               coalesce(x.session, '') AS \"session!: String\",\n               x.start_time AS \"start_time?: String\", x.end_time AS \"end_time?: String\",\n               x.mon AS \"mon?: i64\", x.tue AS \"tue?: i64\", x.wed AS \"wed?: i64\",\n               x.thu AS \"thu?: i64\", x.fri AS \"fri?: i64\", x.sat AS \"sat?: i64\",\n               x.sun AS \"sun?: i64\", coalesce(x.facility, '') AS \"facility!: String\"\n           FROM offerings o JOIN meetings x ON x.term_code = o.term_code\n               AND x.subject_code = o.subject_code AND x.course_number = o.course_number\n               AND x.offer IS o.offer\n           WHERE o.course_offering_id IN (SELECT value FROM json_each(?1))\n           ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14",
   "describe": {
     "columns": [
       {
-        "name": "number!: String",
+        "name": "offering!: String",
         "ordinal": 0,
         "type_info": "Text",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "offerings",
+            "name": "course_offering_id"
+          }
+        }
       },
       {
-        "name": "component!: String",
+        "name": "number!: String",
         "ordinal": 1,
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "name": "session!: String",
+        "name": "component!: String",
         "ordinal": 2,
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "name": "start_time?: String",
+        "name": "session!: String",
         "ordinal": 3,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "start_time?: String",
+        "ordinal": 4,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -34,7 +45,7 @@
       },
       {
         "name": "end_time?: String",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -45,7 +56,7 @@
       },
       {
         "name": "mon?: i64",
-        "ordinal": 5,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -56,7 +67,7 @@
       },
       {
         "name": "tue?: i64",
-        "ordinal": 6,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -67,7 +78,7 @@
       },
       {
         "name": "wed?: i64",
-        "ordinal": 7,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -78,7 +89,7 @@
       },
       {
         "name": "thu?: i64",
-        "ordinal": 8,
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -89,7 +100,7 @@
       },
       {
         "name": "fri?: i64",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -100,7 +111,7 @@
       },
       {
         "name": "sat?: i64",
-        "ordinal": 10,
+        "ordinal": 11,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -111,7 +122,7 @@
       },
       {
         "name": "sun?: i64",
-        "ordinal": 11,
+        "ordinal": 12,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -122,7 +133,7 @@
       },
       {
         "name": "facility!: String",
-        "ordinal": 12,
+        "ordinal": 13,
         "type_info": "Text",
         "origin": "Expression"
       }
@@ -143,8 +154,9 @@
       true,
       true,
       true,
+      true,
       true
     ]
   },
-  "hash": "f2c9856e1e63843f3d68d990edcd9225e44b9e60882cfc7892008f69c39e452e"
+  "hash": "a13a7b37fb9d4c6cb04003df4c247e21bd8a6c3b192049ade40b15cc9a7eb42f"
 }

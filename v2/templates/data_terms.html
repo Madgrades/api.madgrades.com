@@ -1,0 +1,27 @@
+{#- Where the data comes from, its limits, and the terms for using the API.
+    One copy, included by the landing page and the tokens page. -#}
+<h2 id="data">Data and terms of use</h2>
+<p>
+  Madgrades republishes public records in the spirit of
+  <a href="https://keenant.com/articles/madgrades-transparency-report-2026">open data</a>.
+  The data comes from the UW–Madison Office of the Registrar's public
+  <a href="https://registrar.wisc.edu/grade-reports/">grade distribution reports</a>,
+  parsed automatically.
+</p>
+<p>
+  Madgrades is not affiliated with or endorsed by UW–Madison. Parsing and
+  matching can go wrong: some records have gaps, and courses or instructors may
+  be mismatched. Check the registrar's official reports for anything important,
+  and don't make decisions based on this data alone.
+</p>
+<p>If you use the API:</p>
+<ul>
+  <li>The data is provided as is, without warranty of any kind.</li>
+  <li>Don't present it as official UW–Madison data.</li>
+  <li>Attribution to Madgrades, with a link to <a href="https://madgrades.com">madgrades.com</a>, is appreciated.</li>
+  <li>Stay within your <a href="/account">rate limit</a>. A call over it fails with <code>RESOURCE_EXHAUSTED</code> and a <code>retry-after</code> header; wait that long before retrying.</li>
+</ul>
+<p>
+  Found an error?
+  <a href="https://github.com/Madgrades/api.madgrades.com/issues">Open an issue on GitHub</a>.
+</p>

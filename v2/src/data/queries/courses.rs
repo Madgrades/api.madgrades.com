@@ -89,8 +89,13 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "subjects",
         op: Op::Has,
-        condition: "g.course_id IN (SELECT co.course_id FROM offerings o \
-            JOIN course_offerings co USING (course_offering_id) WHERE o.subject_code = ?)",
+        condition: concat!(
+            "g.course_id IN (SELECT co.course_id FROM offerings o \
+             JOIN course_offerings co USING (course_offering_id) \
+             WHERE o.term_code IN (",
+            term_codes!(),
+            ") AND o.subject_code = ?)"
+        ),
         parse: subject,
     },
     FilterField {

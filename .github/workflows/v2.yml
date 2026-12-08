@@ -55,6 +55,49 @@ jobs:
       - name: Test with coverage
         run: cargo llvm-cov --locked --fail-under-lines 90
 
+  budget:
+    name: Budget
+    runs-on: ubuntu-latest
+    # Every method timed uncached against the latest course-db release, in a
+    # release build; docs/TESTING.md has the budgets.
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust
+        run: rustup toolchain install
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: v2
+          key: budget
+      - name: Find the latest course-db release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: echo "tag=$(gh release view -R Madgrades/madgrades-course-db --json tagName --jq .tagName)" >> "$GITHUB_OUTPUT"
+      - name: Cache the release
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/course-db
+          key: course-db-${{ steps.release.outputs.tag }}
+      - name: Download the release
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/course-db"
+          gh release download "$TAG" -R Madgrades/madgrades-course-db -p course-db.sqlite.gz -D "$RUNNER_TEMP/course-db"
+          gunzip "$RUNNER_TEMP/course-db/course-db.sqlite.gz"
+      - name: Time every method
+        env:
+          MADGRADES_BUDGET_DB: ${{ runner.temp }}/course-db/course-db.sqlite
+        run: cargo test --release --locked --lib services::budget -- --ignored --nocapture
+
   proto:
     name: Protos
     runs-on: ubuntu-latest

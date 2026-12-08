@@ -114,7 +114,7 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Term>> {
         .in_one_query()
         .page::<Row>(
             db,
-            "SELECT term_code FROM (SELECT DISTINCT term_code FROM offerings)",
+            concat!("SELECT code AS term_code FROM (", term_codes!(), ")"),
         )
         .await?;
     Ok(page.map(|row| Term::new(row.term_code)))

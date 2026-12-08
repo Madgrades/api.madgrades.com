@@ -14,8 +14,8 @@ use sqlx::{
     sqlite::{SqliteTypeInfo, SqliteValueRef},
 };
 
-use super::{Token, store};
-use crate::api_db::ApiDb;
+use super::{Limit, Token, store};
+use crate::{api_db::ApiDb, limits::PAGE_CALLS};
 
 /// A web origin a site key is allowed from: a scheme, host and optional
 /// port, such as `https://madgrades.com`, exactly as browsers send it in
@@ -101,9 +101,56 @@ pub async fn create(db: &ApiDb, origin: &Origin) -> Result<Token, Box<dyn Error 
     Ok(token)
 }
 
+/// Every site key's origin and limit, by origin.
+///
+/// # Errors
+///
+/// Returns an error if the database fails.
+pub async fn limits(db: &ApiDb) -> Result<Vec<(Origin, Limit)>, Box<dyn Error + Send + Sync>> {
+    Ok(store::site_limits(db.pool()).await?)
+}
+
+/// Sets the limit of `origin`'s site key, which takes effect on its next
+/// call, and returns its old limit.
+///
+/// # Errors
+///
+/// Returns an error if the origin has no site key, if the bucket can't hold
+/// a page, or if the database fails.
+pub async fn set_limit(
+    db: &ApiDb,
+    origin: &Origin,
+    limit: Limit,
+) -> Result<Limit, Box<dyn Error + Send + Sync>> {
+    if limit.burst < PAGE_CALLS {
+        return Err(
+            format!("a site key's bucket must hold at least one page, {PAGE_CALLS} calls").into(),
+        );
+    }
+    store::set_site_limit(db.pool(), origin, limit)
+        .await?
+        .ok_or_else(|| format!("{origin} has no site key; make one with site-key create").into())
+}
+
+/// A site key's limit in words, in calls and in pages, such as "a bucket of
+/// 960 calls that refills at 16 a second; in pages of 16 calls, 60 that
+/// refills at 1 a second".
+#[must_use]
+pub fn describe(limit: Limit) -> String {
+    let pages = |calls: std::num::NonZeroU32| f64::from(calls.get()) / f64::from(PAGE_CALLS.get());
+    format!(
+        "a bucket of {} calls that refills at {} a second; in pages of {PAGE_CALLS} calls, {} \
+         that refills at {} a second",
+        limit.burst,
+        limit.per_second,
+        pages(limit.burst),
+        pages(limit.per_second)
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{num::NonZeroU32, path::Path};
 
     use super::*;
     use crate::accounts::{Kind, store::find_by_hash};
@@ -154,6 +201,67 @@ mod tests {
                 .unwrap()
                 .kind,
             Kind::Site { origin }
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_and_sets_limits() {
+        let db = ApiDb::open(Path::new(":memory:"), None).await.unwrap();
+        let site = Origin::parse("https://madgrades.com").unwrap();
+        let staging = Origin::parse("https://staging.madgrades.com").unwrap();
+        create(&db, &staging).await.unwrap();
+        let key = create(&db, &site).await.unwrap();
+        assert_eq!(
+            limits(&db).await.unwrap(),
+            [(site.clone(), Limit::SITE), (staging.clone(), Limit::SITE)]
+        );
+
+        let raised = Limit {
+            burst: NonZeroU32::new(1920).unwrap(),
+            per_second: NonZeroU32::new(32).unwrap(),
+        };
+        assert_eq!(set_limit(&db, &site, raised).await.unwrap(), Limit::SITE);
+        assert_eq!(
+            limits(&db).await.unwrap(),
+            [(site.clone(), raised), (staging, Limit::SITE)]
+        );
+        // The key's calls get the new limit.
+        let caller = find_by_hash(db.pool(), &key.hash()).await.unwrap().unwrap();
+        assert_eq!(caller.limit, raised);
+        // Making a new key keeps the limit.
+        let key = create(&db, &site).await.unwrap();
+        let caller = find_by_hash(db.pool(), &key.hash()).await.unwrap().unwrap();
+        assert_eq!(caller.limit, raised);
+    }
+
+    #[tokio::test]
+    async fn refuses_limits_it_cant_set() {
+        let db = ApiDb::open(Path::new(":memory:"), None).await.unwrap();
+        let site = Origin::parse("https://madgrades.com").unwrap();
+        let limit = |burst| Limit {
+            burst: NonZeroU32::new(burst).unwrap(),
+            per_second: NonZeroU32::MIN,
+        };
+        let error = set_limit(&db, &site, limit(16)).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "https://madgrades.com has no site key; make one with site-key create"
+        );
+        create(&db, &site).await.unwrap();
+        let error = set_limit(&db, &site, limit(15)).await.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "a site key's bucket must hold at least one page, 16 calls"
+        );
+        assert_eq!(limits(&db).await.unwrap(), [(site, Limit::SITE)]);
+    }
+
+    #[test]
+    fn describes_limits() {
+        assert_eq!(
+            describe(Limit::SITE),
+            "a bucket of 960 calls that refills at 16 a second; in pages of 16 calls, 60 that \
+             refills at 1 a second"
         );
     }
 }

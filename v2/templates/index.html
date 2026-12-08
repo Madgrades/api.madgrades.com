@@ -25,8 +25,10 @@
     {%- endmatch %}
   </li>
   <li>
-    Send it as <code>authorization</code> metadata with every call:
-<pre><code>buf curl --protocol grpcweb \
+    Send it as <code>authorization</code> metadata with every call. With
+    <code>buf curl</code>, give it the API's schema, <code>descriptor.binpb</code>:
+<pre><code>curl -sSfLO https://raw.githubusercontent.com/Madgrades/api.madgrades.com/main/v2/proto/descriptor.binpb
+buf curl --schema descriptor.binpb --protocol grpcweb \
   --header "Authorization: Bearer $MADGRADES_TOKEN" \
   --data '{"query": "comp sci 577"}' \
   {{ base_url }}/madgrades.v2.CourseService/SearchCourses</code></pre>
@@ -37,16 +39,26 @@
   </li>
 </ol>
 
-<h2>Tokens from v1</h2>
+<h2>API v1 is deprecated</h2>
+{% include "docs/v1_deprecated.html" %}
 <p>
-  Tokens from the first version of the API were carried over: they work with
-  both <code>/v1</code> and this version. Sign in with the same GitHub account
-  to see yours, give it a new value or delete it.
+  Deprecated means v1 keeps answering calls as it does today, with no new
+  features, until it's turned off. There's no shutdown date yet.
 </p>
+<p>
+  Tokens from v1 were carried over: they work with both <code>/v1</code> and
+  this version, sent as <code>Authorization: Bearer</code>. Sign in with the
+  same GitHub account to see yours, give it a new value or delete it. The
+  <a href="/docs/migrate-from-v1">migration guide</a> maps every v1 endpoint
+  to v2.
+</p>
+
+{% include "data_terms.html" %}
 
 <h2>Links</h2>
 <ul>
   <li><a href="/docs">API reference</a></li>
+  <li><a href="/docs/migrate-from-v1">Migrating from v1</a></li>
   <li><a href="https://madgrades.com">madgrades.com</a>, the site built on it</li>
   <li><a href="https://github.com/Madgrades/api.madgrades.com">The source and issues on GitHub</a></li>
 </ul>

@@ -3,9 +3,9 @@
 
 The fixture is a small slice of a real course-db.sqlite: its schema unchanged,
 and the rows of a few courses in two terms, with their subjects, instructors,
-sections, meetings, grades, legacy IDs and search rows. The grade totals are
-recomputed from the slice with course-db's own queries, so they agree with its
-grade rows.
+sections, meetings, grades, legacy IDs and search rows. The grade totals
+and the materialized views are recomputed from the slice with course-db's own
+queries, so they agree with its grade rows.
 
     gh release download -R Madgrades/madgrades-course-db -p course-db.sqlite.gz -D /tmp/release
     gunzip /tmp/release/course-db.sqlite.gz
@@ -142,6 +142,34 @@ ROWS = [
     ),
 ]
 
+# course-db's MaterializedViews, which derive the course page's views from the
+# canonical tables, in order: later ones read earlier ones.
+GRADES = ["a", "ab", "b", "bc", "c", "d", "f", "s", "u", "cr", "n", "p", "i", "nw", "nr", "other"]
+COUNTS = [f"{x}_count" for x in GRADES] + ["grade_reports"]
+SUMS = ", ".join([f"coalesce(sum(g.{x}_count), 0)" for x in GRADES] + ["count(g.a_count)"])
+VIEW_SUMS = ", ".join(f"sum(t.{x})" for x in COUNTS)
+CREDITED = (
+    "SELECT DISTINCT g.rowid AS grade_row, t.instructor_id FROM grades g "
+    "JOIN teachings t ON t.term_code = g.term_code AND t.subject_code = g.subject_code "
+    "AND t.course_number = g.course_number AND t.section = g.section "
+    "WHERE g.course_offering_id IS NOT NULL AND t.instructor_id IS NOT NULL"
+)
+MATERIALIZED_VIEWS = {
+    "mv_course_terms": f"SELECT co.course_id, co.term_code, {SUMS} "
+    "FROM course_offerings co LEFT JOIN grades g USING (course_offering_id) "
+    "GROUP BY co.course_id, co.term_code",
+    "mv_course": "SELECT c.course_id, "
+    + ", ".join(f"coalesce(sum(t.{x}), 0)" for x in COUNTS)
+    + " FROM courses c LEFT JOIN mv_course_terms t USING (course_id) GROUP BY c.course_id",
+    "mv_course_instructor_terms": f"SELECT co.course_id, c.instructor_id, co.term_code, {SUMS} "
+    f"FROM ({CREDITED}) c JOIN grades g ON g.rowid = c.grade_row "
+    "JOIN course_offerings co USING (course_offering_id) "
+    "GROUP BY co.course_id, c.instructor_id, co.term_code",
+    "mv_course_instructors": "SELECT t.course_id, t.instructor_id, coalesce(i.name, ''), "
+    f"{VIEW_SUMS}, min(t.term_code), max(t.term_code) FROM mv_course_instructor_terms t "
+    "JOIN instructors i USING (instructor_id) GROUP BY t.course_id, t.instructor_id",
+}
+
 
 def literal(value):
     if value is None:
@@ -163,6 +191,8 @@ def main(release, tag):
     schema = [row for row in rows if not any(row[1].startswith(f"{t}_") for t in fts)]
     tables = [sql for kind, _, sql in schema if kind == "table"]
     indexes = [sql for kind, _, sql in schema if kind == "index"]
+    unique = [sql for sql in indexes if sql.startswith("CREATE UNIQUE INDEX")]
+    indexes = [sql for sql in indexes if sql not in unique]
     for sql in tables:
         db.execute(sql)
 
@@ -176,6 +206,9 @@ def main(release, tag):
             f"coalesce(t.grade_reports, 0), t.gpa FROM {resources} r "
             f"LEFT JOIN ({totals}) t USING ({key})"
         )
+    db.execute("INSERT INTO mv_schema SELECT version FROM src.mv_schema")
+    for table, select in MATERIALIZED_VIEWS.items():
+        db.execute(f"INSERT INTO {table} {select}")
 
     names = [name for kind, name, _ in schema if kind == "table"]
     with OUT.open("w") as out:
@@ -183,6 +216,9 @@ def main(release, tag):
             f"-- A slice of course-db's release {tag}, written by make-course-db.py.\n"
         )
         for sql in tables:
+            out.write(f"{sql};\n")
+        # Unique keys go first: the views' foreign keys need them as rows go in.
+        for sql in unique:
             out.write(f"{sql};\n")
         for name in names:
             columns = [row[1] for row in db.execute(f"PRAGMA table_info({name})")]

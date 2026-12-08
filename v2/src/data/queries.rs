@@ -22,6 +22,23 @@
 //! resource. Resources refer to others by ID, such as a course's subjects by
 //! their codes, which the API makes resource names.
 
+/// SQL for the code of every term with an offering, as a `code` column. It
+/// seeks the first column of course-db's `offerings_0` index once per term,
+/// rather than reading the whole index as `SELECT DISTINCT` does. Filters by
+/// subject go through it too: `offerings` and `teachings` have no index that
+/// starts with `subject_code`, but their first index starts with
+/// `(term_code, subject_code)`, so `term_code IN (term_codes!())` with
+/// `subject_code = ?` seeks each term's rows of the subject instead of reading
+/// every row.
+macro_rules! term_codes {
+    () => {
+        "WITH RECURSIVE terms(code) AS (SELECT min(term_code) FROM offerings \
+         UNION ALL SELECT (SELECT min(term_code) FROM offerings WHERE term_code > code) \
+         FROM terms WHERE code IS NOT NULL) SELECT code FROM terms WHERE code IS NOT NULL"
+    };
+}
+
+pub mod course_page;
 pub mod courses;
 pub mod grades;
 pub mod instructors;
@@ -30,10 +47,13 @@ pub mod offerings;
 pub mod subjects;
 pub mod terms;
 
+#[cfg(test)]
+mod statement_counts;
+
 pub use self::list::{ListRequest, Page};
 use std::collections::HashMap;
 
-use super::{Database, Result};
+use super::{Database, Error, Result};
 
 /// The totals the explore pages sort by: how many A to F grades were given,
 /// from how many grade reports, and their GPA.
@@ -75,12 +95,6 @@ async fn current_id(db: &Database, kind: Kind, id: &str) -> Result<String> {
     .fetch_optional(db.pool())
     .await?;
     Ok(current.unwrap_or_else(|| id.to_owned()))
-}
-
-/// The legacy IDs that `id` replaced.
-async fn legacy_ids(db: &Database, kind: Kind, id: &str) -> Result<Vec<String>> {
-    let mut found = legacy_ids_of(db, kind, &ids_json([id])).await?;
-    Ok(found.remove(id).unwrap_or_default())
 }
 
 /// The legacy IDs that each of `ids`, an [`ids_json`] array, replaced.
@@ -132,6 +146,29 @@ fn ids_json<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
     }
     json.push(']');
     json
+}
+
+/// The items of `found`, by ID, in the order of `ids`, for a batch get that
+/// read them in one statement.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] with `name`'s message for the first of `ids`
+/// that isn't in `found`.
+fn in_order<T: Clone>(
+    ids: &[impl AsRef<str>],
+    found: &HashMap<String, T>,
+    name: impl Fn(&str) -> String,
+) -> Result<Vec<T>> {
+    ids.iter()
+        .map(|id| {
+            let id = id.as_ref();
+            found
+                .get(id)
+                .cloned()
+                .ok_or_else(|| Error::NotFound(format!("{} doesn't exist.", name(id))))
+        })
+        .collect()
 }
 
 /// `pairs`' values grouped by key, each group in the pairs' order.

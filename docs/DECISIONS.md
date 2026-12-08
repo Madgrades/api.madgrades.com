@@ -161,6 +161,18 @@ a new entry, not an edit.
   right-hand sides see the old row), [SQLite triggers](https://sqlite.org/lang_createtrigger.html),
   [RFC 9562, UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7). #165.
 
+- **The site key counts pages, not calls** (2026-12-08). A site page made 4
+  to 12 calls, so a limit in calls meant a different number of pages for
+  each page and cache state, and normal browsing on staging hit it. The site
+  now sends one `madgrades-page` ID per page it renders, and a page is
+  charged as 16 calls covering up to 16 of its calls; a call without an ID
+  is a page of its own. Charging a fixed 16 rather than counting each page as
+  1 keeps a reused ID from buying more calls than counting calls did, and
+  works the same when the course page becomes one call. The site key's
+  default is 60 pages that refill at a page a second (960 calls, 16 a
+  second); `site-key set-limit` changes a key's limit. Sources:
+  [governor's GCRA](https://docs.rs/governor/0.10.4/governor/_guide/index.html). #192.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's
@@ -207,3 +219,18 @@ a new entry, not an edit.
   indexes per sort make the same page an index scan, under 1 ms. Sources:
   [AIP-158](https://aip.dev/158),
   [SQLite query planner](https://sqlite.org/optoverview.html). #183.
+- **Page methods and materialized views** (2026-12-08). Each madgrades.com
+  page gets one site-only page method returning its view model, read from
+  course-db's `mv_*` tables, which the release build derives from the
+  canonical tables and checks. The course page took up to seven calls with
+  page chains and decoded every section in Node: Research 990's
+  `GetCourseGrades` was 276 ms and 541 KB. `ShowCoursePage` answers it in
+  about 8 ms with 41 KB, PSYCH 202 in about 4 ms with 16 KB. Rejected: a
+  singleton `courses/{course}/page` with Get (AIP-131 forbids the selection
+  fields on a Get), filters in the resource name (one name per selection,
+  permanent), a read mask on `GetCourseGrades` (masks trim fields, they
+  don't filter, and AIP-157 deprecates request masks), per-course JSON
+  blobs (untyped, unchecked by the schema), and plain views with covering
+  indexes (the per-instructor credit and per-term sums still read every
+  grade row of a course per request). Details in
+  [v2/docs/design.md](../v2/docs/design.md#page-methods).

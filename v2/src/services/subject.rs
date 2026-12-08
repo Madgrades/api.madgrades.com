@@ -94,12 +94,9 @@ impl subject_service_server::SubjectService for SubjectService {
                     search::subjects(db, query, limit).await
                 })
                 .await?;
-                let mut found = Vec::with_capacity(page.items.len());
-                for code in &page.items {
-                    found.push(subject(subjects::get(db, code).await?)?);
-                }
+                let found = subjects::batch_get(db, &page.items).await?;
                 Ok(SearchSubjectsResponse {
-                    subjects: found,
+                    subjects: found.into_iter().map(subject).collect::<Result<_, _>>()?,
                     next_page_token: page.next_page_token.unwrap_or_default(),
                 })
             },
