@@ -4,6 +4,7 @@ use std::{
     error::Error,
     fs::File,
     io::{self, Write as _},
+    num::NonZeroU32,
     path::PathBuf,
     process::ExitCode,
 };
@@ -12,6 +13,7 @@ use clap::{Parser, Subcommand};
 use madgrades_api::{
     AppState, Config,
     accounts::{
+        Limit,
         site_key::{self, Origin},
         v1,
     },
@@ -61,6 +63,22 @@ enum SiteKeyCommand {
         #[arg(long)]
         origin: String,
     },
+    /// Lists the site keys' origins and rate limits.
+    List,
+    /// Sets an origin's site key's rate limit, per visitor address, which
+    /// takes effect on its next call. It's in calls, and each page the site
+    /// renders is charged as 16 calls.
+    SetLimit {
+        /// The origin of the key, such as `https://madgrades.com`.
+        #[arg(long)]
+        origin: String,
+        /// The most calls at once: the bucket's size. At least 16, one page.
+        #[arg(long)]
+        burst: NonZeroU32,
+        /// How many calls a second the bucket refills by.
+        #[arg(long)]
+        per_second: NonZeroU32,
+    },
 }
 
 #[tokio::main]
@@ -73,9 +91,15 @@ async fn main() -> ExitCode {
 
     let result = match cli.command {
         None | Some(Command::Serve) => serve().await,
-        Some(Command::SiteKey {
-            command: SiteKeyCommand::Create { origin },
-        }) => create_site_key(&origin).await,
+        Some(Command::SiteKey { command }) => match command {
+            SiteKeyCommand::Create { origin } => create_site_key(&origin).await,
+            SiteKeyCommand::List => list_site_keys().await,
+            SiteKeyCommand::SetLimit {
+                origin,
+                burst,
+                per_second,
+            } => set_site_key_limit(&origin, Limit { burst, per_second }).await,
+        },
         Some(Command::ImportV1 { users, identities }) => import_v1(users, identities).await,
     };
     match result {
@@ -114,6 +138,30 @@ async fn create_site_key(origin: &str) -> Result<(), Box<dyn Error>> {
         origin.as_str()
     );
     writeln!(io::stdout().lock(), "{}", token.as_str())?;
+    Ok(())
+}
+
+async fn list_site_keys() -> Result<(), Box<dyn Error>> {
+    let db = api_db().await?;
+    let limits = site_key::limits(&db)
+        .await
+        .map_err(|error| error as Box<dyn Error>)?;
+    let mut out = io::stdout().lock();
+    for (origin, limit) in limits {
+        writeln!(out, "{origin}: {}", site_key::describe(limit))?;
+    }
+    Ok(())
+}
+
+async fn set_site_key_limit(origin: &str, limit: Limit) -> Result<(), Box<dyn Error>> {
+    let origin = Origin::parse(origin)?;
+    let db = api_db().await?;
+    let old = site_key::set_limit(&db, &origin, limit)
+        .await
+        .map_err(|error| error as Box<dyn Error>)?;
+    let mut out = io::stdout().lock();
+    writeln!(out, "{origin}'s site key was {}.", site_key::describe(old))?;
+    writeln!(out, "It's now {}.", site_key::describe(limit))?;
     Ok(())
 }
 
