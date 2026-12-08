@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_course_instructor_terms\n         WHERE course_id = ?1 AND instructor_id = ?2 ORDER BY term_code",
+  "describe": {
+    "columns": [
+      {
+        "name": "term_code",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructor_terms",
+            "name": "term_code"
+          }
+        }
+      },
+      {
+        "name": "a",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructor_terms",
+            "name": "a"
+          }
+        }
+      },
+      {
+        "name": "ab",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructor_terms",
+            "name": "ab"
+          }
+        }
+      },
+      {
+        "name": "b",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructor_terms",
+            "name": "b"
+          }
+        }
+      },
+      {
+        "name": "bc",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructor_terms",
+            "name": "bc"
+          }
+        }
+      },
+      {
+        "name": "c",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructor_terms",
+            "name": "c"
+          }
+        }
+      },
+      {
+        "name": "d",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructor_terms",
+            "name": "d"
+          }
+        }
+      },
+      {
+        "name": "f",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructor_terms",
+            "name": "f"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "0650afa9ce6ec0de6e75b568448bf64124bd6918a66de97adaea4f2f0bcd22d6"
+}

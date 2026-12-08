@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT instructor_id FROM mv_course_instructor_terms\n         WHERE course_id = ?1 AND term_code = ?2 ORDER BY instructor_id",
+  "describe": {
+    "columns": [
+      {
+        "name": "instructor_id",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mv_course_instructor_terms",
+            "name": "instructor_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "38e54d5f0b5c9bb683e778ca2b169bf55174001f2334314ff7280f96f779dda4"
+}

@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a, ab, b, bc, c, d, f FROM mv_course WHERE course_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "a",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "a"
+          }
+        }
+      },
+      {
+        "name": "ab",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "ab"
+          }
+        }
+      },
+      {
+        "name": "b",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "b"
+          }
+        }
+      },
+      {
+        "name": "bc",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "bc"
+          }
+        }
+      },
+      {
+        "name": "c",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "c"
+          }
+        }
+      },
+      {
+        "name": "d",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "d"
+          }
+        }
+      },
+      {
+        "name": "f",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "f"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b0f6a01c515e180d30ec223b9b664958b9f37768810f10793bec414c67003ff2"
+}

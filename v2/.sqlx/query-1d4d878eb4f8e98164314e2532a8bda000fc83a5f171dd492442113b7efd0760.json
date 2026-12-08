@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_course_terms\n         WHERE course_id = ?1 ORDER BY term_code",
+  "describe": {
+    "columns": [
+      {
+        "name": "term_code",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_terms",
+            "name": "term_code"
+          }
+        }
+      },
+      {
+        "name": "a",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_terms",
+            "name": "a"
+          }
+        }
+      },
+      {
+        "name": "ab",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_terms",
+            "name": "ab"
+          }
+        }
+      },
+      {
+        "name": "b",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_terms",
+            "name": "b"
+          }
+        }
+      },
+      {
+        "name": "bc",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_terms",
+            "name": "bc"
+          }
+        }
+      },
+      {
+        "name": "c",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_terms",
+            "name": "c"
+          }
+        }
+      },
+      {
+        "name": "d",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_terms",
+            "name": "d"
+          }
+        }
+      },
+      {
+        "name": "f",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course_terms",
+            "name": "f"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1d4d878eb4f8e98164314e2532a8bda000fc83a5f171dd492442113b7efd0760"
+}

@@ -25,6 +25,11 @@ use sqlx::{
 
 use super::search;
 
+/// The schema version of course-db's materialized views (`mv_*` tables) that
+/// this server reads: course-db's `MaterializedViews.SCHEMA_VERSION`. A
+/// release with an older one isn't opened.
+const MV_SCHEMA_VERSION: i64 = 1;
+
 /// The most connections a database opens. Reads are short, so a few serve
 /// many requests, and a request waits for one when all are busy.
 const MAX_CONNECTIONS: u32 = 8;
@@ -163,6 +168,57 @@ const SCHEMA: &[(&str, &[&str])] = &[
     (
         "instructor_grades",
         &["instructor_id", "graded", "grade_reports", "gpa"],
+    ),
+    // The materialized views, whose schema version is checked too.
+    (
+        "mv_course",
+        &["course_id", "a", "ab", "b", "bc", "c", "d", "f"],
+    ),
+    (
+        "mv_course_terms",
+        &[
+            "course_id",
+            "term_code",
+            "a",
+            "ab",
+            "b",
+            "bc",
+            "c",
+            "d",
+            "f",
+        ],
+    ),
+    (
+        "mv_course_instructors",
+        &[
+            "course_id",
+            "instructor_id",
+            "display_name",
+            "a",
+            "ab",
+            "b",
+            "bc",
+            "c",
+            "d",
+            "f",
+            "first_term_code",
+            "last_term_code",
+        ],
+    ),
+    (
+        "mv_course_instructor_terms",
+        &[
+            "course_id",
+            "instructor_id",
+            "term_code",
+            "a",
+            "ab",
+            "b",
+            "bc",
+            "c",
+            "d",
+            "f",
+        ],
     ),
     (
         "course_search",
@@ -334,6 +390,17 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<()> {
             .fetch_optional(&mut connection)
             .await?;
     }
+    // An older build's views could have the same columns with another
+    // meaning, so their version has to be at least the one this server reads.
+    let version: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM mv_schema")
+        .fetch_one(&mut connection)
+        .await?;
+    if version.is_none_or(|version| version < MV_SCHEMA_VERSION) {
+        return Err(sqlx::Error::Protocol(format!(
+            "its materialized views' schema version is {version:?}, older than \
+             {MV_SCHEMA_VERSION}"
+        )));
+    }
     configure(&mut connection).await?;
     connection.close().await
 }
@@ -460,6 +527,41 @@ mod tests {
             "{error}"
         );
         assert!(error.to_string().contains("abbreviation"), "{error}");
+    }
+
+    /// The fixture's database after `sql` changes it.
+    async fn changed_fixture(sql: &'static str) -> testing::Fixture {
+        let fixture = testing::Fixture::new().await;
+        let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(fixture.path()))
+            .await
+            .unwrap();
+        sqlx::raw_sql(sql).execute(&pool).await.unwrap();
+        pool.close().await;
+        fixture
+    }
+
+    #[tokio::test]
+    async fn rejects_a_release_without_the_materialized_views() {
+        let fixture = changed_fixture("DROP TABLE mv_course_instructor_terms").await;
+        let error = Database::open(fixture.path(), "v").await.unwrap_err();
+        assert!(
+            error.to_string().contains("mv_course_instructor_terms"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_materialized_views_of_an_older_schema() {
+        for sql in ["UPDATE mv_schema SET version = 0", "DELETE FROM mv_schema"] {
+            let fixture = changed_fixture(sql).await;
+            let error = Database::open(fixture.path(), "v").await.unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("materialized views' schema version"),
+                "{sql}: {error}"
+            );
+        }
     }
 
     #[tokio::test]

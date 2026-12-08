@@ -1,0 +1,246 @@
+//! What the course page shows, read from course-db's materialized views:
+//! tables the release's build derives from the canonical tables, each keyed
+//! by a selection the page can show, so every read here is one primary key
+//! lookup or one key-prefix range.
+
+use super::courses::{self, Course};
+use crate::data::{Database, Result};
+
+/// How many students got each grade that counts toward a GPA.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpaCounts {
+    /// How many got an A.
+    pub a: i64,
+    /// How many got an AB.
+    pub ab: i64,
+    /// How many got a B.
+    pub b: i64,
+    /// How many got a BC.
+    pub bc: i64,
+    /// How many got a C.
+    pub c: i64,
+    /// How many got a D.
+    pub d: i64,
+    /// How many got an F.
+    pub f: i64,
+}
+
+impl GpaCounts {
+    /// How many A to F grades there are.
+    #[must_use]
+    pub fn graded(&self) -> i64 {
+        self.a + self.ab + self.b + self.bc + self.c + self.d + self.f
+    }
+
+    /// The average on UW's 4-point scale, or `None` without any grades.
+    #[must_use]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "counts of students are far below 2^52"
+    )]
+    pub fn gpa(&self) -> Option<f64> {
+        let graded = self.graded();
+        (graded > 0).then(|| {
+            let points = 4.0 * self.a as f64
+                + 3.5 * self.ab as f64
+                + 3.0 * self.b as f64
+                + 2.5 * self.bc as f64
+                + 2.0 * self.c as f64
+                + self.d as f64;
+            points / graded as f64
+        })
+    }
+}
+
+/// Counts in one term.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TermCounts {
+    /// The term's code, such as `1252`.
+    pub term_code: i64,
+    /// The counts that term.
+    pub counts: GpaCounts,
+}
+
+/// An instructor credited with grade rows of a course, with their counts in
+/// it and the first and last terms of those rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstructorCounts {
+    /// The instructor's ID.
+    pub instructor_id: String,
+    /// Their name, as the grade reports print it.
+    pub display_name: String,
+    /// Their counts in the course.
+    pub counts: GpaCounts,
+    /// The code of the first term they're credited in.
+    pub first_term_code: i64,
+    /// The code of the last term they're credited in.
+    pub last_term_code: i64,
+}
+
+/// A course's rows for its page, for an instructor and a term it may have.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoursePageRows {
+    /// The course, with its current ID.
+    pub course: Course,
+    /// The course's counts in every term.
+    pub total: GpaCounts,
+    /// Every term the course was offered in, oldest first, with its counts.
+    pub terms: Vec<TermCounts>,
+    /// The instructors credited with the course's grade rows, by ID.
+    pub instructors: Vec<InstructorCounts>,
+    /// The asked-for instructor's counts in each term they're credited in,
+    /// oldest first: none when none was asked for or the course has none
+    /// of theirs.
+    pub instructor_terms: Vec<TermCounts>,
+    /// The instructors credited in the asked-for term, by ID: none when no
+    /// term was asked for.
+    pub term_instructors: Vec<String>,
+}
+
+struct CountsRow {
+    term_code: i64,
+    a: i64,
+    ab: i64,
+    b: i64,
+    bc: i64,
+    c: i64,
+    d: i64,
+    f: i64,
+}
+
+impl From<CountsRow> for TermCounts {
+    fn from(row: CountsRow) -> Self {
+        Self {
+            term_code: row.term_code,
+            counts: GpaCounts {
+                a: row.a,
+                ab: row.ab,
+                b: row.b,
+                bc: row.bc,
+                c: row.c,
+                d: row.d,
+                f: row.f,
+            },
+        }
+    }
+}
+
+/// Reads the course with `id`, which may be a legacy ID, for its page, with
+/// `instructor`'s terms and `term`'s instructors when they're given. After
+/// the ID resolves, the reads run at once.
+///
+/// # Errors
+///
+/// Returns [`crate::data::Error::NotFound`] if there's no such course.
+pub async fn read(
+    db: &Database,
+    id: &str,
+    instructor: Option<&str>,
+    term: Option<i64>,
+) -> Result<CoursePageRows> {
+    let current = courses::resolve(db, id).await?;
+    let current = current.as_str();
+    let (course, total, terms, instructors, instructor_terms, term_instructors) = tokio::try_join!(
+        courses::get(db, current),
+        total(db, current),
+        terms(db, current),
+        instructors(db, current),
+        instructor_terms(db, current, instructor),
+        term_instructors(db, current, term),
+    )?;
+    Ok(CoursePageRows {
+        course,
+        total,
+        terms,
+        instructors,
+        instructor_terms,
+        term_instructors,
+    })
+}
+
+async fn total(db: &Database, course: &str) -> Result<GpaCounts> {
+    let row = sqlx::query_as!(
+        GpaCounts,
+        "SELECT a, ab, b, bc, c, d, f FROM mv_course WHERE course_id = ?1",
+        course
+    )
+    .fetch_optional(db.pool())
+    .await?;
+    // course-db writes a row for every course.
+    Ok(row.unwrap_or_default())
+}
+
+async fn terms(db: &Database, course: &str) -> Result<Vec<TermCounts>> {
+    let rows = sqlx::query_as!(
+        CountsRow,
+        "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_course_terms
+         WHERE course_id = ?1 ORDER BY term_code",
+        course
+    )
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows.into_iter().map(TermCounts::from).collect())
+}
+
+async fn instructors(db: &Database, course: &str) -> Result<Vec<InstructorCounts>> {
+    let rows = sqlx::query!(
+        "SELECT instructor_id, display_name, a, ab, b, bc, c, d, f, first_term_code,
+             last_term_code
+         FROM mv_course_instructors WHERE course_id = ?1 ORDER BY instructor_id",
+        course
+    )
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| InstructorCounts {
+            instructor_id: row.instructor_id,
+            display_name: row.display_name,
+            counts: GpaCounts {
+                a: row.a,
+                ab: row.ab,
+                b: row.b,
+                bc: row.bc,
+                c: row.c,
+                d: row.d,
+                f: row.f,
+            },
+            first_term_code: row.first_term_code,
+            last_term_code: row.last_term_code,
+        })
+        .collect())
+}
+
+async fn instructor_terms(
+    db: &Database,
+    course: &str,
+    instructor: Option<&str>,
+) -> Result<Vec<TermCounts>> {
+    let Some(instructor) = instructor else {
+        return Ok(Vec::new());
+    };
+    let rows = sqlx::query_as!(
+        CountsRow,
+        "SELECT term_code, a, ab, b, bc, c, d, f FROM mv_course_instructor_terms
+         WHERE course_id = ?1 AND instructor_id = ?2 ORDER BY term_code",
+        course,
+        instructor
+    )
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows.into_iter().map(TermCounts::from).collect())
+}
+
+async fn term_instructors(db: &Database, course: &str, term: Option<i64>) -> Result<Vec<String>> {
+    let Some(term) = term else {
+        return Ok(Vec::new());
+    };
+    Ok(sqlx::query_scalar!(
+        "SELECT instructor_id FROM mv_course_instructor_terms
+         WHERE course_id = ?1 AND term_code = ?2 ORDER BY instructor_id",
+        course,
+        term
+    )
+    .fetch_all(db.pool())
+    .await?)
+}

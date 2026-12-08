@@ -287,6 +287,7 @@ async fn reflection_lists_the_services() {
     let server = Server::start().await;
     let expected = [
         "grpc.reflection.v1.ServerReflection",
+        "madgrades.v2.CoursePageService",
         "madgrades.v2.CourseService",
         "madgrades.v2.InstructorService",
         "madgrades.v2.SubjectService",
