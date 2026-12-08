@@ -12,6 +12,7 @@ production or to GitHub.
 | API and handler | the token check and limits per method, conversions | `cd v2 && cargo test --test it -- api:: limits::` | local, every PR |
 | Contract | breaking clients | `buf lint`, `api-linter`, `buf breaking`, descriptor freshness | every PR |
 | External service goldens | parsing GitHub's responses, course-db's data | `cd v2 && cargo test` with `tests/fixtures/` | every PR |
+| Statement counts | N+1 reads: a page or batch running a statement per item | `cd v2 && cargo test statement_counts` | local, every PR |
 | Search parity | v2's search ranking the same as course-db's | `cd v2 && cargo test data::search` | every PR |
 | Coverage floor | untested code | `cd v2 && cargo llvm-cov --fail-under-lines 90` | every PR |
 
