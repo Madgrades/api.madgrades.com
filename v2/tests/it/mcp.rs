@@ -156,7 +156,13 @@ async fn searches_courses() {
 #[tokio::test]
 async fn gets_a_course_by_its_code() {
     let server = Server::start().await;
-    for course in ["COMP SCI 300", "comp sci 300", "Programming II"] {
+    for course in [
+        "COMP SCI 300",
+        "comp sci 300",
+        "CS 300",
+        "compsci300",
+        "Programming II",
+    ] {
         let result = call(&server, "get_course", json!({"course": course})).await;
         let course_json = content(&result);
         assert_eq!(course_json["title"], "Programming II", "{course}");
@@ -320,6 +326,10 @@ async fn answers_bad_input_with_errors() {
     assert!(error_text(&empty).contains("The course is empty"));
     let missing = call(&server, "get_course", json!({"course": "ZZZZ 999"})).await;
     assert!(error_text(&missing).contains("No course matches"));
+    // A number some other subject has isn't that subject's course.
+    let elsewhere = call(&server, "get_course", json!({"course": "HISTORY 300"})).await;
+    let text = error_text(&elsewhere);
+    assert!(text.contains("No course matches \"HISTORY 300\""), "{text}");
     let no_id = call(
         &server,
         "get_course",

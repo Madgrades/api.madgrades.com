@@ -154,7 +154,7 @@ impl Madgrades {
     ) -> Result<CallToolResult, ErrorData> {
         let result = async {
             let lookup = self.lookup();
-            let (courses, total) = lookup.search_courses(&query, limit(n)).await?;
+            let (courses, total) = lookup.search_courses(&query, "", limit(n)).await?;
             let subjects = lookup.subjects().await?;
             let items = courses
                 .iter()
