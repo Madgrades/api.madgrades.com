@@ -89,20 +89,22 @@ async fn main() -> ExitCode {
 async fn serve() -> Result<(), Box<dyn Error>> {
     let config = Config::from_env()?;
     let listener = TcpListener::bind(config.addr).await?;
-    let state = AppState::new(&config).map_err(|error| error as Box<dyn Error>)?;
+    let state = AppState::new(&config)
+        .await
+        .map_err(|error| error as Box<dyn Error>)?;
     madgrades_api::serve(listener, state, shutdown_signal()).await?;
     Ok(())
 }
 
 /// Opens `api.sqlite` as the configuration says.
-fn api_db() -> Result<ApiDb, Box<dyn Error>> {
+async fn api_db() -> Result<ApiDb, Box<dyn Error>> {
     let config = Config::from_env()?;
-    Ok(ApiDb::open(&config.api_db, config.backups)?)
+    Ok(ApiDb::open(&config.api_db, config.backups).await?)
 }
 
 async fn create_site_key(origin: &str) -> Result<(), Box<dyn Error>> {
     let origin = Origin::parse(origin)?;
-    let db = api_db()?;
+    let db = api_db().await?;
     let token = site_key::create(&db, &origin)
         .await
         .map_err(|error| error as Box<dyn Error>)?;
@@ -124,7 +126,7 @@ async fn import_v1(users: PathBuf, identities: PathBuf) -> Result<(), Box<dyn Er
     let identities = v1::read_identities(identities_csv)
         .map_err(|error| format!("{}: {error}", identities.display()))?;
 
-    let db = api_db()?;
+    let db = api_db().await?;
     if let Some(path) = db.back_up().await? {
         eprintln!("Backed api.sqlite up to {} first.", path.display());
     }

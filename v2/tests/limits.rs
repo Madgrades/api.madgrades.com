@@ -18,13 +18,13 @@ const SEARCH_COURSES: &str = "/madgrades.v2.CourseService/SearchCourses";
 const GET_VERSION: &str = "/madgrades.v2.VersionService/GetVersion";
 const SITE: &str = "https://madgrades.com";
 
-fn state(trusted_proxy: bool) -> AppState {
+async fn state(trusted_proxy: bool) -> AppState {
     let config = Config {
         api_db: ":memory:".into(),
         trusted_proxy,
         ..Config::from_vars(|_| None).unwrap()
     };
-    AppState::new(&config).unwrap()
+    AppState::new(&config).await.unwrap()
 }
 
 struct Response {
@@ -85,22 +85,17 @@ async fn site_key(state: &AppState) -> String {
 
 /// Sets every account's limit.
 async fn set_limits(state: &AppState, burst: u32, per_second: u32) {
-    state
-        .accounts()
-        .db()
-        .call(move |c| {
-            c.execute(
-                "UPDATE accounts SET rate_burst = ?1, rate_per_second = ?2",
-                [burst, per_second],
-            )
-        })
+    sqlx::query("UPDATE accounts SET rate_burst = ?1, rate_per_second = ?2")
+        .bind(burst)
+        .bind(per_second)
+        .execute(state.accounts().db().pool())
         .await
         .unwrap();
 }
 
 #[tokio::test]
 async fn the_site_key_works_only_from_its_origin() {
-    let state = state(false);
+    let state = state(false).await;
     let key = site_key(&state).await;
     let peer = "192.0.2.1:1234";
 
@@ -129,7 +124,7 @@ async fn the_site_key_works_only_from_its_origin() {
 
 #[tokio::test]
 async fn personal_tokens_are_limited_per_token() {
-    let state = state(false);
+    let state = state(false).await;
     let token = state.accounts().create_test_token().await.unwrap();
     let token = token.as_str();
     set_limits(&state, 2, 1).await;
@@ -151,7 +146,7 @@ async fn personal_tokens_are_limited_per_token() {
 
 #[tokio::test]
 async fn the_site_key_is_limited_per_address() {
-    let state = state(false);
+    let state = state(false).await;
     let key = site_key(&state).await;
     set_limits(&state, 1, 1).await;
     let origin = [("origin", SITE)];
@@ -178,7 +173,7 @@ async fn the_site_key_is_limited_per_address() {
 
 #[tokio::test]
 async fn a_trusted_proxy_gives_the_client_address() {
-    let state = state(true);
+    let state = state(true).await;
     let key = site_key(&state).await;
     set_limits(&state, 1, 1).await;
     // Every request comes from the proxy.
@@ -204,7 +199,7 @@ async fn a_trusted_proxy_gives_the_client_address() {
 
 #[tokio::test]
 async fn calls_without_a_token_are_not_counted() {
-    let state = state(false);
+    let state = state(false).await;
     let token = state.accounts().create_test_token().await.unwrap();
     set_limits(&state, 1, 1).await;
     for _ in 0..3 {

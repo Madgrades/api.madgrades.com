@@ -33,7 +33,7 @@ impl Server {
             api_db: ":memory:".into(),
             ..Config::from_vars(|_| None).unwrap()
         };
-        let state = AppState::new(&config).unwrap();
+        let state = AppState::new(&config).await.unwrap();
         let (shutdown, shutdown_received) = oneshot::channel::<()>();
         let task = tokio::spawn(madgrades_api::serve(listener, state.clone(), async {
             let _ = shutdown_received.await;

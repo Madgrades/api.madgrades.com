@@ -1,41 +1,41 @@
 //! `api.sqlite`, the API's own state, such as accounts and their tokens.
 //!
-//! The server opens it read-write in WAL mode and, when it opens it, applies
-//! the numbered migrations in `migrations/` that it doesn't have yet, tracking
-//! how many it has in `PRAGMA user_version`. It backs it up with SQLite's
-//! online backup when it starts and every day after, keeping a few of the
-//! most recent backups.
+//! The server opens it read-write in WAL mode with foreign keys on, and
+//! applies the migrations in `migrations/` it doesn't have yet, which sqlx
+//! tracks in its `_sqlx_migrations` table. It backs it up with `VACUUM INTO`
+//! when it starts and every day after, keeping a few of the most recent
+//! backups.
 
 use std::{
-    error, fmt, fs, io,
+    fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
-use rusqlite::{Connection, MAIN_DB, OpenFlags, backup::NO_PROGRESS};
+use sqlx::{
+    SqlitePool,
+    migrate::{MigrateError, Migrator},
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous},
+};
 use tokio::time::{self, MissedTickBehavior};
 
 use crate::config::Backups;
 
-/// The migrations, in order. Migration `n` (from 1) is applied when
-/// `user_version` is below `n`, and sets it to `n`. Never change one that's
-/// been released; add another.
-const MIGRATIONS: &[&str] = &[
-    include_str!("../migrations/0001_accounts.sql"),
-    include_str!("../migrations/0002_site_keys_and_limits.sql"),
-];
+/// The migrations in `migrations/`, embedded in the binary. Never change one
+/// that's been released; add another.
+pub(crate) static MIGRATOR: Migrator = sqlx::migrate!();
 
 /// How often to back up.
 const BACKUP_INTERVAL: Duration = Duration::from_hours(24);
 
-/// The SQLite expression for the current time, as stored in timestamps.
-pub(crate) const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')";
-
-/// A connection to `api.sqlite`, shared by the server.
+/// `api.sqlite`, shared by the server.
+///
+/// Its pool has one connection, so writes never wait on each other for
+/// SQLite's lock, and an in-memory database is the same database for every
+/// query. Its queries are small, so one is enough.
 #[derive(Clone, Debug)]
 pub struct ApiDb {
-    connection: Arc<Mutex<Connection>>,
+    pool: SqlitePool,
     backups: Option<Backups>,
 }
 
@@ -49,45 +49,41 @@ impl ApiDb {
     /// Returns an error if the database can't be opened, or a migration
     /// fails, or it's from a newer server with migrations this one doesn't
     /// have.
-    pub fn open(path: &Path, backups: Option<Backups>) -> Result<Self, Error> {
-        let mut connection = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE
-                | OpenFlags::SQLITE_OPEN_CREATE
-                | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )?;
-        connection.busy_timeout(Duration::from_secs(5))?;
-        // An in-memory database stays in the `memory` journal mode.
-        connection.pragma_update_and_check(None, "journal_mode", "wal", |_| Ok(()))?;
-        connection.pragma_update(None, "synchronous", "normal")?;
-        connection.pragma_update(None, "foreign_keys", true)?;
-        migrate(&mut connection, MIGRATIONS)?;
-        Ok(Self {
-            connection: Arc::new(Mutex::new(connection)),
-            backups,
-        })
+    pub async fn open(path: &Path, backups: Option<Backups>) -> Result<Self, Error> {
+        let options = if path == Path::new(":memory:") {
+            // A private in-memory database, not sqlx's shared-cache one,
+            // whose memory mode `VACUUM INTO` would give its backups too.
+            SqliteConnectOptions::new().filename(":memory:")
+        } else {
+            SqliteConnectOptions::new()
+                .filename(path)
+                .create_if_missing(true)
+                .journal_mode(SqliteJournalMode::Wal)
+                .synchronous(SqliteSynchronous::Normal)
+        };
+        let options = options
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
+        // The connection is never closed for being idle or old, since an
+        // in-memory database is gone with it.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .min_connections(1)
+            .idle_timeout(None)
+            .max_lifetime(None)
+            .connect_with(options)
+            .await?;
+        MIGRATOR.run(&pool).await.map_err(|error| match error {
+            MigrateError::VersionMissing(version) => Error::NewerSchema(version),
+            error => Error::Migrate(error),
+        })?;
+        Ok(Self { pool, backups })
     }
 
-    /// Runs `f` with the connection on a thread where it can block.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error `f` returns, or an error if `f` panics.
-    pub async fn call<T, F>(&self, f: F) -> Result<T, Error>
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
-    {
-        let connection = Arc::clone(&self.connection);
-        tokio::task::spawn_blocking(move || {
-            // A panic while holding the lock leaves SQLite consistent: it
-            // rolls back a transaction that's dropped without committing.
-            let mut connection = connection.lock().unwrap_or_else(PoisonError::into_inner);
-            f(&mut connection)
-        })
-        .await
-        .map_err(|_| Error::Panicked)?
-        .map_err(Error::Sqlite)
+    /// The database's connection pool, to run queries on.
+    #[must_use]
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
     }
 
     /// Backs the database up to a new file in the backup directory and
@@ -98,16 +94,51 @@ impl ApiDb {
     ///
     /// Returns an error if the backup or deleting an old one fails.
     pub async fn back_up(&self) -> Result<Option<PathBuf>, Error> {
-        let Some(backups) = self.backups.clone() else {
+        let Some(backups) = &self.backups else {
             return Ok(None);
         };
-        let connection = Arc::clone(&self.connection);
-        tokio::task::spawn_blocking(move || {
-            let connection = connection.lock().unwrap_or_else(PoisonError::into_inner);
-            back_up(&connection, &backups).map(Some)
-        })
-        .await
-        .map_err(|_| Error::Panicked)?
+        tokio::fs::create_dir_all(&backups.dir).await?;
+        let time = sqlx::query_scalar!(r#"SELECT strftime('%Y%m%dT%H%M%fZ', 'now') AS "time!""#)
+            .fetch_one(&self.pool)
+            .await?;
+        let path = backups.dir.join(format!("api-{time}.sqlite"));
+        // Back up to a temporary file and rename it, so a backup that fails
+        // partway doesn't look like a whole one.
+        let partial = backups.dir.join(format!(".api-{time}.sqlite.partial"));
+        let result = self.vacuum_into(&partial).await;
+        let result = match result {
+            Ok(()) => tokio::fs::rename(&partial, &path)
+                .await
+                .map_err(Error::from),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = result {
+            if let Err(remove) = tokio::fs::remove_file(&partial).await
+                && remove.kind() != io::ErrorKind::NotFound
+            {
+                tracing::warn!(error = %remove, "failed to remove a partial backup");
+            }
+            return Err(error);
+        }
+        let backups = backups.clone();
+        tokio::task::spawn_blocking(move || remove_old(&backups))
+            .await
+            .map_err(io::Error::other)??;
+        Ok(Some(path))
+    }
+
+    /// Writes a copy of the database to `path`, which mustn't exist.
+    async fn vacuum_into(&self, path: &Path) -> Result<(), Error> {
+        let path = path.to_str().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("{} isn't UTF-8", path.display()),
+            )
+        })?;
+        sqlx::query!("VACUUM INTO ?1", path)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// Backs up when called and every day after, if backups are on. It runs
@@ -130,47 +161,8 @@ impl ApiDb {
     }
 }
 
-/// Applies the migrations `connection` doesn't have yet, each in a
-/// transaction with the `user_version` it sets.
-fn migrate(connection: &mut Connection, migrations: &[&str]) -> Result<(), Error> {
-    let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version as usize > migrations.len() {
-        return Err(Error::NewerSchema {
-            version,
-            known: migrations.len(),
-        });
-    }
-    for (number, migration) in (1_u32..).zip(migrations).skip(version as usize) {
-        let transaction = connection.transaction()?;
-        transaction.execute_batch(migration)?;
-        transaction.pragma_update(None, "user_version", number)?;
-        transaction.commit()?;
-        tracing::info!(version = number, "migrated api.sqlite");
-    }
-    Ok(())
-}
-
-/// Backs `connection` up to a new file in the backup directory, then deletes
-/// the oldest backups past the number to keep.
-fn back_up(connection: &Connection, backups: &Backups) -> Result<PathBuf, Error> {
-    fs::create_dir_all(&backups.dir)?;
-    let time: String =
-        connection.query_row("SELECT strftime('%Y%m%dT%H%M%fZ', 'now')", [], |row| {
-            row.get(0)
-        })?;
-    let path = backups.dir.join(format!("api-{time}.sqlite"));
-    // Back up to a temporary file and rename it, so a backup that fails
-    // partway doesn't look like a whole one.
-    let partial = backups.dir.join(format!(".api-{time}.sqlite.partial"));
-    let result = connection
-        .backup(MAIN_DB, &partial, NO_PROGRESS)
-        .map_err(Error::from)
-        .and_then(|()| fs::rename(&partial, &path).map_err(Error::from));
-    if let Err(error) = result {
-        let _ = fs::remove_file(&partial);
-        return Err(error);
-    }
-
+/// Deletes the oldest backups past the number to keep.
+fn remove_old(backups: &Backups) -> Result<(), Error> {
     let mut existing = Vec::new();
     for entry in fs::read_dir(&backups.dir)? {
         let name = entry?.file_name();
@@ -187,61 +179,26 @@ fn back_up(connection: &Connection, backups: &Backups) -> Result<PathBuf, Error>
     for name in &existing[..old] {
         fs::remove_file(backups.dir.join(name))?;
     }
-    Ok(path)
+    Ok(())
 }
 
 /// An error opening, migrating, querying or backing up `api.sqlite`.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// SQLite failed.
-    Sqlite(rusqlite::Error),
+    #[error("api.sqlite: {0}")]
+    Sqlite(#[from] sqlx::Error),
+    /// A migration failed.
+    #[error("api.sqlite: {0}")]
+    Migrate(MigrateError),
     /// A file operation for a backup failed.
-    Io(io::Error),
-    /// The database has migrations this server doesn't know.
-    NewerSchema {
-        /// The database's `user_version`.
-        version: u32,
-        /// The number of migrations this server knows.
-        known: usize,
-    },
-    /// The database task panicked.
-    Panicked,
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Sqlite(error) => write!(f, "api.sqlite: {error}"),
-            Self::Io(error) => write!(f, "api.sqlite backup: {error}"),
-            Self::NewerSchema { version, known } => write!(
-                f,
-                "api.sqlite is at migration {version}, but this server only knows {known}"
-            ),
-            Self::Panicked => f.write_str("api.sqlite: a database task panicked"),
-        }
-    }
-}
-
-impl error::Error for Error {
-    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
-        match self {
-            Self::Sqlite(error) => Some(error),
-            Self::Io(error) => Some(error),
-            Self::NewerSchema { .. } | Self::Panicked => None,
-        }
-    }
-}
-
-impl From<rusqlite::Error> for Error {
-    fn from(error: rusqlite::Error) -> Self {
-        Self::Sqlite(error)
-    }
-}
-
-impl From<io::Error> for Error {
-    fn from(error: io::Error) -> Self {
-        Self::Io(error)
-    }
+    #[error("api.sqlite backup: {0}")]
+    Io(#[from] io::Error),
+    /// The database has a migration this server doesn't know.
+    #[error(
+        "api.sqlite has migration {0}, which this server doesn't know, so it's from a newer one"
+    )]
+    NewerSchema(i64),
 }
 
 #[cfg(test)]
@@ -252,162 +209,131 @@ mod tests {
 
     use super::*;
 
-    fn user_version(connection: &Connection) -> u32 {
-        connection
-            .pragma_query_value(None, "user_version", |row| row.get(0))
-            .unwrap()
-    }
-
-    fn tables(connection: &Connection) -> Vec<String> {
-        connection
-            .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")
-            .unwrap()
-            .query_map([], |row| row.get(0))
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap()
+    async fn tables(db: &ApiDb) -> Vec<String> {
+        sqlx::query_scalar!(
+            r#"SELECT name AS "name!" FROM sqlite_schema
+               WHERE type = 'table' AND name NOT LIKE '\_%' ESCAPE '\'
+               ORDER BY name"#
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
     }
 
     #[tokio::test]
     async fn opens_in_wal_mode_with_migrations() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("api.sqlite");
-        let db = ApiDb::open(&path, None).unwrap();
-        let (mode, version, tables) = db
-            .call(|connection| {
-                let mode: String =
-                    connection.pragma_query_value(None, "journal_mode", |row| row.get(0))?;
-                Ok((mode, user_version(connection), tables(connection)))
-            })
+        let db = ApiDb::open(&path, None).await.unwrap();
+        let mode: String = sqlx::query_scalar("PRAGMA journal_mode")
+            .fetch_one(db.pool())
             .await
             .unwrap();
         assert_eq!(mode, "wal");
-        assert_eq!(version as usize, MIGRATIONS.len());
-        assert_eq!(tables, ["accounts"]);
-        drop(db);
+        assert_eq!(
+            tables(&db).await,
+            ["accounts", "personal_accounts", "site_accounts", "tokens"]
+        );
+        db.pool().close().await;
 
         // Opening it again applies nothing new.
-        let db = ApiDb::open(&path, None).unwrap();
-        let version = db.call(|c| Ok(user_version(c))).await.unwrap();
-        assert_eq!(version as usize, MIGRATIONS.len());
+        let db = ApiDb::open(&path, None).await.unwrap();
+        let applied = sqlx::query_scalar!(r#"SELECT count(*) AS "n!: i64" FROM _sqlx_migrations"#)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(applied, i64::try_from(MIGRATOR.iter().count()).unwrap());
     }
 
-    #[test]
-    fn keeps_accounts_and_their_tokens_through_the_site_key_migration() {
-        let mut connection = Connection::open_in_memory().unwrap();
-        migrate(&mut connection, &MIGRATIONS[..1]).unwrap();
-        connection
-            .execute_batch(
-                "INSERT INTO accounts
-                     (github_id, github_login, token_hash, token_created_at, created_at,
-                      updated_at)
-                 VALUES
-                     (1, 'a', zeroblob(32), '2026-01-01T00:00:00Z', '2025-01-01T00:00:00Z',
-                      '2026-01-01T00:00:00Z'),
-                     (2, 'b', NULL, NULL, '2025-01-01T00:00:00Z', '2025-01-01T00:00:00Z')",
-            )
-            .unwrap();
-        migrate(&mut connection, MIGRATIONS).unwrap();
-        let rows: Vec<(i64, String, Option<String>, i64, i64)> = connection
-            .prepare(
-                "SELECT github_id, kind, token_source, rate_burst, rate_per_second
-                 FROM accounts ORDER BY id",
-            )
-            .unwrap()
-            .query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                ))
-            })
-            .unwrap()
-            .collect::<Result<_, _>>()
-            .unwrap();
-        assert_eq!(
-            rows,
-            [
-                (1, "personal".to_owned(), Some("v2".to_owned()), 1000, 20),
-                (2, "personal".to_owned(), None, 1000, 20),
-            ]
-        );
-        // A site account has an origin and no GitHub user, and a personal
-        // one the reverse.
-        for insert in [
-            "INSERT INTO accounts (kind, created_at, updated_at) VALUES ('site', '', '')",
-            "INSERT INTO accounts (kind, github_id, allowed_origin, created_at, updated_at)
-             VALUES ('personal', 3, 'https://madgrades.com', '', '')",
-            "INSERT INTO accounts (github_id, token_hash, created_at, updated_at)
-             VALUES (3, randomblob(32), '', '')",
-        ] {
-            assert!(connection.execute_batch(insert).is_err(), "{insert}");
-        }
-    }
-
-    #[test]
-    fn applies_only_new_migrations() {
-        let mut connection = Connection::open_in_memory().unwrap();
-        migrate(&mut connection, &["CREATE TABLE a (x INTEGER)"]).unwrap();
-        assert_eq!(user_version(&connection), 1);
-
-        // Migration 1 would fail if it ran again, since `a` exists.
-        migrate(
-            &mut connection,
-            &["CREATE TABLE a (x INTEGER)", "CREATE TABLE b (y INTEGER)"],
-        )
+    #[tokio::test]
+    async fn checks_accounts_in_the_schema() {
+        let db = ApiDb::open(Path::new(":memory:"), None).await.unwrap();
+        let now = "'2026-01-01T00:00:00Z'";
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO accounts VALUES (1, 'personal', 1000, 20, {now}, {now}),
+                                          (2, 'site', 200, 5, {now}, {now});
+             INSERT INTO personal_accounts VALUES (1, 'personal', 7, 'bucky', NULL, NULL);
+             INSERT INTO site_accounts VALUES (2, 'site', 'https://madgrades.com');
+             INSERT INTO tokens VALUES (1, zeroblob(32), 'v2', {now});"
+        )))
+        .execute(db.pool())
+        .await
         .unwrap();
-        assert_eq!(user_version(&connection), 2);
-        assert_eq!(tables(&connection), ["a", "b"]);
-    }
-
-    #[test]
-    fn rolls_back_a_failed_migration() {
-        let mut connection = Connection::open_in_memory().unwrap();
-        let error = migrate(
-            &mut connection,
-            &[
-                "CREATE TABLE a (x INTEGER)",
-                "CREATE TABLE b (y INTEGER); NOT SQL",
-            ],
+        for invalid in [
+            // An unknown kind, a limit of 0 or one past a u32, and a time in
+            // another form.
+            format!("INSERT INTO accounts VALUES (3, 'robot', 1, 1, {now}, {now})"),
+            format!("INSERT INTO accounts VALUES (3, 'site', 0, 1, {now}, {now})"),
+            format!("INSERT INTO accounts VALUES (3, 'site', 1, 4294967296, {now}, {now})"),
+            "INSERT INTO accounts VALUES (3, 'site', 1, 1, '2026-01-01', '2026-01-01')".to_owned(),
+            // A site account's details for a personal account, and the
+            // reverse.
+            "INSERT INTO site_accounts VALUES (1, 'site', 'https://example.com')".to_owned(),
+            "INSERT INTO site_accounts VALUES (1, 'personal', 'https://example.com')".to_owned(),
+            "INSERT INTO personal_accounts VALUES (2, 'personal', 8, 'x', NULL, NULL)".to_owned(),
+            // Details for no account, an origin that isn't one, an empty
+            // login, a second account for a GitHub user.
+            "INSERT INTO personal_accounts VALUES (9, 'personal', 8, 'x', NULL, NULL)".to_owned(),
+            "UPDATE site_accounts SET allowed_origin = 'madgrades.com'".to_owned(),
+            "UPDATE personal_accounts SET github_login = ''".to_owned(),
+            "INSERT INTO personal_accounts VALUES (2, 'personal', 7, NULL, NULL, NULL)".to_owned(),
+            // A hash of the wrong length, the same hash twice, an unknown
+            // source, a token for no account.
+            format!("INSERT INTO tokens VALUES (2, zeroblob(31), 'v2', {now})"),
+            format!("INSERT INTO tokens VALUES (2, zeroblob(32), 'v2', {now})"),
+            format!("INSERT INTO tokens VALUES (2, randomblob(32), 'v3', {now})"),
+            format!("INSERT INTO tokens VALUES (9, randomblob(32), 'v2', {now})"),
+        ] {
+            let result = sqlx::raw_sql(sqlx::AssertSqlSafe(invalid.clone()))
+                .execute(db.pool())
+                .await;
+            assert!(result.is_err(), "{invalid}");
+        }
+        // Deleting an account deletes its details and token.
+        sqlx::query!("DELETE FROM accounts WHERE id = 1")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let left = sqlx::query_scalar!(
+            r#"SELECT (SELECT count(*) FROM personal_accounts)
+                    + (SELECT count(*) FROM tokens) AS "n!: i64""#
         )
-        .unwrap_err();
-        assert!(matches!(error, Error::Sqlite(_)), "{error}");
-        assert!(error.source().is_some());
-        assert_eq!(user_version(&connection), 1);
-        assert_eq!(tables(&connection), ["a"]);
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(left, 0);
     }
 
-    #[test]
-    fn rejects_a_newer_database() {
+    #[tokio::test]
+    async fn rejects_a_newer_database() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("api.sqlite");
-        Connection::open(&path)
-            .unwrap()
-            .pragma_update(
-                None,
-                "user_version",
-                u32::try_from(MIGRATIONS.len()).unwrap() + 1,
-            )
-            .unwrap();
-        let error = ApiDb::open(&path, None).unwrap_err();
+        let db = ApiDb::open(&path, None).await.unwrap();
+        sqlx::query!(
+            "INSERT INTO _sqlx_migrations
+                 (version, description, success, checksum, execution_time)
+             VALUES (9999, 'from the future', TRUE, x'00', 0)"
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        db.pool().close().await;
+        let error = ApiDb::open(&path, None).await.unwrap_err();
         assert_eq!(
             error.to_string(),
-            format!(
-                "api.sqlite is at migration {}, but this server only knows {}",
-                MIGRATIONS.len() + 1,
-                MIGRATIONS.len()
-            )
+            "api.sqlite has migration 9999, which this server doesn't know, so it's from a \
+             newer one"
         );
-        assert!(error.source().is_none());
     }
 
-    #[test]
-    fn fails_to_open_a_missing_directory() {
+    #[tokio::test]
+    async fn fails_to_open_a_missing_directory() {
         let dir = TempDir::new().unwrap();
-        let error = ApiDb::open(&dir.path().join("missing/api.sqlite"), None).unwrap_err();
+        let error = ApiDb::open(&dir.path().join("missing/api.sqlite"), None)
+            .await
+            .unwrap_err();
         assert!(error.to_string().starts_with("api.sqlite: "), "{error}");
+        assert!(error.source().is_some());
     }
 
     #[tokio::test]
@@ -421,8 +347,10 @@ mod tests {
                 kept: 2,
             }),
         )
+        .await
         .unwrap();
-        db.call(|c| c.execute_batch("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (42)"))
+        sqlx::raw_sql("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (42)")
+            .execute(db.pool())
             .await
             .unwrap();
         // Not a backup, so it's left alone.
@@ -445,16 +373,19 @@ mod tests {
             .collect();
         assert_eq!(names, [&kept[..], &["notes.txt".to_owned()]].concat());
 
-        let backup = Connection::open(&paths[2]).unwrap();
-        let x: i64 = backup
-            .query_row("SELECT x FROM t", [], |row| row.get(0))
+        let backup = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&paths[2]))
+            .await
+            .unwrap();
+        let x: i64 = sqlx::query_scalar("SELECT x FROM t")
+            .fetch_one(&backup)
+            .await
             .unwrap();
         assert_eq!(x, 42);
     }
 
     #[tokio::test]
     async fn backs_up_nothing_when_off() {
-        let db = ApiDb::open(Path::new(":memory:"), None).unwrap();
+        let db = ApiDb::open(Path::new(":memory:"), None).await.unwrap();
         assert!(db.back_up().await.unwrap().is_none());
         // Returns at once rather than running forever.
         db.run_backups().await;
@@ -472,11 +403,37 @@ mod tests {
                 kept: 1,
             }),
         )
+        .await
         .unwrap();
         let error = db.back_up().await.unwrap_err();
         assert!(matches!(error, Error::Io(_)), "{error}");
         assert!(error.to_string().starts_with("api.sqlite backup: "));
         assert!(error.source().is_some());
+    }
+
+    #[tokio::test]
+    async fn leaves_no_partial_backup() {
+        let dir = TempDir::new().unwrap();
+        let db = ApiDb::open(
+            Path::new(":memory:"),
+            Some(Backups {
+                dir: dir.path().to_owned(),
+                kept: 1,
+            }),
+        )
+        .await
+        .unwrap();
+        // A transaction that's open makes VACUUM fail.
+        let mut transaction = db.pool().begin().await.unwrap();
+        let error = sqlx::query!("VACUUM INTO 'x'")
+            .execute(&mut *transaction)
+            .await
+            .unwrap_err();
+        drop(transaction);
+        assert!(error.to_string().contains("VACUUM"), "{error}");
+        let error = db.vacuum_into(dir.path()).await.unwrap_err();
+        assert!(matches!(error, Error::Sqlite(_)), "{error}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[tokio::test]
@@ -489,10 +446,11 @@ mod tests {
                 kept: 10,
             }),
         )
+        .await
         .unwrap();
         let task = tokio::spawn(db.run_backups());
         // Counts whole backups, since a backup in progress also has a
-        // partial file and its journal.
+        // partial file.
         let count = || {
             fs::read_dir(dir.path())
                 .unwrap()
@@ -511,17 +469,5 @@ mod tests {
         }
         task.abort();
         assert_eq!(count(), 1);
-    }
-
-    #[tokio::test]
-    async fn reports_a_panic() {
-        let db = ApiDb::open(Path::new(":memory:"), None).unwrap();
-        let error = db
-            .call(|_| -> rusqlite::Result<()> { panic!("on purpose") })
-            .await
-            .unwrap_err();
-        assert_eq!(error.to_string(), "api.sqlite: a database task panicked");
-        // The connection still works.
-        db.call(|c| c.execute_batch("SELECT 1")).await.unwrap();
     }
 }

@@ -110,7 +110,7 @@ mod tests {
             api_db: ":memory:".into(),
             ..Config::from_vars(|_| None).unwrap()
         };
-        let state = AppState::new(&config).unwrap();
+        let state = AppState::new(&config).await.unwrap();
         let token = state.accounts().create_test_token().await.unwrap();
         let app = crate::app(state);
         let mut statuses = Vec::new();

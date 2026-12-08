@@ -70,7 +70,7 @@ async fn server(v1_url: Option<String>) -> SocketAddr {
     .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let state = AppState::new(&config).unwrap();
+    let state = AppState::new(&config).await.unwrap();
     tokio::spawn(madgrades_api::serve(
         listener,
         state,

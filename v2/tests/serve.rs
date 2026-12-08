@@ -38,7 +38,7 @@ async fn serves_until_shutdown() {
     let (shutdown, shutdown_received) = oneshot::channel::<()>();
     let server = tokio::spawn(madgrades_api::serve(
         listener,
-        AppState::new(&config).unwrap(),
+        AppState::new(&config).await.unwrap(),
         async {
             let _ = shutdown_received.await;
         },

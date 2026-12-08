@@ -25,9 +25,9 @@ prost = "0.14.6"
 prost-reflect = "0.16.5"
 pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["http2", "json", "rustls", "stream"] }
-rusqlite = { version = "0.43.0", features = ["bundled", "backup", "functions"] }
 serde = { version = "1.0.229", features = ["derive"] }
 sha2 = "0.10.9"
+sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite-bundled"] }
 subtle = "2.6.1"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
@@ -51,12 +51,19 @@ tokio = { version = "1.54.1", features = ["io-util", "test-util"] }
 tokio-stream = "0.1.19"
 tower = { version = "0.5.3", features = ["util"] }
 
-[lints.rust]
+[lints]
+workspace = true
+
+[workspace]
+# Repo tooling, run with `cargo xtask`.
+members = ["xtask"]
+
+[workspace.lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
 unused_must_use = "deny"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 # Pedantic lints that are mostly noise in an internal crate.

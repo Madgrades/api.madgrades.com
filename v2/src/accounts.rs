@@ -25,7 +25,7 @@ use self::github::GitHub;
 pub(crate) use self::pages::error_page;
 pub use self::{
     auth::{PROTECTED_PREFIXES, PUBLIC_PREFIXES, needs_token, require_token},
-    store::{Account, AccountId, Caller, GitHubUser, Kind, Limit},
+    store::{Account, AccountId, Caller, GitHubUser, Kind, Limit, TokenSource},
     token::Token,
 };
 use crate::{
@@ -49,8 +49,8 @@ impl Accounts {
     ///
     /// Returns an error if `api.sqlite` can't be opened or migrated, or the
     /// HTTP client for GitHub can't be made.
-    pub fn new(config: &Config) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let db = ApiDb::open(&config.api_db, config.backups.clone())?;
+    pub async fn new(config: &Config) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        let db = ApiDb::open(&config.api_db, config.backups.clone()).await?;
         Self::with_db(db, config)
     }
 
@@ -91,8 +91,8 @@ impl Accounts {
     /// # Errors
     ///
     /// Returns an error if the database can't be opened.
-    pub fn in_memory(config: &Config) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        Self::with_db(ApiDb::open(Path::new(":memory:"), None)?, config)
+    pub async fn in_memory(config: &Config) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        Self::with_db(ApiDb::open(Path::new(":memory:"), None).await?, config)
     }
 
     /// The database the accounts are in.
@@ -107,7 +107,7 @@ impl Accounts {
     ///
     /// Returns an error if the database fails.
     pub async fn upsert(&self, user: GitHubUser) -> Result<AccountId, api_db::Error> {
-        self.db.call(move |c| store::upsert(c, &user)).await
+        Ok(store::upsert(self.db.pool(), &user).await?)
     }
 
     /// The account with an ID, if it exists.
@@ -116,7 +116,7 @@ impl Accounts {
     ///
     /// Returns an error if the database fails.
     pub async fn get(&self, id: AccountId) -> Result<Option<Account>, api_db::Error> {
-        self.db.call(move |c| store::get(c, id)).await
+        Ok(store::get(self.db.pool(), id).await?)
     }
 
     /// Gives an account a new token, replacing its old one. Returns `false`
@@ -126,10 +126,8 @@ impl Accounts {
     ///
     /// Returns an error if the database fails.
     pub async fn replace_token(&self, id: AccountId, token: &Token) -> Result<bool, api_db::Error> {
-        let hash = token.hash();
-        self.db
-            .call(move |c| store::replace_token_hash(c, id, &hash))
-            .await
+        let mut connection = self.db.pool().acquire().await?;
+        Ok(store::replace_token(&mut connection, id, &token.hash()).await?)
     }
 
     /// The account a token belongs to, if any. A token made on v2 or
@@ -139,8 +137,7 @@ impl Accounts {
     ///
     /// Returns an error if the database fails.
     pub async fn authenticate(&self, token: &str) -> Result<Option<Caller>, api_db::Error> {
-        let hash = token::hash(token);
-        self.db.call(move |c| store::find_by_hash(c, &hash)).await
+        Ok(store::find_by_hash(self.db.pool(), &token::hash(token)).await?)
     }
 
     /// A new account with a new token, for tests of routes that need one.

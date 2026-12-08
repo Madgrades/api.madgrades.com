@@ -65,7 +65,7 @@ pub async fn require_token(
     match state.accounts.authenticate(token).await {
         Ok(Some(caller)) => {
             if let Kind::Site { origin } = &caller.kind
-                && !origin_matches(&headers, origin)
+                && !origin_matches(&headers, origin.as_str())
             {
                 let message = format!("The site key works only from {origin}.");
                 return grpc_error(&headers, Code::PermissionDenied, &message);

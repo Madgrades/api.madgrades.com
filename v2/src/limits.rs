@@ -15,7 +15,6 @@ use std::{
     collections::HashMap,
     fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    num::NonZeroU32,
     sync::{Arc, Mutex, PoisonError, RwLock},
     time::Duration,
 };
@@ -159,9 +158,7 @@ impl<C: Clock + Clone> Limits<C> {
             .write()
             .unwrap_or_else(PoisonError::into_inner);
         let limiter = limiters.entry(limit).or_insert_with(|| {
-            let quota =
-                Quota::per_second(NonZeroU32::new(limit.per_second).unwrap_or(NonZeroU32::MIN))
-                    .allow_burst(NonZeroU32::new(limit.burst).unwrap_or(NonZeroU32::MIN));
+            let quota = Quota::per_second(limit.per_second).allow_burst(limit.burst);
             Arc::new(RateLimiter::new(
                 quota,
                 DefaultKeyedStateStore::default(),
@@ -330,15 +327,21 @@ fn retry_after(wait: Duration) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU32;
+
     use governor::clock::FakeRelativeClock;
 
     use super::*;
+    use crate::accounts::site_key::Origin;
 
     fn personal(id: i64, burst: u32, per_second: u32) -> Caller {
         Caller {
             account: AccountId(id),
             kind: Kind::Personal,
-            limit: Limit { burst, per_second },
+            limit: Limit {
+                burst: NonZeroU32::new(burst).unwrap(),
+                per_second: NonZeroU32::new(per_second).unwrap(),
+            },
         }
     }
 
@@ -346,7 +349,7 @@ mod tests {
         Caller {
             account: AccountId(id),
             kind: Kind::Site {
-                origin: "https://madgrades.com".to_owned(),
+                origin: Origin::parse("https://madgrades.com").unwrap(),
             },
             limit: Limit::SITE,
         }

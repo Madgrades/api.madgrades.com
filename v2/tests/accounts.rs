@@ -137,9 +137,9 @@ struct Page {
 }
 
 impl Browser {
-    fn new(config: &Config) -> Self {
+    async fn new(config: &Config) -> Self {
         Self {
-            state: AppState::new(config).unwrap(),
+            state: AppState::new(config).await.unwrap(),
             cookies: HashMap::new(),
         }
     }
@@ -249,7 +249,7 @@ async fn api_status(browser: &mut Browser, token: Option<&str>) -> String {
 
 #[tokio::test]
 async fn grpc_services_need_a_valid_token() {
-    let mut browser = Browser::new(&config(None));
+    let mut browser = Browser::new(&config(None)).await;
 
     let page = grpc_call(&mut browser, SEARCH_COURSES, None).await;
     assert_eq!(page.status, StatusCode::OK);
@@ -288,7 +288,7 @@ async fn grpc_services_need_a_valid_token() {
 
 #[tokio::test]
 async fn version_and_reflection_need_no_token() {
-    let mut browser = Browser::new(&config(None));
+    let mut browser = Browser::new(&config(None)).await;
     for path in [
         "/madgrades.v2.VersionService/GetVersion",
         "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
@@ -300,7 +300,7 @@ async fn version_and_reflection_need_no_token() {
 
 #[tokio::test]
 async fn public_routes_need_no_token() {
-    let mut browser = Browser::new(&config(None));
+    let mut browser = Browser::new(&config(None)).await;
     assert_eq!(browser.get("/").await.status, StatusCode::OK);
     assert_eq!(browser.get("/docs").await.status, StatusCode::OK);
     // Paths outside the services aren't checked.
@@ -309,7 +309,7 @@ async fn public_routes_need_no_token() {
 
 #[tokio::test]
 async fn a_new_token_replaces_the_old_one() {
-    let mut browser = Browser::new(&config(None));
+    let mut browser = Browser::new(&config(None)).await;
     let accounts = browser.state.accounts().clone();
     let id = accounts
         .upsert(GitHubUser {
@@ -331,7 +331,7 @@ async fn a_new_token_replaces_the_old_one() {
 #[tokio::test]
 async fn landing_page_explains_the_api() {
     let mock = MockGitHub::default();
-    let mut browser = Browser::new(&config(Some(mock.start().await)));
+    let mut browser = Browser::new(&config(Some(mock.start().await))).await;
     let page = browser.get("/").await;
     assert_eq!(page.status, StatusCode::OK);
     assert_eq!(
@@ -361,7 +361,7 @@ async fn landing_page_explains_the_api() {
 
 #[tokio::test]
 async fn landing_page_says_when_sign_in_is_off() {
-    let mut browser = Browser::new(&config(None));
+    let mut browser = Browser::new(&config(None)).await;
     let page = browser.get("/").await;
     assert!(page.body.contains("Sign-in isn't set up on this server"));
     assert!(!page.body.contains("Sign in with GitHub"));
@@ -376,7 +376,7 @@ async fn landing_page_says_when_sign_in_is_off() {
 #[tokio::test]
 async fn signs_in_and_makes_tokens() {
     let mock = MockGitHub::default();
-    let mut browser = Browser::new(&config(Some(mock.start().await)));
+    let mut browser = Browser::new(&config(Some(mock.start().await))).await;
 
     let page = sign_in(&mut browser, &mock).await;
     assert_eq!(page.status, StatusCode::SEE_OTHER, "{}", page.body);
@@ -450,7 +450,7 @@ async fn signs_in_and_makes_tokens() {
 #[tokio::test]
 async fn rejects_a_token_form_from_another_site() {
     let mock = MockGitHub::default();
-    let mut browser = Browser::new(&config(Some(mock.start().await)));
+    let mut browser = Browser::new(&config(Some(mock.start().await))).await;
     sign_in(&mut browser, &mock).await;
 
     for csrf in ["", "forged"] {
@@ -472,7 +472,7 @@ async fn rejects_a_token_form_from_another_site() {
 #[tokio::test]
 async fn rejects_a_forged_session() {
     let mock = MockGitHub::default();
-    let mut browser = Browser::new(&config(Some(mock.start().await)));
+    let mut browser = Browser::new(&config(Some(mock.start().await))).await;
     browser
         .cookies
         .insert("mg_session".to_owned(), "1.0.csrf".to_owned());
@@ -483,7 +483,7 @@ async fn rejects_a_forged_session() {
 #[tokio::test]
 async fn rejects_a_mismatched_or_missing_sign_in() {
     let mock = MockGitHub::default();
-    let mut browser = Browser::new(&config(Some(mock.start().await)));
+    let mut browser = Browser::new(&config(Some(mock.start().await))).await;
 
     // No sign-in was started in this browser.
     let page = browser
@@ -520,7 +520,7 @@ async fn rejects_a_mismatched_or_missing_sign_in() {
 #[tokio::test]
 async fn reports_github_failing() {
     let mock = MockGitHub::default();
-    let mut browser = Browser::new(&config(Some(mock.start().await)));
+    let mut browser = Browser::new(&config(Some(mock.start().await))).await;
     let page = browser.get("/auth/github").await;
     let url = Url::parse(location(&page)).unwrap();
     let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
@@ -539,7 +539,7 @@ async fn reports_github_unreachable() {
     let mut github = mock.start().await;
     // Nothing listens here.
     github.api_url = Url::parse("http://127.0.0.1:1/api/").unwrap();
-    let mut browser = Browser::new(&config(Some(github)));
+    let mut browser = Browser::new(&config(Some(github))).await;
     let page = sign_in(&mut browser, &mock).await;
     assert_eq!(page.status, StatusCode::BAD_GATEWAY);
     assert!(
@@ -549,11 +549,11 @@ async fn reports_github_unreachable() {
     );
 }
 
-#[test]
-fn accounts_use_the_cookie_key() {
+#[tokio::test]
+async fn accounts_use_the_cookie_key() {
     let mut config = config(None);
     config.cookie_key = Some(Secret::new(random()));
-    assert!(Accounts::in_memory(&config).is_ok());
+    assert!(Accounts::in_memory(&config).await.is_ok());
     config.cookie_key = Some(Secret::new([1; 16]));
-    assert!(Accounts::in_memory(&config).is_err());
+    assert!(Accounts::in_memory(&config).await.is_err());
 }
