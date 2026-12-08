@@ -138,7 +138,7 @@ async fn lists_courses() {
         code_and_message(&status),
         eq((
             Code::InvalidArgument,
-            "order_by can't have \"title\"; it can have name, gpa, graded."
+            "order_by can't have \"title\"; it can have name, gpa, graded, number."
         ))
     );
     let status = list(ListCoursesRequest {
@@ -160,6 +160,7 @@ async fn searches_courses() {
             query: query.to_owned(),
             page_size,
             page_token: page_token.to_owned(),
+            ..SearchCoursesRequest::default()
         };
         client.search_courses(server.request(request)).await
     };
@@ -173,6 +174,7 @@ async fn searches_courses() {
 
     let all = search("math", 0, "").await.unwrap().into_inner();
     expect_that!(all.courses, len(eq(3)));
+    expect_that!(all.total_size, eq(3));
     let first = search("math", 2, "").await.unwrap().into_inner();
     let second = search("math", 2, &first.next_page_token)
         .await
@@ -189,6 +191,51 @@ async fn searches_courses() {
     );
     let status = search("math", 0, "x").await.unwrap_err();
     expect_that!(status.code(), eq(Code::InvalidArgument));
+}
+
+#[gtest]
+#[tokio::test]
+async fn searches_courses_filtered_and_by_number() {
+    let server = Server::start().await;
+    let mut client = client(&server).await;
+    let request = SearchCoursesRequest {
+        query: "cs".to_owned(),
+        page_size: 1,
+        filter: r#"instructors:"instructors/0006188083""#.to_owned(),
+        order_by: "number desc".to_owned(),
+        ..SearchCoursesRequest::default()
+    };
+    let found = client
+        .search_courses(server.request(request))
+        .await
+        .unwrap()
+        .into_inner();
+    let numbers: Vec<_> = found.courses.iter().map(|c| c.number.as_str()).collect();
+    assert_eq!(numbers, ["540"]);
+    expect_that!(found.total_size, eq(2));
+    expect_that!(found.next_page_token, not(eq("")));
+
+    for (filter, order_by, message) in [
+        ("title = x", "", "filter can't have \"title\""),
+        (
+            "",
+            "gpa",
+            "order_by can't have \"gpa\"; it can have number.",
+        ),
+    ] {
+        let request = SearchCoursesRequest {
+            query: "cs".to_owned(),
+            filter: filter.to_owned(),
+            order_by: order_by.to_owned(),
+            ..SearchCoursesRequest::default()
+        };
+        let status = client
+            .search_courses(server.request(request))
+            .await
+            .unwrap_err();
+        expect_that!(status.code(), eq(Code::InvalidArgument));
+        expect_that!(status.message(), contains_substring(message));
+    }
 }
 
 #[gtest]

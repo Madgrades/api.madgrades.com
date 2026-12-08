@@ -253,6 +253,12 @@ fn initials(name: &str) -> String {
 }
 
 /// `query`, which the case's queries all are.
+/// Courses that match `query`, as the ranking tests search them: their IDs,
+/// best first.
+async fn courses(db: &Database, query: &Query, limit: usize) -> crate::data::Result<Vec<String>> {
+    search(db, &COURSES, query, true, limit).await
+}
+
 fn query(query: &str) -> Query {
     Query::parse(query).unwrap()
 }
@@ -411,6 +417,38 @@ fn ranks_courses_that_match_every_word_first() {
 }
 
 #[test]
+fn matches_a_half_typed_last_word_as_a_prefix() {
+    let search = Input::default()
+        .offerings(&[
+            "1222,266,577,1,Algorithms,266-577,",
+            "1222,266,571,1,Security,266-571,",
+            "1222,266,300,1,Programming II,266-300,",
+            "1222,600,222,1,Calculus 2,600-222,",
+            "1222,600,340,1,Linear Algebra,600-340,",
+            "1222,448,575,1,Rome,448-575,",
+            "1222,448,201,1,Ma Rainey,448-201,",
+        ])
+        .search();
+
+    // "sc" is half of "sci", not Computer Sciences' initials "cs".
+    assert_eq!(
+        sorted(search.courses("comp sc")),
+        ["266-300", "266-571", "266-577"]
+    );
+    // COMP SCI's 57x courses first.
+    let found = search.courses("comp sci 57");
+    assert_eq!(sorted(found[..2].to_vec()), ["266-571", "266-577"]);
+    // "2" is the start of a number; "ma", not last, is a whole word. The
+    // course with both comes first, then those that match either as a whole
+    // word: a half-typed word only narrows the other words' matches.
+    let found = search.courses("ma 2");
+    assert_eq!(found[0], "448-201");
+    assert_eq!(sorted(found[1..].to_vec()), ["266-300", "600-222"]);
+    // A short word that isn't last is still a whole word.
+    assert_eq!(search.courses("cs 577")[0], "266-577");
+}
+
+#[test]
 fn corrects_typos_when_a_query_finds_few_results() {
     let search = Input::default()
         .offerings(&["1222,600,221,1,Calculus,600-221,"])
@@ -509,6 +547,28 @@ async fn searches_the_fixture() {
     assert_eq!(instructors.len(), 0);
 }
 
+#[gtest]
+#[tokio::test]
+async fn ranks_a_course_search_as_the_ranking_tests_do() {
+    // The site's course search runs in its own SQL, to filter and count, so
+    // it must rank as the search these tests check does.
+    let db = crate::data::testing::database().await;
+    for text in ["cs 300", "math", "intro", "calculus 2", "programing"] {
+        let request = CourseSearchRequest::parse(text, 0, "", "", "").unwrap();
+        let page = crate::data::queries::courses::search(&db, &request)
+            .await
+            .unwrap();
+        let found: Vec<String> = page.items.into_iter().map(|c| c.id).collect();
+        let ranked = courses(&db, &query(text), 20).await.unwrap();
+        expect_that!(found, eq(&ranked), "{text}");
+        expect_that!(
+            page.total_size,
+            some(eq(i64::try_from(ranked.len()).unwrap())),
+            "{text}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn finds_a_course_by_its_full_title_or_its_report_title() {
     // COMP SCI 540's report title is "Intro-Artificl Intelligence" and its
@@ -578,11 +638,20 @@ fn merges_repeated_words() {
     let repeated = Query::parse("Calc calc CALC 2 calc2").unwrap();
     expect_that!(
         repeated,
-        eq(&Query(vec!["calc".to_owned(), "2".to_owned()]))
+        eq(&Query {
+            words: vec!["calc".to_owned(), "2".to_owned()],
+            last: 1,
+        })
     );
     // So a long repeated query is one word, not twenty.
     let many = "math ".repeat(20);
-    expect_that!(Query::parse(&many), ok(eq(&Query(vec!["math".to_owned()]))));
+    expect_that!(
+        Query::parse(&many),
+        ok(eq(&Query {
+            words: vec!["math".to_owned()],
+            last: 0,
+        }))
+    );
 }
 
 #[gtest]

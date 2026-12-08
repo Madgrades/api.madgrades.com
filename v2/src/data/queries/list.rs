@@ -1,7 +1,8 @@
 //! What List methods share: paging with `page_size` and `page_token`, sorting
 //! with `order_by` ([AIP-132](https://aip.dev/132)), and a `filter` in a small
 //! subset of [AIP-160](https://aip.dev/160): restrictions joined by `AND`, each
-//! a field, `=`, `:` (has) or `>=`, and a value.
+//! a field, `=`, `:` (has) or `>=`, and a value, or a parenthesized group of
+//! one field's restrictions joined by `OR`.
 
 pub(crate) mod page_token;
 
@@ -16,9 +17,10 @@ pub const DEFAULT_PAGE_SIZE: usize = 50;
 /// The largest page size. Larger requests get pages this size.
 pub const MAX_PAGE_SIZE: usize = 100;
 
-/// The most restrictions a filter can have. Each can add a subquery, and no
-/// page needs more than a few, so this bounds a filter's cost.
-pub const MAX_RESTRICTIONS: usize = 5;
+/// The most restrictions a filter can have, counting each of a group's. Each
+/// can add a subquery, and no page needs more than a few fields with a few
+/// values each, so this bounds a filter's cost.
+pub const MAX_RESTRICTIONS: usize = 10;
 
 /// A List method's request, parsed from its wire fields by
 /// [`ListRequest::parse`]. Its filter's and order's field names are checked
@@ -68,11 +70,28 @@ impl ListRequest {
         filter: &str,
     ) -> Result<Self> {
         let key = list_key(parent, order_by, filter);
+        let paging = Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?;
+        Self::with_paging(paging, order_by, filter)
+    }
+
+    /// Parses `order_by` and `filter` as [`ListRequest::parse`] does, for a
+    /// request that's paged by `paging`, such as a search's.
+    pub(crate) fn with_paging(paging: Paging, order_by: &str, filter: &str) -> Result<Self> {
         Ok(Self {
-            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?,
+            paging,
             order_by: parse_order_by(order_by)?,
             filter: parse_filter(filter)?,
         })
+    }
+
+    /// Whether the request has a `filter`.
+    pub(crate) fn is_filtered(&self) -> bool {
+        !self.filter.is_empty()
+    }
+
+    /// Whether the request has an `order_by`.
+    pub(crate) fn is_ordered(&self) -> bool {
+        !self.order_by.is_empty()
     }
 }
 
@@ -95,12 +114,13 @@ enum Direction {
     Descending,
 }
 
-/// One of a filter's restrictions: a field, an operator and a value.
+/// One of a filter's restrictions: a field, an operator and a value, or the
+/// values a group joins by `OR`, any of which matches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Restriction {
     field: String,
     op: Op,
-    value: String,
+    values: Vec<String>,
 }
 
 /// A page of a List or Search method's items.
@@ -192,6 +212,11 @@ pub(crate) fn resource_id(collection: &'static str, value: &str) -> Option<Strin
 /// A filter value that's a subject's resource name, as its code.
 pub(crate) fn subject(value: &str) -> Option<Value> {
     resource_id("subjects", value).map(Value::Text)
+}
+
+/// A filter value that's an instructor's resource name, as their ID.
+pub(crate) fn instructor(value: &str) -> Option<Value> {
+    resource_id("instructors", value).map(Value::Text)
 }
 
 /// A filter value that's a term's resource name, as its code.
@@ -287,10 +312,13 @@ impl Paging {
     }
 }
 
-/// A list's query: its `WHERE` conditions with their values, its `ORDER BY`
-/// clause, and the page it asks for.
+/// A list's query: its `WHERE` conditions, each with the values any of which
+/// matches, its `ORDER BY` clause, and the page it asks for.
+#[derive(Clone)]
 pub(crate) struct Plan {
-    conditions: Vec<(&'static str, Value)>,
+    conditions: Vec<(&'static str, Vec<Value>)>,
+    first: Option<(&'static str, Value)>,
+    count_select: Option<&'static str>,
     order: String,
     paging: Paging,
 }
@@ -314,10 +342,12 @@ impl Plan {
         };
         let mut plan = Self {
             conditions: Vec::new(),
+            first: None,
+            count_select: None,
             order: order_sql(order_by, order, id)?,
             paging: request.paging,
         };
-        for Restriction { field, op, value } in &request.filter {
+        for Restriction { field, op, values } in &request.filter {
             let name = field;
             let field = filters.iter().find(|f| f.name == name).ok_or_else(|| {
                 invalid(format!(
@@ -332,16 +362,35 @@ impl Plan {
                     op.symbol()
                 )));
             }
-            let value = (field.parse)(value)
-                .ok_or_else(|| invalid(format!("filter's {name} can't be {value:?}.")))?;
-            plan = plan.and(field.condition, value);
+            let values = values
+                .iter()
+                .map(|value| {
+                    (field.parse)(value)
+                        .ok_or_else(|| invalid(format!("filter's {name} can't be {value:?}.")))
+                })
+                .collect::<Result<_>>()?;
+            plan.conditions.push((field.condition, values));
         }
         Ok(plan)
     }
 
     /// Adds a condition with one `?` where `value` is bound.
     pub fn and(mut self, condition: &'static str, value: impl Into<Value>) -> Self {
-        self.conditions.push((condition, value.into()));
+        self.conditions.push((condition, vec![value.into()]));
+        self
+    }
+
+    /// Sorts the rows that meet `condition`, with one `?` where `value` is
+    /// bound, before the others, each group in the plan's order.
+    pub fn first(mut self, condition: &'static str, value: impl Into<Value>) -> Self {
+        self.first = Some((condition, value.into()));
+        self
+    }
+
+    /// Counts the matching rows with `select` in place of the page's, one
+    /// that reads less but matches the same rows under the plan's conditions.
+    pub fn counting_from(mut self, select: &'static str) -> Self {
+        self.count_select = Some(select);
         self
     }
 
@@ -349,12 +398,12 @@ impl Plan {
     /// `LIMIT` and `OFFSET`, reading each row as a `T`, and counts the rows
     /// that match. The SQL is `select`, the plan's conditions and its order,
     /// all fixed strings; every value from the request is a bound parameter.
-    pub async fn page<T>(self, db: &Database, select: &'static str) -> Result<Page<T>>
+    pub async fn page<T>(&self, db: &Database, select: &'static str) -> Result<Page<T>>
     where
         T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
     {
         let mut count = QueryBuilder::<Sqlite>::new("SELECT count(*) FROM (");
-        count.push(select);
+        count.push(self.count_select.unwrap_or(select));
         self.push_where(&mut count);
         count.push(")");
         let total_size: i64 = count.build_query_scalar().fetch_one(db.pool()).await?;
@@ -363,8 +412,14 @@ impl Plan {
         let mut query = QueryBuilder::<Sqlite>::new(select);
         self.push_where(&mut query);
         // One more than the page shows whether there's a next page.
+        query.push(" ORDER BY ");
+        if let Some((condition, value)) = &self.first {
+            let (before, after) = condition.split_once('?').unwrap_or((condition, ""));
+            query.push("(").push(before);
+            push_value(&mut query, value);
+            query.push(after).push(") DESC, ");
+        }
         query
-            .push(" ORDER BY ")
             .push(&self.order)
             .push(" LIMIT ")
             .push_bind(to_i64(limit.saturating_add(1)))
@@ -378,19 +433,30 @@ impl Plan {
     }
 
     /// Adds the conditions to `query` as a `WHERE` clause, binding each
-    /// value where its condition has `?`.
+    /// value where its condition has `?`, and joining a condition's values
+    /// by `OR`.
     fn push_where(&self, query: &mut QueryBuilder<Sqlite>) {
-        for (i, (condition, value)) in self.conditions.iter().enumerate() {
-            query.push(if i == 0 { " WHERE " } else { " AND " });
+        for (i, (condition, values)) in self.conditions.iter().enumerate() {
+            query.push(if i == 0 { " WHERE (" } else { " AND (" });
             let (before, after) = condition.split_once('?').unwrap_or((condition, ""));
-            query.push(before);
-            match value {
-                Value::Text(text) => query.push_bind(text.clone()),
-                Value::Integer(integer) => query.push_bind(*integer),
-            };
-            query.push(after);
+            for (j, value) in values.iter().enumerate() {
+                if j > 0 {
+                    query.push(" OR ");
+                }
+                query.push(before);
+                push_value(query, value);
+                query.push(after);
+            }
+            query.push(")");
         }
     }
+}
+
+fn push_value(query: &mut QueryBuilder<Sqlite>, value: &Value) {
+    match value {
+        Value::Text(text) => query.push_bind(text.clone()),
+        Value::Integer(integer) => query.push_bind(*integer),
+    };
 }
 
 fn to_i64(n: usize) -> i64 {
@@ -459,62 +525,107 @@ fn order_sql(order_by: &[OrderTerm], fields: &[(&str, &str)], id: &str) -> Resul
 }
 
 /// A filter's restrictions: at most [`MAX_RESTRICTIONS`], each on a
-/// different field.
+/// different field, or a parenthesized group of one field's restrictions
+/// joined by `OR`, such as `(subjects:"subjects/266" OR subjects:"subjects/600")`.
 fn parse_filter(filter: &str) -> Result<Vec<Restriction>> {
-    let mut restrictions = Vec::new();
+    let mut restrictions: Vec<Restriction> = Vec::new();
+    let mut count = 0;
     let mut rest = filter.trim();
     while !rest.is_empty() {
         if !restrictions.is_empty() {
-            rest = rest
-                .strip_prefix("AND")
-                .filter(|r| r.starts_with(char::is_whitespace))
-                .ok_or_else(|| invalid("filter's restrictions must be joined by AND."))?
-                .trim_start();
+            rest = strip_word(rest, "AND")
+                .ok_or_else(|| invalid("filter's restrictions must be joined by AND."))?;
         }
-        let end = rest
-            .find(|c: char| matches!(c, '=' | ':' | '>') || c.is_whitespace())
-            .unwrap_or(rest.len());
-        let (name, after) = rest.split_at(end);
-        if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
-            return Err(invalid(format!(
-                "filter has {rest:?} where a field should be."
-            )));
-        }
-        let after = after.trim_start();
-        let Some((op, after)) = [Op::Equals, Op::Has, Op::AtLeast]
-            .into_iter()
-            .find_map(|op| after.strip_prefix(op.symbol()).map(|after| (op, after)))
-        else {
-            return Err(invalid(format!(
-                "filter's {name} needs =, : or >= and a value."
-            )));
+        let (restriction, after) = match rest.strip_prefix('(') {
+            Some(group) => parse_group(group)?,
+            None => parse_restriction(rest)?,
         };
-        let after = after.trim_start();
-        let (value, after) = if let Some(quoted) = after.strip_prefix('"') {
-            unquote(quoted)?
-        } else {
-            let end = after.find(char::is_whitespace).unwrap_or(after.len());
-            (after[..end].to_owned(), &after[end..])
-        };
-        if value.is_empty() {
-            return Err(invalid(format!("filter's {name} needs a value.")));
-        }
-        if restrictions.iter().any(|r: &Restriction| r.field == name) {
+        let name = &restriction.field;
+        if restrictions.iter().any(|r| r.field == *name) {
             return Err(invalid(format!("filter can have {name} only once.")));
         }
-        if restrictions.len() == MAX_RESTRICTIONS {
+        count += restriction.values.len();
+        if count > MAX_RESTRICTIONS {
             return Err(invalid(format!(
                 "filter can have at most {MAX_RESTRICTIONS} restrictions."
             )));
         }
-        restrictions.push(Restriction {
-            field: name.to_owned(),
-            op,
-            value,
-        });
+        restrictions.push(restriction);
         rest = after.trim_start();
     }
     Ok(restrictions)
+}
+
+/// A group's restrictions, from after its opening parenthesis, as one
+/// restriction with each of their values, and what follows the group.
+fn parse_group(group: &str) -> Result<(Restriction, &str)> {
+    let (mut joined, mut rest) = parse_restriction(group.trim_start())?;
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix(')') {
+            return Ok((joined, after));
+        }
+        rest = strip_word(rest, "OR")
+            .ok_or_else(|| invalid("filter's ( needs restrictions joined by OR, then )."))?;
+        let (next, after) = parse_restriction(rest)?;
+        if next.field != joined.field || next.op != joined.op {
+            return Err(invalid(
+                "filter's OR must join restrictions on one field, with one operator.",
+            ));
+        }
+        joined.values.extend(next.values);
+        rest = after;
+    }
+}
+
+/// `rest` after `word` and the whitespace that must follow it, or `None` if
+/// it doesn't start with them.
+fn strip_word<'a>(rest: &'a str, word: &str) -> Option<&'a str> {
+    rest.strip_prefix(word)
+        .filter(|r| r.starts_with(char::is_whitespace))
+        .map(str::trim_start)
+}
+
+/// One restriction, a field, an operator and a value, from the start of
+/// `rest`, and what follows it.
+fn parse_restriction(rest: &str) -> Result<(Restriction, &str)> {
+    let end = rest
+        .find(|c: char| matches!(c, '=' | ':' | '>') || c.is_whitespace())
+        .unwrap_or(rest.len());
+    let (name, after) = rest.split_at(end);
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_lowercase() || c == '_') {
+        return Err(invalid(format!(
+            "filter has {rest:?} where a field should be."
+        )));
+    }
+    let after = after.trim_start();
+    let Some((op, after)) = [Op::Equals, Op::Has, Op::AtLeast]
+        .into_iter()
+        .find_map(|op| after.strip_prefix(op.symbol()).map(|after| (op, after)))
+    else {
+        return Err(invalid(format!(
+            "filter's {name} needs =, : or >= and a value."
+        )));
+    };
+    let after = after.trim_start();
+    let (value, after) = if let Some(quoted) = after.strip_prefix('"') {
+        unquote(quoted)?
+    } else {
+        // A group's closing parenthesis ends an unquoted value too.
+        let end = after
+            .find(|c: char| c.is_whitespace() || c == ')')
+            .unwrap_or(after.len());
+        (after[..end].to_owned(), &after[end..])
+    };
+    if value.is_empty() {
+        return Err(invalid(format!("filter's {name} needs a value.")));
+    }
+    let restriction = Restriction {
+        field: name.to_owned(),
+        op,
+        values: vec![value],
+    };
+    Ok((restriction, after))
 }
 
 /// A quoted string's value, from after its opening quote, and what follows it.
