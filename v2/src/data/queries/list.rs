@@ -54,7 +54,8 @@ impl ListRequest {
     /// its `page_size`, with 0 for [`DEFAULT_PAGE_SIZE`] and at most
     /// [`MAX_PAGE_SIZE`], its `page_token`, the previous page's
     /// `next_page_token` for the same parent, order and filter, or empty for
-    /// the first, its `order_by`, fields to sort by such as `gpa desc, name`,
+    /// the first, its `skip`, how many items to pass over after the token's
+    /// offset, as [`Paging::new`] reads it, its `order_by`, fields to sort by such as `gpa desc, name`,
     /// or empty for the default, and its `filter`, at most
     /// [`MAX_RESTRICTIONS`] restrictions on different fields joined by `AND`,
     /// such as `subjects:"subjects/266"`.
@@ -66,11 +67,12 @@ impl ListRequest {
         parent: &str,
         page_size: i32,
         page_token: &str,
+        skip: i32,
         order_by: &str,
         filter: &str,
     ) -> Result<Self> {
         let key = list_key(parent, order_by, filter);
-        let paging = Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?;
+        let paging = Paging::new(page_size, page_token, skip, DEFAULT_PAGE_SIZE, key)?;
         Self::with_paging(paging, order_by, filter)
     }
 
@@ -254,6 +256,15 @@ pub(crate) const AVERAGE_GRADED: FilterField = FilterField {
     parse: count,
 };
 
+/// The `average_graded` order, by A to F grades per grade report on average,
+/// for a list whose query joins its resource's grade totals as `g`. Unlike
+/// the filter's, it's the exact quotient, so resources whose averages round
+/// down to the same number still sort apart; with no reports it's 0.
+pub(crate) const AVERAGE_GRADED_ORDER: (&str, &str) = (
+    "average_graded",
+    "coalesce(g.graded * 1.0 / g.grade_reports, 0)",
+);
+
 /// A filter value as text.
 #[allow(clippy::unnecessary_wraps)] // It's a `FilterField::parse`.
 pub(crate) fn text(value: &str) -> Option<Value> {
@@ -273,19 +284,38 @@ pub(crate) struct Paging {
 
 impl Paging {
     /// Reads `page_size`, with `default` for 0 and at most
-    /// [`MAX_PAGE_SIZE`], and `page_token`, which must be one made for a
-    /// request with `key`.
-    pub fn new(page_size: i32, page_token: &str, default: usize, key: RequestKey) -> Result<Self> {
+    /// [`MAX_PAGE_SIZE`], `page_token`, which must be one made for a request
+    /// with `key`, and `skip`, how many items to pass over after the token's
+    /// offset ([AIP-158](https://aip.dev/158)). Skipping lets a client jump to
+    /// a deep page in one call instead of walking every page before it. The
+    /// token's offset plus `skip` is at most [`page_token::MAX_OFFSET`].
+    pub fn new(
+        page_size: i32,
+        page_token: &str,
+        skip: i32,
+        default: usize,
+        key: RequestKey,
+    ) -> Result<Self> {
         let limit = match usize::try_from(page_size) {
             Ok(0) => default,
             Ok(size) => size.min(MAX_PAGE_SIZE),
             Err(_) => return Err(invalid("page_size can't be negative.")),
         };
-        let offset = if page_token.is_empty() {
+        let skip = usize::try_from(skip).map_err(|_| invalid("skip can't be negative."))?;
+        let start = if page_token.is_empty() {
             0
         } else {
             page_token::decode(page_token, key)?
         };
+        let offset = start
+            .checked_add(skip)
+            .filter(|&offset| offset <= page_token::MAX_OFFSET)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "skip can be at most {} past the page_token's start.",
+                    page_token::MAX_OFFSET - start
+                ))
+            })?;
         Ok(Self { limit, offset, key })
     }
 
@@ -320,6 +350,8 @@ pub(crate) struct Plan {
     first: Option<(&'static str, Value)>,
     count_select: Option<&'static str>,
     order: String,
+    id: String,
+    by_id: bool,
     paging: Paging,
 }
 
@@ -345,6 +377,8 @@ impl Plan {
             first: None,
             count_select: None,
             order: order_sql(order_by, order, id)?,
+            id: id.to_owned(),
+            by_id: true,
             paging: request.paging,
         };
         for Restriction { field, op, values } in &request.filter {
@@ -394,10 +428,20 @@ impl Plan {
         self
     }
 
-    /// Runs `select`, a query to which the plan adds its `WHERE`, `ORDER BY`,
-    /// `LIMIT` and `OFFSET`, reading each row as a `T`, and counts the rows
-    /// that match. The SQL is `select`, the plan's conditions and its order,
-    /// all fixed strings; every value from the request is a bound parameter.
+    /// Reads the page in one query, its rows with their `LIMIT` and `OFFSET`,
+    /// instead of finding the page's IDs first: for rows that are only their
+    /// IDs, and for a search, whose order ranks its matches, which only the
+    /// query that matches them can.
+    pub fn in_one_query(mut self) -> Self {
+        self.by_id = false;
+        self
+    }
+
+    /// Runs `select`, a query `SELECT columns FROM tables` to which the plan
+    /// adds its `WHERE`, `ORDER BY`, `LIMIT` and `OFFSET`, reading each row
+    /// as a `T`, and counts the rows that match. The SQL is `select`, the
+    /// plan's conditions, ID and order, all fixed strings; every value from
+    /// the request is a bound parameter.
     pub async fn page<T>(&self, db: &Database, select: &'static str) -> Result<Page<T>>
     where
         T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
@@ -408,28 +452,51 @@ impl Plan {
         count.push(")");
         let total_size: i64 = count.build_query_scalar().fetch_one(db.pool()).await?;
 
-        let Paging { limit, offset, .. } = self.paging;
         let mut query = QueryBuilder::<Sqlite>::new(select);
-        self.push_where(&mut query);
-        // One more than the page shows whether there's a next page.
-        query.push(" ORDER BY ");
-        if let Some((condition, value)) = &self.first {
-            let (before, after) = condition.split_once('?').unwrap_or((condition, ""));
-            query.push("(").push(before);
-            push_value(&mut query, value);
-            query.push(after).push(") DESC, ");
+        match select.split_once(" FROM ").filter(|_| self.by_id) {
+            // The page's IDs first, from a query that reads only what its
+            // conditions and order need, then the page's rows by ID. Reading
+            // every column of each row the OFFSET passes over made a deep
+            // page cost as much as the whole list.
+            Some((_, from)) => {
+                query.push(" WHERE ").push(&self.id).push(" IN (SELECT ");
+                query.push(&self.id).push(" FROM ").push(from);
+                self.push_page(&mut query);
+                query.push(")");
+                self.push_order(&mut query);
+            }
+            None => self.push_page(&mut query),
         }
-        query
-            .push(&self.order)
-            .push(" LIMIT ")
-            .push_bind(to_i64(limit.saturating_add(1)))
-            .push(" OFFSET ")
-            .push_bind(to_i64(offset));
         let items = query.build_query_as::<T>().fetch_all(db.pool()).await?;
         Ok(Page {
             total_size: Some(total_size),
             ..self.paging.page(items)
         })
+    }
+
+    /// Adds the plan's `WHERE`, `ORDER BY`, `LIMIT` and `OFFSET` to `query`.
+    fn push_page(&self, query: &mut QueryBuilder<Sqlite>) {
+        let Paging { limit, offset, .. } = self.paging;
+        self.push_where(query);
+        self.push_order(query);
+        // One more than the page shows whether there's a next page.
+        query
+            .push(" LIMIT ")
+            .push_bind(to_i64(limit.saturating_add(1)))
+            .push(" OFFSET ")
+            .push_bind(to_i64(offset));
+    }
+
+    /// Adds the plan's `ORDER BY` to `query`.
+    fn push_order(&self, query: &mut QueryBuilder<Sqlite>) {
+        query.push(" ORDER BY ");
+        if let Some((condition, value)) = &self.first {
+            let (before, after) = condition.split_once('?').unwrap_or((condition, ""));
+            query.push("(").push(before);
+            push_value(query, value);
+            query.push(after).push(") DESC, ");
+        }
+        query.push(&self.order);
     }
 
     /// Adds the conditions to `query` as a `WHERE` clause, binding each

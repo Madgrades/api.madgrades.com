@@ -59,6 +59,7 @@ impl course_service_server::CourseService for CourseService {
             "",
             request.page_size,
             &request.page_token,
+            request.skip,
             &request.order_by,
             &request.filter,
         )?;
@@ -91,6 +92,7 @@ impl course_service_server::CourseService for CourseService {
             &request.query,
             request.page_size,
             &request.page_token,
+            request.skip,
             &request.order_by,
             &request.filter,
         )?;
@@ -160,6 +162,7 @@ impl course_service_server::CourseService for CourseService {
             &request.parent,
             request.page_size,
             &request.page_token,
+            request.skip,
             &request.order_by,
             &request.filter,
         )?;

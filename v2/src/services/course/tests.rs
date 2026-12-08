@@ -138,7 +138,7 @@ async fn lists_courses() {
         code_and_message(&status),
         eq((
             Code::InvalidArgument,
-            "order_by can't have \"title\"; it can have name, gpa, graded, number."
+            "order_by can't have \"title\"; it can have name, gpa, graded, number, average_graded."
         ))
     );
     let status = list(ListCoursesRequest {
@@ -148,6 +148,61 @@ async fn lists_courses() {
     .await
     .unwrap_err();
     expect_that!(status.code(), eq(Code::InvalidArgument));
+}
+
+#[gtest]
+#[tokio::test]
+async fn skips_courses() {
+    let server = Server::start().await;
+    let mut client = client(&server).await;
+    let mut list =
+        async |request: ListCoursesRequest| client.list_courses(server.request(request)).await;
+    let all = list(ListCoursesRequest {
+        order_by: "graded desc".to_owned(),
+        ..ListCoursesRequest::default()
+    })
+    .await
+    .unwrap()
+    .into_inner();
+    let page = |page_size, page_token: &str, skip| ListCoursesRequest {
+        page_size,
+        page_token: page_token.to_owned(),
+        skip,
+        order_by: "graded desc".to_owned(),
+        ..ListCoursesRequest::default()
+    };
+
+    // Skipping alone starts that many in.
+    let skipped = list(page(3, "", 4)).await.unwrap().into_inner();
+    expect_that!(skipped.courses, eq(&all.courses[4..7]));
+    expect_that!(skipped.total_size, eq(10));
+
+    // With a token, it skips from the token's position, and the next token
+    // carries on from the page it returned.
+    let after = list(page(2, &skipped.next_page_token, 1))
+        .await
+        .unwrap()
+        .into_inner();
+    expect_that!(after.courses, eq(&all.courses[8..10]));
+    expect_that!(after.next_page_token, eq(""));
+    let first = list(page(2, "", 0)).await.unwrap().into_inner();
+    let next = list(page(2, &first.next_page_token, 0))
+        .await
+        .unwrap()
+        .into_inner();
+    expect_that!(next.courses, eq(&all.courses[2..4]));
+
+    // Past the end is an empty last page that still counts the matches.
+    let past = list(page(3, "", 50)).await.unwrap().into_inner();
+    expect_that!(past.courses, is_empty());
+    expect_that!(past.next_page_token, eq(""));
+    expect_that!(past.total_size, eq(10));
+
+    let status = list(page(3, "", -1)).await.unwrap_err();
+    expect_that!(
+        code_and_message(&status),
+        eq((Code::InvalidArgument, "skip can't be negative."))
+    );
 }
 
 #[gtest]

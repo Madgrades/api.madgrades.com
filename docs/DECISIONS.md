@@ -194,3 +194,16 @@ a new entry, not an edit.
   half a millisecond more than one on the 2026-12-07 release ("comp sci
   577" about 6.5 ms). course-db's `Search` still ORs; its ranking tests pass
   unchanged here. #172.
+
+- **Deep pages in one call with `skip`** (2026-12-08). Page tokens only go
+  forward, so madgrades.com walked to page 1400 of the explore table with
+  several max-size List calls, about 10 s uncached. List and Search requests
+  take AIP-158's `skip`, added to the token's offset (at most 1,000,000, as
+  before), so any page is one call. A page's query selects the page's IDs
+  with the `LIMIT` and `OFFSET` and then reads those rows, since SQLite
+  otherwise sorts every column of every row the offset passes over (14 ms
+  to about 8 ms for ListCourses at offset 14,000 by `graded desc`). The
+  rest needs course-db: a grade totals row for every resource and covering
+  indexes per sort make the same page an index scan, under 1 ms. Sources:
+  [AIP-158](https://aip.dev/158),
+  [SQLite query planner](https://sqlite.org/optoverview.html). #183.
