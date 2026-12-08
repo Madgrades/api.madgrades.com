@@ -8,5 +8,6 @@
 !/proto/descriptor.binpb
 !/src/
 !/migrations/
+!/static/
 !/templates/
 !/xtask/
