@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use sqlx::FromRow;
 
 use super::{
-    Kind, courses, current_id, legacy_ids,
+    Kind, courses, current_id, grouped, ids_json, legacy_ids_of,
     list::{FilterField, ListRequest, Op, Page, Plan, subject, term, text},
 };
 use crate::data::{Database, Error, Result};
@@ -161,111 +161,141 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "subjects",
         op: Op::Has,
-        condition: "co.course_offering_id IN \
-            (SELECT course_offering_id FROM offerings WHERE subject_code = ?)",
+        condition: concat!(
+            "co.course_offering_id IN (SELECT course_offering_id FROM offerings \
+             WHERE term_code IN (",
+            term_codes!(),
+            ") AND subject_code = ?)"
+        ),
         parse: subject,
     },
 ];
 
-/// A section's key across listings: its number, component and session.
-type SectionKey = (String, String, String);
+/// A section's key: its offering's ID, then its number, component and
+/// session, which are the same across the offering's listings.
+type SectionKey = (String, String, String, String);
 
-// The queries below join a course-data table `x` to an offering's listings
-// `o` by their term, subject, number and offer, and key sections by
-// `coalesce`d number, component and session.
+// The queries below join a course-data table `x` to the listings `o` of the
+// offerings in `?1`, an [`ids_json`] array, by their term, subject, number and
+// offer, and key sections by `coalesce`d number, component and session. Each
+// reads its table once for every offering, since a statement per offering
+// made a page of 100 cost about 500 statements.
 
-/// The offering in `row`, with its subjects, sections and legacy IDs.
-async fn with_details(db: &Database, row: Row) -> Result<Offering> {
-    let id = &row.id;
-    let subjects = sqlx::query_scalar!(
-        r#"SELECT s.subject_code AS "subject_code!" FROM offerings o JOIN subjects s
-           USING (subject_code) WHERE o.course_offering_id = ?1 ORDER BY s.abbreviation"#,
-        id
-    )
-    .fetch_all(db.pool())
-    .await?;
-    let legacy_ids = legacy_ids(db, Kind::CourseOffering, id).await?;
-    let sections = sections(db, id).await?;
-    Ok(Offering {
-        id: row.id,
-        course_id: row.course_id,
-        term_code: row.term_code,
-        number: row.number,
-        subjects,
-        title: row.title,
-        sections,
-        legacy_ids,
-    })
+/// The offerings in `rows`, in their order, with their subjects, sections and
+/// legacy IDs.
+async fn with_details(db: &Database, rows: Vec<Row>) -> Result<Vec<Offering>> {
+    let ids = ids_json(rows.iter().map(|row| row.id.as_str()));
+    let mut subjects = grouped(
+        sqlx::query!(
+            r#"SELECT o.course_offering_id AS "offering!", s.subject_code AS "subject_code!"
+               FROM offerings o JOIN subjects s USING (subject_code)
+               WHERE o.course_offering_id IN (SELECT value FROM json_each(?1))
+               ORDER BY o.course_offering_id, s.abbreviation"#,
+            ids
+        )
+        .fetch_all(db.pool())
+        .await?
+        .into_iter()
+        .map(|row| (row.offering, row.subject_code)),
+    );
+    let mut legacy_ids = legacy_ids_of(db, Kind::CourseOffering, &ids).await?;
+    let mut sections = sections(db, &ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| Offering {
+            subjects: subjects.remove(&row.id).unwrap_or_default(),
+            sections: sections.remove(&row.id).unwrap_or_default(),
+            legacy_ids: legacy_ids.remove(&row.id).unwrap_or_default(),
+            id: row.id,
+            course_id: row.course_id,
+            term_code: row.term_code,
+            number: row.number,
+            title: row.title,
+        })
+        .collect())
 }
 
-/// The sections of the offering with `id`, merged across its listings, with
-/// their meetings and instructors.
-async fn sections(db: &Database, id: &str) -> Result<Vec<Section>> {
-    let mut sections: Vec<Section> = sqlx::query!(
-        r#"SELECT coalesce(x.section, '') AS "number!: String",
+/// The sections of the offerings in `ids`, an [`ids_json`] array, by
+/// offering, merged across each one's listings, with their meetings and
+/// instructors.
+async fn sections(db: &Database, ids: &str) -> Result<HashMap<String, Vec<Section>>> {
+    let rows = sqlx::query!(
+        r#"SELECT o.course_offering_id AS "offering!: String",
+               coalesce(x.section, '') AS "number!: String",
                coalesce(x.component, '') AS "component!: String",
                coalesce(x.session, '') AS "session!: String",
                max(x.combined_enrollment) AS "enrollment?: i64"
            FROM offerings o JOIN sections x ON x.term_code = o.term_code
                AND x.subject_code = o.subject_code AND x.course_number = o.course_number
                AND x.offer IS o.offer
-           WHERE o.course_offering_id = ?1
-           GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"#,
-        id
+           WHERE o.course_offering_id IN (SELECT value FROM json_each(?1))
+           GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4"#,
+        ids
     )
     .fetch_all(db.pool())
-    .await?
-    .into_iter()
-    .map(|row| Section {
-        component: row.component,
-        number: row.number,
-        session: row.session,
-        enrollment: row.enrollment,
-        meetings: Vec::new(),
-        instructors: Vec::new(),
-    })
-    .collect();
-    let index: HashMap<SectionKey, usize> = sections
-        .iter()
-        .enumerate()
-        .map(|(i, s)| {
-            let key = (s.number.clone(), s.component.clone(), s.session.clone());
-            (key, i)
-        })
-        .collect();
+    .await?;
+    let mut keys: Vec<SectionKey> = Vec::with_capacity(rows.len());
+    let mut sections: Vec<Section> = Vec::with_capacity(rows.len());
+    for row in rows {
+        keys.push((
+            row.offering,
+            row.number.clone(),
+            row.component.clone(),
+            row.session.clone(),
+        ));
+        sections.push(Section {
+            component: row.component,
+            number: row.number,
+            session: row.session,
+            enrollment: row.enrollment,
+            meetings: Vec::new(),
+            instructors: Vec::new(),
+        });
+    }
+    let index: HashMap<&SectionKey, usize> =
+        keys.iter().enumerate().map(|(i, key)| (key, i)).collect();
 
-    for (key, meeting) in meetings(db, id).await? {
+    for (key, meeting) in meetings(db, ids).await? {
         if let Some(&i) = index.get(&key) {
             sections[i].meetings.push(meeting);
         }
     }
 
     let teachings = sqlx::query!(
-        r#"SELECT DISTINCT coalesce(x.section, '') AS "number!: String",
+        r#"SELECT DISTINCT o.course_offering_id AS "offering!: String",
+               coalesce(x.section, '') AS "number!: String",
                coalesce(x.component, '') AS "component!: String",
                coalesce(x.session, '') AS "session!: String",
                x.instructor_id AS "instructor_id!"
            FROM offerings o JOIN teachings x ON x.term_code = o.term_code
                AND x.subject_code = o.subject_code AND x.course_number = o.course_number
                AND x.offer IS o.offer
-           WHERE o.course_offering_id = ?1
-           ORDER BY 1, 2, 3, 4"#,
-        id
+           WHERE o.course_offering_id IN (SELECT value FROM json_each(?1))
+           ORDER BY 1, 2, 3, 4, 5"#,
+        ids
     )
     .fetch_all(db.pool())
     .await?;
     for row in teachings {
-        if let Some(&i) = index.get(&(row.number, row.component, row.session)) {
+        let key = (row.offering, row.number, row.component, row.session);
+        if let Some(&i) = index.get(&key) {
             sections[i].instructors.push(row.instructor_id);
         }
     }
-    Ok(sections)
+
+    let mut by_offering: HashMap<String, Vec<Section>> = HashMap::new();
+    for ((offering, ..), section) in keys.into_iter().zip(sections) {
+        by_offering.entry(offering).or_default().push(section);
+    }
+    Ok(by_offering)
 }
 
-/// The meetings of the offering with `id`'s sections, by section.
-async fn meetings(db: &Database, id: &str) -> Result<Vec<(SectionKey, Meeting)>> {
+/// The meetings of the sections of the offerings in `ids`, an [`ids_json`]
+/// array, by section.
+async fn meetings(db: &Database, ids: &str) -> Result<Vec<(SectionKey, Meeting)>> {
     let rows = sqlx::query!(
-        r#"SELECT DISTINCT coalesce(x.section, '') AS "number!: String",
+        r#"SELECT DISTINCT o.course_offering_id AS "offering!: String",
+               coalesce(x.section, '') AS "number!: String",
                coalesce(x.component, '') AS "component!: String",
                coalesce(x.session, '') AS "session!: String",
                x.start_time AS "start_time?: String", x.end_time AS "end_time?: String",
@@ -275,9 +305,9 @@ async fn meetings(db: &Database, id: &str) -> Result<Vec<(SectionKey, Meeting)>>
            FROM offerings o JOIN meetings x ON x.term_code = o.term_code
                AND x.subject_code = o.subject_code AND x.course_number = o.course_number
                AND x.offer IS o.offer
-           WHERE o.course_offering_id = ?1
-           ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"#,
-        id
+           WHERE o.course_offering_id IN (SELECT value FROM json_each(?1))
+           ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14"#,
+        ids
     )
     .fetch_all(db.pool())
     .await?;
@@ -297,7 +327,10 @@ async fn meetings(db: &Database, id: &str) -> Result<Vec<(SectionKey, Meeting)>>
                     .collect(),
                 facility: row.facility,
             };
-            ((row.number, row.component, row.session), meeting)
+            (
+                (row.offering, row.number, row.component, row.session),
+                meeting,
+            )
         })
         .collect())
 }
@@ -343,7 +376,10 @@ pub async fn get(db: &Database, course: &str, id: &str) -> Result<Offering> {
     .fetch_optional(db.pool())
     .await?
     .ok_or_else(|| Error::NotFound(format!("courses/{course}/offerings/{id} doesn't exist.")))?;
-    with_details(db, row).await
+    with_details(db, vec![row])
+        .await?
+        .pop()
+        .ok_or_else(|| Error::NotFound(format!("courses/{course}/offerings/{id} doesn't exist.")))
 }
 
 /// Lists the offerings of the course with `course`, which may be a legacy
@@ -372,12 +408,8 @@ pub async fn list(
         plan = plan.and("co.course_id = ?", courses::resolve(db, course).await?);
     }
     let page = plan.page::<Row>(db, SELECT).await?;
-    let mut items = Vec::with_capacity(page.items.len());
-    for row in page.items {
-        items.push(with_details(db, row).await?);
-    }
     Ok(Page {
-        items,
+        items: with_details(db, page.items).await?,
         next_page_token: page.next_page_token,
         total_size: page.total_size,
     })

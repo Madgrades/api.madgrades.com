@@ -10,7 +10,10 @@
 use std::{
     fmt,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -35,6 +38,11 @@ pub const STATEMENT_TIME: Duration = Duration::from_secs(2);
 /// often enough to stop within about a millisecond of it, rarely enough that
 /// reading the clock costs nothing measurable.
 const STEPS_PER_CHECK: i32 = 10_000;
+
+/// The most of a release SQLite maps into memory, more than a release's
+/// 410 MB, so it maps all of it. Address space, not memory: pages are read in
+/// as they're touched.
+const MMAP_SIZE: &str = "1073741824";
 
 /// The tables and columns the server reads, which a file must have to be
 /// served.
@@ -176,6 +184,7 @@ pub struct Database {
     version: String,
     pool: SqlitePool,
     vocabularies: search::Vocabularies,
+    statements: Arc<AtomicU64>,
 }
 
 impl Database {
@@ -195,16 +204,25 @@ impl Database {
         let options = SqliteConnectOptions::new()
             .filename(&path)
             .read_only(true)
-            .pragma("trusted_schema", "OFF");
+            .pragma("trusted_schema", "OFF")
+            // Read the file through memory mapping, which shares the OS's
+            // page cache across the pool's connections instead of copying
+            // each page into every connection's own 2 MB cache. The file is
+            // never written, so nothing can change it under the mapping.
+            .pragma("mmap_size", MMAP_SIZE);
         // Check the file with one connection first: a pool would retry a file
         // that isn't a database until it timed out.
         check(&options).await.map_err(|source| OpenError {
             path: path.clone(),
             source,
         })?;
+        let statements = Arc::new(AtomicU64::new(0));
+        let (connected, acquired) = (Arc::clone(&statements), Arc::clone(&statements));
         let pool = SqlitePoolOptions::new()
             .max_connections(MAX_CONNECTIONS)
-            .after_connect(|connection, _| {
+            // A new connection is acquired without `before_acquire`.
+            .after_connect(move |connection, _| {
+                connected.fetch_add(1, Ordering::Relaxed);
                 Box::pin(async move {
                     configure(connection).await?;
                     start_deadline(connection).await
@@ -212,11 +230,15 @@ impl Database {
             })
             // Every request acquires a connection per statement, so a deadline
             // set on acquiring one is a deadline for its statement.
-            .before_acquire(|connection, _| {
+            .before_acquire(move |connection, _| {
+                acquired.fetch_add(1, Ordering::Relaxed);
                 Box::pin(async move { start_deadline(connection).await.map(|()| true) })
             })
             .connect_lazy_with(options);
-        Ok(Self::with_pool(path, version, pool))
+        Ok(Self {
+            statements,
+            ..Self::with_pool(path, version, pool)
+        })
     }
 
     /// A database of `pool`'s connections, which [`search::prepare`] has
@@ -227,7 +249,17 @@ impl Database {
             version: version.into(),
             pool,
             vocabularies: search::Vocabularies::default(),
+            statements: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    /// How many statements have run on the database's pool since it opened,
+    /// counted as connections acquired: each statement acquires one. Tests
+    /// read it to check a request runs a fixed number of statements however
+    /// many items it returns.
+    #[must_use]
+    pub fn statements(&self) -> u64 {
+        self.statements.load(Ordering::Relaxed)
     }
 
     /// The database's file.

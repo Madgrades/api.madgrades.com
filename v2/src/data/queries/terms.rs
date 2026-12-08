@@ -112,7 +112,7 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Term>> {
     let page = Plan::new(request, ORDER, FILTERS, "name desc", "term_code")?
         .page::<Row>(
             db,
-            "SELECT term_code FROM (SELECT DISTINCT term_code FROM offerings)",
+            concat!("SELECT code AS term_code FROM (", term_codes!(), ")"),
         )
         .await?;
     Ok(page.map(|row| Term::new(row.term_code)))

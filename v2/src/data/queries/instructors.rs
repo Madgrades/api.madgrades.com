@@ -1,9 +1,11 @@
 //! `instructors/{instructor}`: an instructor by their ID.
 
+use std::collections::HashMap;
+
 use sqlx::FromRow;
 
 use super::{
-    GradeTotals,
+    GradeTotals, ids_json, in_order,
     list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, subject, text},
 };
 use crate::data::{Database, Error, Result};
@@ -65,8 +67,11 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "subjects",
         op: Op::Has,
-        condition: "i.instructor_id IN (SELECT t.instructor_id FROM teachings t \
-            WHERE t.subject_code = ?)",
+        condition: concat!(
+            "i.instructor_id IN (SELECT t.instructor_id FROM teachings t WHERE t.term_code IN (",
+            term_codes!(),
+            ") AND t.subject_code = ?)"
+        ),
         parse: subject,
     },
     GRADED,
@@ -101,11 +106,23 @@ pub async fn get(db: &Database, id: &str) -> Result<Instructor> {
 ///
 /// Returns [`Error::NotFound`] if any of them doesn't exist.
 pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Instructor>> {
-    let mut instructors = Vec::with_capacity(ids.len());
-    for id in ids {
-        instructors.push(get(db, id.as_ref()).await?);
-    }
-    Ok(instructors)
+    let json = ids_json(ids.iter().map(AsRef::as_ref));
+    // [`SELECT`] with the macros' type overrides.
+    let found: HashMap<String, Instructor> = sqlx::query_as!(
+        Row,
+        r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
+               coalesce(g.graded, 0) AS "graded!: i64",
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+           FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)
+           WHERE i.instructor_id IN (SELECT value FROM json_each(?1))"#,
+        json
+    )
+    .fetch_all(db.pool())
+    .await?
+    .into_iter()
+    .map(|row| (row.id.clone(), Instructor::from(row)))
+    .collect();
+    in_order(ids, &found, |id| format!("instructors/{id}"))
 }
 
 /// Lists instructors, by ID unless `request` sorts them by `name` (their ID),
