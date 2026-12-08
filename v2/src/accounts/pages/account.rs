@@ -36,7 +36,7 @@ pub(in crate::accounts) async fn show(
     page(
         StatusCode::OK,
         &AccountPage {
-            nav: Nav::new(&state, Some(&account)),
+            nav: Nav::new(&state, Some((&account, &session.csrf))),
             csrf: session.csrf,
             avatar: avatar_url(account.github_id),
             member_since: account.created_at.date().to_string(),

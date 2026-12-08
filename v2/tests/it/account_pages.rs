@@ -67,6 +67,9 @@ async fn shows_the_profile_from_github() {
         csp.contains("img-src https://avatars.githubusercontent.com;"),
         "{csp}"
     );
+    // The Copy button's script is a file this server serves, so no inline
+    // script can run.
+    assert!(csp.contains("script-src 'self';"), "{csp}");
     for text in [
         r#"src="https://avatars.githubusercontent.com/u/1234?s=128""#,
         r#"href="https://github.com/bucky""#,
@@ -76,12 +79,36 @@ async fn shows_the_profile_from_github() {
         "Up to 1,000 calls at once, then 20 a second (72,000 an hour).",
         "comes from GitHub and refreshes each time you sign in",
         r#"action="/auth/sign-out""#,
-        // The header links to the account.
-        r#"href="/account"><img class="avatar""#,
+        // The header's menu, under the avatar and login, has the account's
+        // pages and signing out.
+        r#"<details class="menu">"#,
+        r#"<a href="/account">Profile</a>"#,
+        r#"<a href="/account/tokens">Tokens</a>"#,
     ] {
         assert!(page.body.contains(text), "{text}: {}", page.body);
     }
     assert!(!page.body.contains("Sign in with GitHub"));
+
+    // The tokens tab has the same profile header, and the docs the same
+    // site header, since every page extends one layout.
+    let tokens = browser.get("/account/tokens").await;
+    let docs = browser.get("/docs").await;
+    for (path, page) in [("/account/tokens", &tokens), ("/docs", &docs)] {
+        assert_eq!(page.status, StatusCode::OK, "{path}");
+        assert!(
+            page.body.contains(r#"<details class="menu">"#),
+            "{path}: {}",
+            page.body
+        );
+    }
+    assert!(tokens.body.contains("Bucky Badger"), "{}", tokens.body);
+    assert!(tokens.body.contains(r#"href="https://github.com/bucky""#));
+    let script = browser.get("/account/copy.js").await;
+    assert_eq!(script.status, StatusCode::OK);
+    assert_eq!(
+        script.headers[header::CONTENT_TYPE],
+        "text/javascript; charset=utf-8"
+    );
 
     // Signing out ends the session.
     let csrf = Browser::csrf(&page);
@@ -112,6 +139,7 @@ async fn makes_regenerates_and_deletes_tokens() {
     assert_eq!(page.status, StatusCode::OK);
     assert_eq!(page.headers[header::CACHE_CONTROL], "no-store");
     assert!(page.body.contains("Copy it now; it won't be shown again"));
+    assert!(page.body.contains(r#"data-copy="new-token""#));
     let planner = shown_token(&page).unwrap();
     assert!(planner.starts_with("mg_"));
     assert_eq!(api_status(&mut browser, Some(&planner)).await, "3");
@@ -185,10 +213,10 @@ async fn makes_regenerates_and_deletes_tokens() {
 }
 
 #[tokio::test]
-async fn an_account_has_at_most_10_tokens() {
+async fn an_account_has_at_most_3_tokens() {
     let (mut browser, _mock) = signed_in().await;
     let csrf = Browser::csrf(&browser.get("/account/tokens").await);
-    for n in 0..10 {
+    for n in 0..3 {
         let page = make(&mut browser, &csrf, &format!("App {n}")).await;
         assert_eq!(page.status, StatusCode::OK);
     }
