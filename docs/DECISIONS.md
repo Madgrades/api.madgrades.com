@@ -230,6 +230,16 @@ a new entry, not an edit.
   of one-letter typos of the site's examples found their course first and
   83.9% in the top 3 before; 99.2% and 99.8% after. #212.
 
+- **Explore and search pages get page methods** (2026-12-08). The explore
+  table was already one List call on the totals (about 4 ms), but the page
+  also read the whole subject list for codes and chip names, the term list
+  for the coverage note and BatchGetInstructors for chips, and, with more
+  than 8 subjects or picked instructors, several Lists merged by the site.
+  `ShowExplorePage` and `ShowSearchPage` return all of it in one call, with
+  filters of any size, so the site renders without processing data and
+  drops its multi-call paths. The lists reuse the List methods'
+  `ListRequest`, built by the server. #213.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's
