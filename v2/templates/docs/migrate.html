@@ -9,7 +9,7 @@
 {% include "docs/v1_deprecated.html" %}
 <p>This guide maps each part of v1, the JSON API under <code>/v1</code>, to v2. It covers how calls work, tokens, IDs, every endpoint, the fields that changed and the data that differs, with examples and a checklist. The <a href="/docs">reference</a> has every v2 method in full.</p>
 
-<ul>
+<ul class="links">
   <li><a href="#concepts">How calls change</a></li>
   <li><a href="#calling">Calling v2</a></li>
   <li><a href="#tokens">Tokens and rate limits</a></li>
@@ -25,14 +25,14 @@
 <table class="reference">
 <thead><tr><th></th><th>v1</th><th>v2</th></tr></thead>
 <tbody>
-<tr><td>Protocol</td><td>JSON over HTTP <code>GET</code></td><td>JSON over HTTP <code>POST</code>, with the <a href="https://connectrpc.com/docs/protocol/">Connect protocol</a>. gRPC and gRPC-Web clients work too.</td></tr>
-<tr><td>URL</td><td><code>/v1/courses/{id}</code></td><td><code>/madgrades.v2.CourseService/GetCourse</code>, with the ID in the JSON body: <code>{"name": "courses/{id}"}</code></td></tr>
-<tr><td>Token</td><td><code>Authorization: Token token=&lt;token&gt;</code></td><td><code>Authorization: Bearer &lt;token&gt;</code></td></tr>
-<tr><td>IDs</td><td>Bare IDs: <code>1f36cc02-…</code>, <code>266</code>, <code>5444001</code></td><td>Resource names: <code>courses/{id}</code>, <code>subjects/266</code>, <code>instructors/0005444001</code>, <code>terms/1252</code></td></tr>
-<tr><td>Paging</td><td><code>page</code> and <code>per_page</code></td><td><code>page_size</code>, <code>page_token</code> and <code>skip</code></td></tr>
-<tr><td>Filtering</td><td>Query parameters such as <code>subject=266</code></td><td>A <code>filter</code> string in <a href="https://aip.dev/160">AIP-160</a> syntax</td></tr>
-<tr><td>Sorting</td><td><code>sort</code> and <code>order</code></td><td>An <code>order_by</code> string, such as <code>gpa desc</code></td></tr>
-<tr><td>Errors</td><td>HTTP status and <code>{"error": …}</code></td><td>HTTP status and <code>{"code": "not_found", "message": …}</code></td></tr>
+<tr><td>Protocol</td><td data-label="v1">JSON over HTTP <code>GET</code></td><td data-label="v2">JSON over HTTP <code>POST</code>, with the <a href="https://connectrpc.com/docs/protocol/">Connect protocol</a>. gRPC and gRPC-Web clients work too.</td></tr>
+<tr><td>URL</td><td data-label="v1"><code>/v1/courses/{id}</code></td><td data-label="v2"><code>/madgrades.v2.CourseService/GetCourse</code>, with the ID in the JSON body: <code>{"name": "courses/{id}"}</code></td></tr>
+<tr><td>Token</td><td data-label="v1"><code>Authorization: Token token=&lt;token&gt;</code></td><td data-label="v2"><code>Authorization: Bearer &lt;token&gt;</code></td></tr>
+<tr><td>IDs</td><td data-label="v1">Bare IDs: <code>1f36cc02-…</code>, <code>266</code>, <code>5444001</code></td><td data-label="v2">Resource names: <code>courses/{id}</code>, <code>subjects/266</code>, <code>instructors/0005444001</code>, <code>terms/1252</code></td></tr>
+<tr><td>Paging</td><td data-label="v1"><code>page</code> and <code>per_page</code></td><td data-label="v2"><code>page_size</code>, <code>page_token</code> and <code>skip</code></td></tr>
+<tr><td>Filtering</td><td data-label="v1">Query parameters such as <code>subject=266</code></td><td data-label="v2">A <code>filter</code> string in <a href="https://aip.dev/160">AIP-160</a> syntax</td></tr>
+<tr><td>Sorting</td><td data-label="v1"><code>sort</code> and <code>order</code></td><td data-label="v2">An <code>order_by</code> string, such as <code>gpa desc</code></td></tr>
+<tr><td>Errors</td><td data-label="v1">HTTP status and <code>{"error": …}</code></td><td data-label="v2">HTTP status and <code>{"code": "not_found", "message": …}</code></td></tr>
 </tbody>
 </table>
 
@@ -51,12 +51,12 @@
 <table class="reference">
 <thead><tr><th>v1</th><th>v2</th><th>When</th></tr></thead>
 <tbody>
-<tr><td><code>401</code> <code>{"error": "Unauthorized"}</code></td><td><code>401</code> <code>unauthenticated</code></td><td>No token, a token not sent as <code>Bearer</code>, or a token that isn't valid</td></tr>
-<tr><td><code>404</code></td><td><code>404</code> <code>not_found</code></td><td>No resource has that name</td></tr>
-<tr><td>Ignored, or <code>500</code></td><td><code>400</code> <code>invalid_argument</code></td><td>A malformed name, <code>filter</code>, <code>order_by</code> or <code>page_token</code>, an empty search, or JSON that isn't the request</td></tr>
-<tr><td><code>429</code></td><td><code>429</code> <code>resource_exhausted</code></td><td>Over the rate limit. Wait the seconds in the <code>Retry-After</code> header.</td></tr>
-<tr><td></td><td><code>403</code> <code>permission_denied</code></td><td>The madgrades.com site key, used from another origin</td></tr>
-<tr><td></td><td><code>503</code> <code>unavailable</code></td><td>The server is loading the course data. Retry in a minute.</td></tr>
+<tr><td data-label="v1"><code>401</code> <code>{"error": "Unauthorized"}</code></td><td data-label="v2"><code>401</code> <code>unauthenticated</code></td><td>No token, a token not sent as <code>Bearer</code>, or a token that isn't valid</td></tr>
+<tr><td data-label="v1"><code>404</code></td><td data-label="v2"><code>404</code> <code>not_found</code></td><td>No resource has that name</td></tr>
+<tr><td data-label="v1">Ignored, or <code>500</code></td><td data-label="v2"><code>400</code> <code>invalid_argument</code></td><td>A malformed name, <code>filter</code>, <code>order_by</code> or <code>page_token</code>, an empty search, or JSON that isn't the request</td></tr>
+<tr><td data-label="v1"><code>429</code></td><td data-label="v2"><code>429</code> <code>resource_exhausted</code></td><td>Over the rate limit. Wait the seconds in the <code>Retry-After</code> header.</td></tr>
+<tr><td data-label="v1"></td><td data-label="v2"><code>403</code> <code>permission_denied</code></td><td>The madgrades.com site key, used from another origin</td></tr>
+<tr><td data-label="v1"></td><td data-label="v2"><code>503</code> <code>unavailable</code></td><td>The server is loading the course data. Retry in a minute.</td></tr>
 </tbody>
 </table>
 
@@ -101,24 +101,24 @@
 <table class="reference">
 <thead><tr><th>v1</th><th>v2</th><th>Notes</th></tr></thead>
 <tbody>
-<tr><td><code>GET /v1/courses</code></td><td><a href="/docs/course#ListCourses"><code>POST /madgrades.v2.CourseService/ListCourses</code></a></td><td><code>subject</code>, <code>instructor</code> and <code>number</code> become <code>filter</code> restrictions on <code>subjects</code>, <code>instructors</code> and <code>number</code>. <code>sort=number</code> is <code>order_by: "number"</code>; v2 can't sort by title (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>).</td></tr>
-<tr><td><code>GET /v1/courses?query=…</code></td><td><a href="/docs/course#SearchCourses"><code>POST /madgrades.v2.CourseService/SearchCourses</code></a></td><td>Takes the same <code>filter</code> as <code>ListCourses</code>, and <code>order_by</code> of <code>number</code> or <code>number desc</code>. Best match first otherwise.</td></tr>
-<tr><td><code>GET /v1/courses/:id</code></td><td><a href="/docs/course#GetCourse"><code>POST /madgrades.v2.CourseService/GetCourse</code></a>, then <a href="/docs/courseOffering#ListCourseOfferings"><code>ListCourseOfferings</code></a></td><td>v1 included the course's offerings; in v2, list them with the course as <code>parent</code>.</td></tr>
-<tr><td><code>GET /v1/courses/:id/grades</code></td><td><a href="/docs/courseGrades#GetCourseGrades"><code>POST /madgrades.v2.CourseService/GetCourseGrades</code></a></td><td>Name <code>courses/{id}/grades</code>. Adds GPAs and each instructor's totals.</td></tr>
-<tr><td><code>GET /v1/course_offerings/:id</code></td><td><a href="/docs/courseOffering#GetCourseOffering"><code>POST /madgrades.v2.CourseService/GetCourseOffering</code></a></td><td>Name <code>courses/{course}/offerings/{id}</code>, so you need the course's ID too. The offering's grades are <a href="/docs/courseOfferingGrades#GetCourseOfferingGrades"><code>GetCourseOfferingGrades</code></a>.</td></tr>
-<tr><td><code>GET /v1/sections/:id</code></td><td><a href="/docs/courseOffering#GetCourseOffering"><code>POST /madgrades.v2.CourseService/GetCourseOffering</code></a></td><td>No section IDs (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>); a section is in its offering's <code>sections</code>, with its meetings and instructors.</td></tr>
-<tr><td><code>GET /v1/instructors</code></td><td><a href="/docs/instructor#ListInstructors"><code>POST /madgrades.v2.InstructorService/ListInstructors</code></a></td><td></td></tr>
-<tr><td><code>GET /v1/instructors?query=…</code></td><td><a href="/docs/instructor#SearchInstructors"><code>POST /madgrades.v2.InstructorService/SearchInstructors</code></a></td><td>v1's <code>/v1/instructors/search</code> route never worked; use this.</td></tr>
-<tr><td><code>GET /v1/instructors/:id</code></td><td><a href="/docs/instructor#GetInstructor"><code>POST /madgrades.v2.InstructorService/GetInstructor</code></a></td><td>v1 listed every section the instructor teaches. v2 has the graded ones in <code>GetInstructorGrades</code>, and no list yet of sections without grades, such as this term's (<a href="https://github.com/Madgrades/api.madgrades.com/issues/200">#200</a>).</td></tr>
-<tr><td><code>GET /v1/instructors/:id/grades</code></td><td><a href="/docs/instructorGrades#GetInstructorGrades"><code>POST /madgrades.v2.InstructorService/GetInstructorGrades</code></a></td><td>Name <code>instructors/{id}/grades</code>.</td></tr>
-<tr><td><code>GET /v1/subjects</code></td><td><a href="/docs/subject#ListSubjects"><code>POST /madgrades.v2.SubjectService/ListSubjects</code></a></td><td></td></tr>
-<tr><td><code>GET /v1/subjects?query=…</code></td><td><a href="/docs/subject#SearchSubjects"><code>POST /madgrades.v2.SubjectService/SearchSubjects</code></a></td><td>No <code>total_size</code> (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>).</td></tr>
-<tr><td><code>GET /v1/subjects/:id</code></td><td><a href="/docs/subject#GetSubject"><code>POST /madgrades.v2.SubjectService/GetSubject</code></a></td><td>Name <code>subjects/{code}</code>.</td></tr>
-<tr><td><code>GET /v1/terms</code></td><td><a href="/docs/term#ListTerms"><code>POST /madgrades.v2.TermService/ListTerms</code></a></td><td>Newest first. Needs a token, where v1's didn't.</td></tr>
-<tr><td><code>GET /v1/explore/courses</code></td><td><a href="/docs/course#ListCourses"><code>POST /madgrades.v2.CourseService/ListCourses</code></a></td><td><code>min_gpa_total=N</code> is <code>graded &gt;= N</code>, <code>min_count_avg=N</code> is <code>average_graded &gt;= N</code>. <code>sort</code> <code>gpa_total</code>, <code>count_avg</code> and <code>gpa</code> are <code>order_by</code> <code>graded</code>, <code>average_graded</code> and <code>gpa</code>; add <code>desc</code>, v1's default.</td></tr>
-<tr><td><code>GET /v1/explore/subjects</code></td><td><a href="/docs/subject#ListSubjects"><code>POST /madgrades.v2.SubjectService/ListSubjects</code></a></td><td>The same filters and sorts as courses.</td></tr>
-<tr><td><code>GET /v1/explore/instructors</code></td><td><a href="/docs/instructor#ListInstructors"><code>POST /madgrades.v2.InstructorService/ListInstructors</code></a></td><td>The same filters and sorts, and <code>subjects:</code> for the subjects they taught in. For v1's <code>instructor=</code> list, use <a href="/docs/instructor#BatchGetInstructors"><code>BatchGetInstructors</code></a>.</td></tr>
-<tr><td><code>GET /v1/revision</code></td><td><a href="/docs/version#GetVersion"><code>POST /madgrades.v2.VersionService/GetVersion</code></a></td><td>The course data's release, not the code's revision.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/courses</code></td><td data-label="v2"><a href="/docs/course#ListCourses"><code>POST /madgrades.v2.CourseService/ListCourses</code></a></td><td><code>subject</code>, <code>instructor</code> and <code>number</code> become <code>filter</code> restrictions on <code>subjects</code>, <code>instructors</code> and <code>number</code>. <code>sort=number</code> is <code>order_by: "number"</code>; v2 can't sort by title (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>).</td></tr>
+<tr><td data-label="v1"><code>GET /v1/courses?query=…</code></td><td data-label="v2"><a href="/docs/course#SearchCourses"><code>POST /madgrades.v2.CourseService/SearchCourses</code></a></td><td>Takes the same <code>filter</code> as <code>ListCourses</code>, and <code>order_by</code> of <code>number</code> or <code>number desc</code>. Best match first otherwise.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/courses/:id</code></td><td data-label="v2"><a href="/docs/course#GetCourse"><code>POST /madgrades.v2.CourseService/GetCourse</code></a>, then <a href="/docs/courseOffering#ListCourseOfferings"><code>ListCourseOfferings</code></a></td><td>v1 included the course's offerings; in v2, list them with the course as <code>parent</code>.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/courses/:id/grades</code></td><td data-label="v2"><a href="/docs/courseGrades#GetCourseGrades"><code>POST /madgrades.v2.CourseService/GetCourseGrades</code></a></td><td>Name <code>courses/{id}/grades</code>. Adds GPAs and each instructor's totals.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/course_offerings/:id</code></td><td data-label="v2"><a href="/docs/courseOffering#GetCourseOffering"><code>POST /madgrades.v2.CourseService/GetCourseOffering</code></a></td><td>Name <code>courses/{course}/offerings/{id}</code>, so you need the course's ID too. The offering's grades are <a href="/docs/courseOfferingGrades#GetCourseOfferingGrades"><code>GetCourseOfferingGrades</code></a>.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/sections/:id</code></td><td data-label="v2"><a href="/docs/courseOffering#GetCourseOffering"><code>POST /madgrades.v2.CourseService/GetCourseOffering</code></a></td><td>No section IDs (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>); a section is in its offering's <code>sections</code>, with its meetings and instructors.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/instructors</code></td><td data-label="v2"><a href="/docs/instructor#ListInstructors"><code>POST /madgrades.v2.InstructorService/ListInstructors</code></a></td><td></td></tr>
+<tr><td data-label="v1"><code>GET /v1/instructors?query=…</code></td><td data-label="v2"><a href="/docs/instructor#SearchInstructors"><code>POST /madgrades.v2.InstructorService/SearchInstructors</code></a></td><td>v1's <code>/v1/instructors/search</code> route never worked; use this.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/instructors/:id</code></td><td data-label="v2"><a href="/docs/instructor#GetInstructor"><code>POST /madgrades.v2.InstructorService/GetInstructor</code></a></td><td>v1 listed every section the instructor teaches. v2 has the graded ones in <code>GetInstructorGrades</code>, and no list yet of sections without grades, such as this term's (<a href="https://github.com/Madgrades/api.madgrades.com/issues/200">#200</a>).</td></tr>
+<tr><td data-label="v1"><code>GET /v1/instructors/:id/grades</code></td><td data-label="v2"><a href="/docs/instructorGrades#GetInstructorGrades"><code>POST /madgrades.v2.InstructorService/GetInstructorGrades</code></a></td><td>Name <code>instructors/{id}/grades</code>.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/subjects</code></td><td data-label="v2"><a href="/docs/subject#ListSubjects"><code>POST /madgrades.v2.SubjectService/ListSubjects</code></a></td><td></td></tr>
+<tr><td data-label="v1"><code>GET /v1/subjects?query=…</code></td><td data-label="v2"><a href="/docs/subject#SearchSubjects"><code>POST /madgrades.v2.SubjectService/SearchSubjects</code></a></td><td>No <code>total_size</code> (<a href="https://github.com/Madgrades/api.madgrades.com/issues/202">#202</a>).</td></tr>
+<tr><td data-label="v1"><code>GET /v1/subjects/:id</code></td><td data-label="v2"><a href="/docs/subject#GetSubject"><code>POST /madgrades.v2.SubjectService/GetSubject</code></a></td><td>Name <code>subjects/{code}</code>.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/terms</code></td><td data-label="v2"><a href="/docs/term#ListTerms"><code>POST /madgrades.v2.TermService/ListTerms</code></a></td><td>Newest first. Needs a token, where v1's didn't.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/explore/courses</code></td><td data-label="v2"><a href="/docs/course#ListCourses"><code>POST /madgrades.v2.CourseService/ListCourses</code></a></td><td><code>min_gpa_total=N</code> is <code>graded &gt;= N</code>, <code>min_count_avg=N</code> is <code>average_graded &gt;= N</code>. <code>sort</code> <code>gpa_total</code>, <code>count_avg</code> and <code>gpa</code> are <code>order_by</code> <code>graded</code>, <code>average_graded</code> and <code>gpa</code>; add <code>desc</code>, v1's default.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/explore/subjects</code></td><td data-label="v2"><a href="/docs/subject#ListSubjects"><code>POST /madgrades.v2.SubjectService/ListSubjects</code></a></td><td>The same filters and sorts as courses.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/explore/instructors</code></td><td data-label="v2"><a href="/docs/instructor#ListInstructors"><code>POST /madgrades.v2.InstructorService/ListInstructors</code></a></td><td>The same filters and sorts, and <code>subjects:</code> for the subjects they taught in. For v1's <code>instructor=</code> list, use <a href="/docs/instructor#BatchGetInstructors"><code>BatchGetInstructors</code></a>.</td></tr>
+<tr><td data-label="v1"><code>GET /v1/revision</code></td><td data-label="v2"><a href="/docs/version#GetVersion"><code>POST /madgrades.v2.VersionService/GetVersion</code></a></td><td>The course data's release, not the code's revision.</td></tr>
 </tbody>
 </table>
 
@@ -128,51 +128,51 @@
 <thead><tr><th>v1 field</th><th>v2 field</th><th>Notes</th></tr></thead>
 <tbody>
 <tr><th colspan="3">Course</th></tr>
-<tr><td><code>uuid</code></td><td><code>name</code></td><td><code>courses/{uuid}</code></td></tr>
-<tr><td><code>number</code></td><td><code>number</code></td><td>A string, such as <code>"577"</code></td></tr>
-<tr><td><code>name</code></td><td><code>title</code></td><td>The full title from the catalog, such as “Introduction to Algorithms”, where v1 had the grade reports' short one, “Intro to Algorithms”</td></tr>
-<tr><td><code>names</code></td><td><code>titles</code></td><td>Newest first</td></tr>
-<tr><td><code>subjects[]</code></td><td><code>subjects[]</code></td><td>Names, such as <code>subjects/266</code></td></tr>
-<tr><td><code>course_offerings[]</code></td><td></td><td><code>ListCourseOfferings</code></td></tr>
-<tr><td></td><td><code>legacy_ids</code>, <code>graded</code>, <code>grade_reports</code>, <code>gpa</code></td><td>New</td></tr>
+<tr><td data-label="v1 field"><code>uuid</code></td><td data-label="v2 field"><code>name</code></td><td><code>courses/{uuid}</code></td></tr>
+<tr><td data-label="v1 field"><code>number</code></td><td data-label="v2 field"><code>number</code></td><td>A string, such as <code>"577"</code></td></tr>
+<tr><td data-label="v1 field"><code>name</code></td><td data-label="v2 field"><code>title</code></td><td>The full title from the catalog, such as “Introduction to Algorithms”, where v1 had the grade reports' short one, “Intro to Algorithms”</td></tr>
+<tr><td data-label="v1 field"><code>names</code></td><td data-label="v2 field"><code>titles</code></td><td>Newest first</td></tr>
+<tr><td data-label="v1 field"><code>subjects[]</code></td><td data-label="v2 field"><code>subjects[]</code></td><td>Names, such as <code>subjects/266</code></td></tr>
+<tr><td data-label="v1 field"><code>course_offerings[]</code></td><td data-label="v2 field"></td><td><code>ListCourseOfferings</code></td></tr>
+<tr><td data-label="v1 field"></td><td data-label="v2 field"><code>legacy_ids</code>, <code>graded</code>, <code>grade_reports</code>, <code>gpa</code></td><td>New</td></tr>
 <tr><th colspan="3">Course offering</th></tr>
-<tr><td><code>uuid</code>, <code>course_uuid</code></td><td><code>name</code></td><td><code>courses/{course_uuid}/offerings/{uuid}</code></td></tr>
-<tr><td><code>term_code</code></td><td><code>term</code></td><td><code>terms/1252</code></td></tr>
-<tr><td><code>name</code></td><td><code>title</code></td><td>The full title when the course still has it, otherwise the grade reports' short one</td></tr>
-<tr><td><code>subjects</code></td><td><code>subjects</code></td><td>Names instead of codes</td></tr>
-<tr><td></td><td><code>number</code>, <code>legacy_ids</code></td><td>New</td></tr>
+<tr><td data-label="v1 field"><code>uuid</code>, <code>course_uuid</code></td><td data-label="v2 field"><code>name</code></td><td><code>courses/{course_uuid}/offerings/{uuid}</code></td></tr>
+<tr><td data-label="v1 field"><code>term_code</code></td><td data-label="v2 field"><code>term</code></td><td><code>terms/1252</code></td></tr>
+<tr><td data-label="v1 field"><code>name</code></td><td data-label="v2 field"><code>title</code></td><td>The full title when the course still has it, otherwise the grade reports' short one</td></tr>
+<tr><td data-label="v1 field"><code>subjects</code></td><td data-label="v2 field"><code>subjects</code></td><td>Names instead of codes</td></tr>
+<tr><td data-label="v1 field"></td><td data-label="v2 field"><code>number</code>, <code>legacy_ids</code></td><td>New</td></tr>
 <tr><th colspan="3">Section</th></tr>
-<tr><td><code>uuid</code></td><td></td><td>No section IDs</td></tr>
-<tr><td><code>section_type</code></td><td><code>component</code></td><td><code>LEC</code>, <code>LAB</code>, <code>DIS</code> and so on</td></tr>
-<tr><td><code>number</code></td><td><code>number</code></td><td>A string of 3 digits: v1's <code>1</code> is <code>"001"</code></td></tr>
-<tr><td><code>schedule</code></td><td><code>meetings[]</code></td><td>A section can meet at several times. Each has <code>times.start_time</code> and <code>times.end_time</code> (hours and minutes, not <code>"09:30"</code>) and <code>days</code>, such as <code>TUESDAY</code>, not <code>"TR"</code>.</td></tr>
-<tr><td><code>room</code></td><td><code>meetings[].facility</code></td><td>Building and room in one string, such as <code>0060 1220</code></td></tr>
-<tr><td><code>instructors[]</code></td><td><code>instructors[]</code></td><td>Names; get the people with <code>BatchGetInstructors</code></td></tr>
-<tr><td></td><td><code>session</code>, <code>enrollment</code></td><td>New</td></tr>
+<tr><td data-label="v1 field"><code>uuid</code></td><td data-label="v2 field"></td><td>No section IDs</td></tr>
+<tr><td data-label="v1 field"><code>section_type</code></td><td data-label="v2 field"><code>component</code></td><td><code>LEC</code>, <code>LAB</code>, <code>DIS</code> and so on</td></tr>
+<tr><td data-label="v1 field"><code>number</code></td><td data-label="v2 field"><code>number</code></td><td>A string of 3 digits: v1's <code>1</code> is <code>"001"</code></td></tr>
+<tr><td data-label="v1 field"><code>schedule</code></td><td data-label="v2 field"><code>meetings[]</code></td><td>A section can meet at several times. Each has <code>times.start_time</code> and <code>times.end_time</code> (hours and minutes, not <code>"09:30"</code>) and <code>days</code>, such as <code>TUESDAY</code>, not <code>"TR"</code>.</td></tr>
+<tr><td data-label="v1 field"><code>room</code></td><td data-label="v2 field"><code>meetings[].facility</code></td><td>Building and room in one string, such as <code>0060 1220</code></td></tr>
+<tr><td data-label="v1 field"><code>instructors[]</code></td><td data-label="v2 field"><code>instructors[]</code></td><td>Names; get the people with <code>BatchGetInstructors</code></td></tr>
+<tr><td data-label="v1 field"></td><td data-label="v2 field"><code>session</code>, <code>enrollment</code></td><td>New</td></tr>
 <tr><th colspan="3">Grades</th></tr>
-<tr><td><code>course_uuid</code>, <code>instructor_id</code></td><td><code>name</code></td><td><code>courses/{id}/grades</code>, <code>instructors/{id}/grades</code></td></tr>
-<tr><td><code>cumulative</code></td><td><code>distribution</code></td><td></td></tr>
-<tr><td><code>a_count</code> to <code>other_count</code></td><td>The same names</td><td>16 counts, unchanged</td></tr>
-<tr><td><code>total</code></td><td></td><td>Every grade, S to NR included. Add up the counts if you need it.</td></tr>
-<tr><td></td><td><code>graded</code>, <code>gpa</code></td><td>New: A to F grades only, and their GPA</td></tr>
-<tr><td><code>course_offerings[].term_code</code></td><td><code>course_offerings[].term</code></td><td>Each also has its <code>course_offering</code> name</td></tr>
-<tr><td><code>course_offerings[].cumulative</code></td><td><code>course_offerings[].distribution</code></td><td></td></tr>
-<tr><td><code>sections[].section_number</code></td><td><code>sections[].section</code></td><td><code>"001"</code></td></tr>
-<tr><td><code>sections[].instructors[]</code></td><td><code>sections[].instructors[]</code></td><td>Names instead of <code>{id, name}</code></td></tr>
-<tr><td>Counts on each section</td><td><code>sections[].distribution</code></td><td>Unset for a section the registrar redacted</td></tr>
-<tr><td></td><td><code>instructors[]</code></td><td>New on course and offering grades: each instructor's totals</td></tr>
+<tr><td data-label="v1 field"><code>course_uuid</code>, <code>instructor_id</code></td><td data-label="v2 field"><code>name</code></td><td><code>courses/{id}/grades</code>, <code>instructors/{id}/grades</code></td></tr>
+<tr><td data-label="v1 field"><code>cumulative</code></td><td data-label="v2 field"><code>distribution</code></td><td></td></tr>
+<tr><td data-label="v1 field"><code>a_count</code> to <code>other_count</code></td><td data-label="v2 field">The same names</td><td>16 counts, unchanged</td></tr>
+<tr><td data-label="v1 field"><code>total</code></td><td data-label="v2 field"></td><td>Every grade, S to NR included. Add up the counts if you need it.</td></tr>
+<tr><td data-label="v1 field"></td><td data-label="v2 field"><code>graded</code>, <code>gpa</code></td><td>New: A to F grades only, and their GPA</td></tr>
+<tr><td data-label="v1 field"><code>course_offerings[].term_code</code></td><td data-label="v2 field"><code>course_offerings[].term</code></td><td>Each also has its <code>course_offering</code> name</td></tr>
+<tr><td data-label="v1 field"><code>course_offerings[].cumulative</code></td><td data-label="v2 field"><code>course_offerings[].distribution</code></td><td></td></tr>
+<tr><td data-label="v1 field"><code>sections[].section_number</code></td><td data-label="v2 field"><code>sections[].section</code></td><td><code>"001"</code></td></tr>
+<tr><td data-label="v1 field"><code>sections[].instructors[]</code></td><td data-label="v2 field"><code>sections[].instructors[]</code></td><td>Names instead of <code>{id, name}</code></td></tr>
+<tr><td data-label="v1 field">Counts on each section</td><td data-label="v2 field"><code>sections[].distribution</code></td><td>Unset for a section the registrar redacted</td></tr>
+<tr><td data-label="v1 field"></td><td data-label="v2 field"><code>instructors[]</code></td><td>New on course and offering grades: each instructor's totals</td></tr>
 <tr><th colspan="3">Instructor</th></tr>
-<tr><td><code>id</code></td><td><code>name</code></td><td><code>instructors/{id}</code>, 10 digits</td></tr>
-<tr><td><code>name</code></td><td><code>display_name</code></td><td></td></tr>
-<tr><td><code>sections[]</code></td><td></td><td>See <code>GET /v1/instructors/:id</code> above</td></tr>
+<tr><td data-label="v1 field"><code>id</code></td><td data-label="v2 field"><code>name</code></td><td><code>instructors/{id}</code>, 10 digits</td></tr>
+<tr><td data-label="v1 field"><code>name</code></td><td data-label="v2 field"><code>display_name</code></td><td></td></tr>
+<tr><td data-label="v1 field"><code>sections[]</code></td><td data-label="v2 field"></td><td>See <code>GET /v1/instructors/:id</code> above</td></tr>
 <tr><th colspan="3">Subject</th></tr>
-<tr><td><code>code</code></td><td><code>name</code></td><td><code>subjects/{code}</code></td></tr>
-<tr><td><code>name</code></td><td><code>display_name</code></td><td></td></tr>
-<tr><td><code>abbreviation</code></td><td><code>abbreviation</code></td><td></td></tr>
+<tr><td data-label="v1 field"><code>code</code></td><td data-label="v2 field"><code>name</code></td><td><code>subjects/{code}</code></td></tr>
+<tr><td data-label="v1 field"><code>name</code></td><td data-label="v2 field"><code>display_name</code></td><td></td></tr>
+<tr><td data-label="v1 field"><code>abbreviation</code></td><td data-label="v2 field"><code>abbreviation</code></td><td></td></tr>
 <tr><th colspan="3">Term</th></tr>
-<tr><td>Key of <code>{"1252": "Fall 2024"}</code></td><td><code>name</code></td><td><code>terms/1252</code></td></tr>
-<tr><td>Value</td><td><code>display_name</code></td><td></td></tr>
-<tr><td></td><td><code>season</code>, <code>year</code></td><td>New: <code>SEASON_FALL</code>, <code>SEASON_SPRING</code> or <code>SEASON_SUMMER</code>, and the calendar year the term starts in</td></tr>
+<tr><td data-label="v1 field">Key of <code>{"1252": "Fall 2024"}</code></td><td data-label="v2 field"><code>name</code></td><td><code>terms/1252</code></td></tr>
+<tr><td data-label="v1 field">Value</td><td data-label="v2 field"><code>display_name</code></td><td></td></tr>
+<tr><td data-label="v1 field"></td><td data-label="v2 field"><code>season</code>, <code>year</code></td><td>New: <code>SEASON_FALL</code>, <code>SEASON_SPRING</code> or <code>SEASON_SUMMER</code>, and the calendar year the term starts in</td></tr>
 </tbody>
 </table>
 
