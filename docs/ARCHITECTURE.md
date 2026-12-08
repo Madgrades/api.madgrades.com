@@ -25,7 +25,7 @@ map.
 ```mermaid
 flowchart LR
   Site["madgrades.com"] -- "gRPC-Web" --> V2["v2 server"]
-  Clients["Other clients"] -- "gRPC, /v1 JSON" --> V2
+  Clients["Other clients"] -- "Connect JSON, gRPC, /v1 JSON" --> V2
   V2 -- "/v1, /assets" --> V1["v1 Rails app"]
   V2 --> CourseDb[("course-db.sqlite, read-only")]
   V2 --> ApiDb[("api.sqlite")]

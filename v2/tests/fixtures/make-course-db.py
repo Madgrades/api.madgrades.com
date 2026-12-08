@@ -3,7 +3,7 @@
 
 The fixture is a small slice of a real course-db.sqlite: its schema unchanged,
 and the rows of a few courses in two terms, with their subjects, instructors,
-sections, meetings, grades, legacy IDs and search rows. The grade totals are
+sections, meetings, grades, legacy IDs and search rows. The grade totals
 and the materialized views are recomputed from the slice with course-db's own
 queries, so they agree with its grade rows.
 
@@ -48,17 +48,35 @@ TOTALS = (
     f"SUM({GRADED}) AS graded, COUNT(*) AS grade_reports, "
     f"SUM({POINTS}) / NULLIF(SUM({GRADED}), 0) AS gpa"
 )
-AGGREGATES = {
-    "course_grades": f"SELECT o.course_id, {TOTALS} FROM grades g "
-    "JOIN course_offerings o USING (course_offering_id) WHERE g.a_count IS NOT NULL "
-    "GROUP BY o.course_id",
-    "subject_grades": f"SELECT subject_code, {TOTALS} FROM grades "
-    "WHERE a_count IS NOT NULL GROUP BY subject_code",
-    "instructor_grades": f"SELECT t.instructor_id, {TOTALS} FROM grades g "
-    "JOIN (SELECT DISTINCT term_code, subject_code, course_number, section, instructor_id "
-    "FROM teachings) t USING (term_code, subject_code, course_number, section) "
-    "WHERE g.a_count IS NOT NULL GROUP BY t.instructor_id",
-}
+# Each totals table, its key, the table of what it totals, and the totals of
+# those with grade rows. Every resource has a row, with 0, 0 and NULL without
+# grades.
+AGGREGATES = [
+    (
+        "course_grades",
+        "course_id",
+        "courses",
+        f"SELECT o.course_id, {TOTALS} FROM grades g "
+        "JOIN course_offerings o USING (course_offering_id) WHERE g.a_count IS NOT NULL "
+        "GROUP BY o.course_id",
+    ),
+    (
+        "subject_grades",
+        "subject_code",
+        "subjects",
+        f"SELECT subject_code, {TOTALS} FROM grades "
+        "WHERE a_count IS NOT NULL GROUP BY subject_code",
+    ),
+    (
+        "instructor_grades",
+        "instructor_id",
+        "instructors",
+        f"SELECT t.instructor_id, {TOTALS} FROM grades g "
+        "JOIN (SELECT DISTINCT term_code, subject_code, course_number, section, instructor_id "
+        "FROM teachings) t USING (term_code, subject_code, course_number, section) "
+        "WHERE g.a_count IS NOT NULL GROUP BY t.instructor_id",
+    ),
+]
 
 # A listing's rows in course-data's tables, by its term, subject, number and offer.
 LISTING_ROWS = (
@@ -224,8 +242,12 @@ def main(release, tag):
     listings = ", ".join(f"({literal(s)}, {literal(n)})" for s, n in LISTINGS)
     for table, select in ROWS:
         db.execute(f"INSERT INTO {table} {select.format(terms=terms, listings=listings)}")
-    for table, select in AGGREGATES.items():
-        db.execute(f"INSERT INTO {table} {select}")
+    for table, key, resources, totals in AGGREGATES:
+        db.execute(
+            f"INSERT INTO {table} SELECT r.{key}, coalesce(t.graded, 0), "
+            f"coalesce(t.grade_reports, 0), t.gpa FROM {resources} r "
+            f"LEFT JOIN ({totals}) t USING ({key})"
+        )
     db.execute("INSERT INTO mv_schema SELECT version FROM src.mv_schema")
     for table, select in MATERIALIZED_VIEWS.items():
         db.execute(f"INSERT INTO {table} {select}")

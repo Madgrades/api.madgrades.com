@@ -172,6 +172,37 @@ async fn the_site_key_is_limited_per_address() {
 }
 
 #[tokio::test]
+async fn the_site_key_counts_pages_not_calls() {
+    let state = state(false).await;
+    let key = site_key(&state).await;
+    // Room for one page, which covers 16 calls.
+    set_limits(&state, 16, 1).await;
+    let page = |id: &'static str| [("origin", SITE), ("madgrades-page", id)];
+    let first = page("01936b3e-0000-7000-8000-000000000001");
+    for _ in 0..16 {
+        let response = send(&state, SEARCH_COURSES, &key, "192.0.2.1:1", &first).await;
+        assert!(response.reached_the_service(), "{:?}", response.headers);
+    }
+    // A 17th call is charged as another page, as is another page's first
+    // call or a call without a page.
+    let response = send(&state, SEARCH_COURSES, &key, "192.0.2.1:1", &first).await;
+    assert_eq!(response.grpc_status(), Some("8"));
+    let second = page("01936b3e-0000-7000-8000-000000000002");
+    let response = send(&state, SEARCH_COURSES, &key, "192.0.2.1:1", &second).await;
+    assert_eq!(response.grpc_status(), Some("8"));
+    let response = send(
+        &state,
+        SEARCH_COURSES,
+        &key,
+        "192.0.2.1:1",
+        &[("origin", SITE)],
+    )
+    .await;
+    assert_eq!(response.grpc_status(), Some("8"));
+    assert_eq!(response.headers[header::RETRY_AFTER], "16");
+}
+
+#[tokio::test]
 async fn a_trusted_proxy_gives_the_client_address() {
     let state = state(true).await;
     let key = site_key(&state).await;

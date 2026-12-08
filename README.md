@@ -2,7 +2,9 @@
 
 The [Madgrades](https://madgrades.com) API: UW–Madison course and grade data, served as JSON by v1 and over gRPC by v2.
 
-The Rails app in [`v1/`](v1/) serves the `/v1` API and the site at the root of api.madgrades.com, where you sign in to get an API token. See [its README](v1/README.md) to run it. [`v2/`](v2/) is the API's next version, a Rust server described in its [design](v2/docs/design.md).
+**API v1 is deprecated and will be turned off on June 1, 2027.** It still runs until then, but it gets no new features. Migrate before then; new integrations should use v2. The [migration guide](https://api.madgrades.com/docs/migrate-from-v1) maps every v1 endpoint to v2.
+
+[`v2/`](v2/) is the API, a Rust server described in its [design](v2/docs/design.md), which serves api.madgrades.com, its docs and the pages where you get an API token, and forwards `/v1` to the Rails app in [`v1/`](v1/). See [v1's README](v1/README.md) to run it.
 
 ## License
 

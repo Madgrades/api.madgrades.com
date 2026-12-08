@@ -2,7 +2,8 @@
 //!
 //! A personal token has one bucket, from any address. The site key has one
 //! per client network, since it's public: copying it into a script gets one
-//! visitor's worth of calls. A request without a token counts against its
+//! visitor's worth of calls, and it counts pages rather than calls
+//! ([`pages`]). A request without a token counts against its
 //! client network's own bucket, a tighter one for the sign-in routes. A
 //! client's network is its IPv4 address, or its IPv6 address's `/56`, since
 //! an ISP usually gives one subscriber a whole `/56`.
@@ -12,11 +13,14 @@
 //! full again is the same as a new one, so [`Limits::evict`] drops it, which
 //! keeps memory to the callers seen in the last minute or so.
 
+mod pages;
+
 use std::{
     cmp::Reverse,
     collections::{HashMap, hash_map::Entry},
     fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    num::NonZeroU32,
     sync::{Arc, Mutex, PoisonError, RwLock},
     time::Duration,
 };
@@ -35,6 +39,8 @@ use governor::{
 };
 use tokio::time::{self, MissedTickBehavior};
 
+pub use self::pages::{PAGE_CALLS, PAGE_HEADER};
+use self::pages::{PageId, Pages};
 use crate::{
     AppState,
     accounts::{self, AccountId, Caller, Kind, Limit, auth},
@@ -158,6 +164,7 @@ pub struct Limits<C: Clock = DefaultClock> {
     clock: C,
     trusted_proxy: bool,
     limiters: RwLock<HashMap<Limit, Arc<Limiter<C>>>>,
+    pages: Pages<C::Instant>,
     calls: Mutex<Counts>,
 }
 
@@ -177,6 +184,7 @@ impl<C: Clock + Clone> Limits<C> {
             clock,
             trusted_proxy,
             limiters: RwLock::default(),
+            pages: Pages::default(),
             calls: Mutex::default(),
         }
     }
@@ -187,17 +195,29 @@ impl<C: Clock + Clone> Limits<C> {
         self.trusted_proxy
     }
 
-    /// Counts a call against `key`'s bucket, which holds `limit`.
+    /// Counts a call, of `page` if the caller named one, against `key`'s
+    /// bucket, which holds `limit`. A site key's call is charged as part of a
+    /// page ([`pages`]); any other call is charged as one call.
     ///
     /// # Errors
     ///
     /// Returns how long until the call would be allowed if the bucket is
     /// empty.
-    fn check(&self, key: Key, limit: Limit) -> Result<(), Duration> {
-        let result = self
-            .limiter(limit)
-            .check_key(&key)
-            .map_err(|not_until| not_until.wait_time_from(self.clock.now()));
+    fn check(&self, key: Key, limit: Limit, page: Option<PageId>) -> Result<(), Duration> {
+        let result = match key {
+            Key::Address(..) => {
+                // A bucket smaller than a page is charged in full, rather
+                // than never letting a call through.
+                let charge = || self.charge(key, limit, PAGE_CALLS.min(limit.burst));
+                match page {
+                    Some(page) => self.pages.call(key, page, self.clock.now(), charge),
+                    None => charge(),
+                }
+            }
+            Key::Account(_) | Key::Anonymous(_) | Key::SignIn(_) => {
+                self.charge(key, limit, NonZeroU32::MIN)
+            }
+        };
         let mut guard = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
         let counts = &mut *guard;
         let counted = counts.callers.len();
@@ -212,6 +232,21 @@ impl<C: Clock + Clone> Limits<C> {
             calls.rejected += 1;
         }
         result
+    }
+
+    /// Takes `calls` from `key`'s bucket, which holds `limit`, all or none.
+    ///
+    /// # Errors
+    ///
+    /// Returns how long until there would be room, if there isn't now.
+    fn charge(&self, key: Key, limit: Limit, calls: NonZeroU32) -> Result<(), Duration> {
+        match self.limiter(limit).check_key_n(&key, calls) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(not_until)) => Err(not_until.wait_time_from(self.clock.now())),
+            // `calls` is never more than the bucket holds, so it always fits
+            // once the bucket refills.
+            Err(_) => Err(Duration::from_secs(1)),
+        }
     }
 
     /// The limiter for a limit, made the first time it's needed.
@@ -240,9 +275,10 @@ impl<C: Clock + Clone> Limits<C> {
     }
 
     /// Drops the buckets that are full again, which are the same as new
-    /// ones, and the limiters with none left. Returns how many buckets are
-    /// left.
+    /// ones, the limiters with none left, and the pages past their window.
+    /// Returns how many buckets are left.
     pub fn evict(&self) -> usize {
+        self.pages.evict(self.clock.now());
         let mut limiters = self
             .limiters
             .write()
@@ -362,7 +398,8 @@ pub async fn rate_limit(State(state): State<AppState>, request: Request, next: N
     let client = client_ip(request.headers(), peer, limits.trusted_proxy());
     let caller = request.extensions().get::<Caller>();
     let (key, limit) = Key::for_request(caller, request.uri().path(), client);
-    let Err(wait) = limits.check(key, limit) else {
+    let page = PageId::from_headers(request.headers());
+    let Err(wait) = limits.check(key, limit, page) else {
         return next.run(request).await;
     };
     let seconds = retry_after(wait);
@@ -402,6 +439,7 @@ fn retry_after(wait: Duration) -> u64 {
 mod tests {
     use std::num::NonZeroU32;
 
+    use axum::http::HeaderName;
     use googletest::prelude::*;
     use governor::clock::FakeRelativeClock;
 
@@ -449,14 +487,38 @@ mod tests {
         (Limits::with_clock(false, clock.clone()), clock)
     }
 
-    /// Counts a call with a token from `client`.
+    /// Counts a call with a token from `client`, without a page.
     fn check<C: Clock + Clone>(
         limits: &Limits<C>,
         caller: &Caller,
         client: &str,
     ) -> std::result::Result<(), Duration> {
         let (key, limit) = Key::for_request(Some(caller), "/madgrades.v2.X/Y", ip(client));
-        limits.check(key, limit)
+        limits.check(key, limit, None)
+    }
+
+    /// The page a `madgrades-page` header with a made-up ID names.
+    fn page_id(page: u128) -> PageId {
+        let id = uuid::Uuid::from_u128(page).to_string();
+        let headers = HeaderMap::from_iter([(
+            HeaderName::from_static(PAGE_HEADER),
+            HeaderValue::from_str(&id).unwrap(),
+        )]);
+        PageId::from_headers(&headers).unwrap()
+    }
+
+    /// Counts a page's `calls` calls with a token from `client`, and returns
+    /// the first rejection's wait, if any call is rejected.
+    fn load_page(
+        limits: &Limits<FakeRelativeClock>,
+        caller: &Caller,
+        client: &str,
+        page: u128,
+        calls: u32,
+    ) -> std::result::Result<(), Duration> {
+        let (key, limit) = Key::for_request(Some(caller), "/madgrades.v2.X/Y", ip(client));
+        let page = page_id(page);
+        (0..calls).try_for_each(|_| limits.check(key, limit, Some(page)))
     }
 
     /// Counts a request without a token to `path` from `client`.
@@ -466,7 +528,7 @@ mod tests {
         client: &str,
     ) -> std::result::Result<(), Duration> {
         let (key, limit) = Key::for_request(None, path, ip(client));
-        limits.check(key, limit)
+        limits.check(key, limit, None)
     }
 
     #[gtest]
@@ -494,31 +556,113 @@ mod tests {
     }
 
     #[gtest]
-    fn limits_the_site_key_per_address() {
+    fn limits_the_site_key_per_address_in_pages() {
         let (limits, clock) = limits();
         let caller = site(1);
-        for _ in 0..200 {
-            expect_that!(check(&limits, &caller, "192.0.2.1"), ok(eq(())));
+        // 60 pages of 12 calls each, the most a site page makes.
+        for page in 0..60 {
+            expect_that!(
+                load_page(&limits, &caller, "192.0.2.1", page, 12),
+                ok(eq(()))
+            );
         }
         expect_that!(
-            check(&limits, &caller, "192.0.2.1"),
-            err(eq(Duration::from_millis(200)))
+            load_page(&limits, &caller, "192.0.2.1", 60, 1),
+            err(eq(Duration::from_secs(1)))
         );
         // Another address has its own bucket.
-        expect_that!(check(&limits, &caller, "192.0.2.2"), ok(eq(())));
-        // It refills at 5 a second.
+        expect_that!(load_page(&limits, &caller, "192.0.2.2", 60, 12), ok(eq(())));
+        // It refills at a page a second.
         clock.advance(Duration::from_secs(1));
-        for _ in 0..5 {
+        expect_that!(load_page(&limits, &caller, "192.0.2.1", 61, 12), ok(eq(())));
+        expect_that!(
+            load_page(&limits, &caller, "192.0.2.1", 62, 1),
+            err(anything())
+        );
+    }
+
+    #[gtest]
+    fn charges_a_call_without_a_page_as_a_page() {
+        let (limits, _) = limits();
+        let caller = site(1);
+        for _ in 0..60 {
             expect_that!(check(&limits, &caller, "192.0.2.1"), ok(eq(())));
         }
         expect_that!(check(&limits, &caller, "192.0.2.1"), err(anything()));
     }
 
     #[gtest]
+    fn charges_a_page_again_for_each_further_16_calls() {
+        let (limits, _) = limits();
+        let caller = site(1);
+        // 30 pages of 17 calls are charged as 60 pages.
+        for page in 0..30 {
+            expect_that!(
+                load_page(&limits, &caller, "192.0.2.1", page, 17),
+                ok(eq(()))
+            );
+        }
+        expect_that!(
+            load_page(&limits, &caller, "192.0.2.1", 30, 1),
+            err(anything())
+        );
+    }
+
+    /// Browses for `duration` in steps of `step`, loading `pages(step)`
+    /// pages at each, of 12 calls each, and returns how many were rejected.
+    fn browse(step: Duration, duration: Duration, pages: impl Fn(u32) -> u32) -> u32 {
+        let (limits, clock) = limits();
+        let caller = site(1);
+        let mut rejected = 0;
+        let mut page = 0;
+        let steps = u32::try_from(duration.as_millis() / step.as_millis()).unwrap();
+        for i in 0..steps {
+            for _ in 0..pages(i) {
+                if load_page(&limits, &caller, "192.0.2.1", page, 12).is_err() {
+                    rejected += 1;
+                }
+                page += 1;
+            }
+            clock.advance(step);
+        }
+        rejected
+    }
+
+    #[gtest]
+    fn lets_a_fast_person_browse_and_stops_a_scraper() {
+        let second = Duration::from_secs(1);
+        // A page a second for ten minutes.
+        expect_that!(browse(second, Duration::from_mins(10), |_| 1), eq(0));
+        // 10 pages at once (tabs opened from a search), then a page a second
+        // for a minute, then the same again.
+        expect_that!(
+            browse(second, Duration::from_mins(2), |i| if i % 60 == 0 {
+                11
+            } else {
+                1
+            }),
+            eq(0)
+        );
+        // Bursts of 10 pages every 10 seconds for ten minutes.
+        expect_that!(
+            browse(second, Duration::from_mins(10), |i| if i % 10 == 0 {
+                10
+            } else {
+                0
+            }),
+            eq(0)
+        );
+        // A scraper at two pages a second is stopped within two minutes, and
+        // one at ten a second within ten seconds.
+        expect_that!(browse(second, Duration::from_mins(2), |_| 2), gt(0));
+        expect_that!(browse(second, Duration::from_secs(10), |_| 10), gt(0));
+    }
+
+    #[gtest]
     fn limits_an_ipv6_client_by_its_56() {
         let (limits, _) = limits();
         let caller = site(1);
-        for i in 0..200 {
+        for i in 0..60 {
             // Addresses spread over the /64s of one /56.
             let address = format!("2001:db8:1:2{i:02x}::1");
             expect_that!(check(&limits, &caller, &address), ok(eq(())));
@@ -584,6 +728,17 @@ mod tests {
             eq(Network(ip("2001:db8:1:200::")))
         );
         expect_that!(network("::ffff:192.0.2.1"), eq(Network(ip("192.0.2.1"))));
+    }
+
+    #[gtest]
+    fn evicts_pages_with_their_buckets() {
+        let (limits, clock) = limits();
+        load_page(&limits, &site(1), "192.0.2.1", 1, 2).unwrap();
+        expect_that!(limits.evict(), eq(1));
+        expect_that!(limits.pages.evict(clock.now()), eq(1));
+        clock.advance(Duration::from_secs(10));
+        expect_that!(limits.evict(), eq(0));
+        expect_that!(limits.pages.evict(clock.now()), eq(0));
     }
 
     #[gtest]

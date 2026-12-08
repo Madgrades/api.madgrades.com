@@ -6,10 +6,11 @@
   The Madgrades API serves the grade distributions, courses, instructors and
   subjects behind <a href="https://madgrades.com">madgrades.com</a>: each
   course's offerings by term, with their sections, meetings, instructors and
-  grades. It's a <a href="https://grpc.io">gRPC</a> API, which browsers can call
-  with gRPC-Web, and it supports reflection, so tools like
-  <a href="https://buf.build/docs/reference/cli/buf/curl/"><code>buf curl</code></a>
-  and <code>grpcurl</code> can call it without the <code>.proto</code> files.
+  grades. Call it with JSON over plain HTTP, from <code>curl</code>, any
+  language or a browser on any site, with the
+  <a href="https://connectrpc.com/docs/protocol/">Connect protocol</a>, or with
+  <a href="https://grpc.io">gRPC</a> and gRPC-Web clients generated from its
+  <code>.proto</code> files.
 </p>
 
 <h2>Quickstart</h2>
@@ -25,10 +26,11 @@
     {%- endmatch %}
   </li>
   <li>
-    Send it as <code>authorization</code> metadata with every call:
-<pre><code>buf curl --protocol grpcweb \
-  --header "Authorization: Bearer $MADGRADES_TOKEN" \
-  --data '{"query": "comp sci 577"}' \
+    Send it in an <code>Authorization: Bearer</code> header with every call,
+    a <code>POST</code> of the request as JSON to the method's path:
+<pre><code>curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"query": "comp sci 577"}' \
   {{ base_url }}/madgrades.v2.CourseService/SearchCourses</code></pre>
   </li>
   <li>
@@ -37,16 +39,26 @@
   </li>
 </ol>
 
-<h2>Tokens from v1</h2>
+<h2>API v1 is deprecated</h2>
+{% include "docs/v1_deprecated.html" %}
 <p>
-  Tokens from the first version of the API were carried over: they work with
-  both <code>/v1</code> and this version. Sign in with the same GitHub account
-  to see yours, give it a new value or delete it.
+  Deprecated means v1 keeps answering calls as it does today, with no new
+  features, until it's turned off on {{ crate::v1::sunset_day() }}.
 </p>
+<p>
+  Tokens from v1 were carried over: they work with both <code>/v1</code> and
+  this version, sent as <code>Authorization: Bearer</code>. Sign in with the
+  same GitHub account to see yours, give it a new value or delete it. The
+  <a href="/docs/migrate-from-v1">migration guide</a> maps every v1 endpoint
+  to v2.
+</p>
+
+{% include "data_terms.html" %}
 
 <h2>Links</h2>
 <ul>
   <li><a href="/docs">API reference</a></li>
+  <li><a href="/docs/migrate-from-v1">Migrating from v1</a></li>
   <li><a href="https://madgrades.com">madgrades.com</a>, the site built on it</li>
   <li><a href="https://github.com/Madgrades/api.madgrades.com">The source and issues on GitHub</a></li>
 </ul>
