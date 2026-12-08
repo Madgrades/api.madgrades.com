@@ -171,16 +171,17 @@ impl SearchRequest {
     /// with 0 for [`DEFAULT_PAGE_SIZE`] and at most
     /// [`MAX_PAGE_SIZE`](super::queries::list::MAX_PAGE_SIZE), and
     /// `page_token`, the previous page's `next_page_token` for the same
-    /// query or empty for the first.
+    /// query or empty for the first, and `skip`, how many results to pass
+    /// over after the token's offset, as [`Paging::new`] reads it.
     ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidArgument`] if any of them isn't valid.
-    pub fn parse(query: &str, page_size: i32, page_token: &str) -> Result<Self> {
+    pub fn parse(query: &str, page_size: i32, page_token: &str, skip: i32) -> Result<Self> {
         let key = RequestKey::of(&["search", query]);
         Ok(Self {
             query: Query::parse(query)?,
-            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?,
+            paging: Paging::new(page_size, page_token, skip, DEFAULT_PAGE_SIZE, key)?,
         })
     }
 }

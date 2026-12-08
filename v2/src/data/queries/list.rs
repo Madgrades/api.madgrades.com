@@ -52,7 +52,8 @@ impl ListRequest {
     /// its `page_size`, with 0 for [`DEFAULT_PAGE_SIZE`] and at most
     /// [`MAX_PAGE_SIZE`], its `page_token`, the previous page's
     /// `next_page_token` for the same parent, order and filter, or empty for
-    /// the first, its `order_by`, fields to sort by such as `gpa desc, name`,
+    /// the first, its `skip`, how many items to pass over after the token's
+    /// offset, as [`Paging::new`] reads it, its `order_by`, fields to sort by such as `gpa desc, name`,
     /// or empty for the default, and its `filter`, at most
     /// [`MAX_RESTRICTIONS`] restrictions on different fields joined by `AND`,
     /// such as `subjects:"subjects/266"`.
@@ -64,12 +65,13 @@ impl ListRequest {
         parent: &str,
         page_size: i32,
         page_token: &str,
+        skip: i32,
         order_by: &str,
         filter: &str,
     ) -> Result<Self> {
         let key = list_key(parent, order_by, filter);
         Ok(Self {
-            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?,
+            paging: Paging::new(page_size, page_token, skip, DEFAULT_PAGE_SIZE, key)?,
             order_by: parse_order_by(order_by)?,
             filter: parse_filter(filter)?,
         })
@@ -248,19 +250,38 @@ pub(crate) struct Paging {
 
 impl Paging {
     /// Reads `page_size`, with `default` for 0 and at most
-    /// [`MAX_PAGE_SIZE`], and `page_token`, which must be one made for a
-    /// request with `key`.
-    pub fn new(page_size: i32, page_token: &str, default: usize, key: RequestKey) -> Result<Self> {
+    /// [`MAX_PAGE_SIZE`], `page_token`, which must be one made for a request
+    /// with `key`, and `skip`, how many items to pass over after the token's
+    /// offset ([AIP-158](https://aip.dev/158)). Skipping lets a client jump to
+    /// a deep page in one call instead of walking every page before it. The
+    /// token's offset plus `skip` is at most [`page_token::MAX_OFFSET`].
+    pub fn new(
+        page_size: i32,
+        page_token: &str,
+        skip: i32,
+        default: usize,
+        key: RequestKey,
+    ) -> Result<Self> {
         let limit = match usize::try_from(page_size) {
             Ok(0) => default,
             Ok(size) => size.min(MAX_PAGE_SIZE),
             Err(_) => return Err(invalid("page_size can't be negative.")),
         };
-        let offset = if page_token.is_empty() {
+        let skip = usize::try_from(skip).map_err(|_| invalid("skip can't be negative."))?;
+        let start = if page_token.is_empty() {
             0
         } else {
             page_token::decode(page_token, key)?
         };
+        let offset = start
+            .checked_add(skip)
+            .filter(|&offset| offset <= page_token::MAX_OFFSET)
+            .ok_or_else(|| {
+                invalid(format!(
+                    "skip can be at most {} past the page_token's start.",
+                    page_token::MAX_OFFSET - start
+                ))
+            })?;
         Ok(Self { limit, offset, key })
     }
 
