@@ -459,17 +459,12 @@ impl<'a> Reader<'a> {
     }
 
     /// The resource a method is about: the resource it returns, the
-    /// resource its response lists, or for a custom method, the resource its
-    /// request's `name` refers to.
+    /// resource its request's `name` refers to, as a custom method's does,
+    /// or the resource its response lists. A page method's `name` decides
+    /// over the courses its page lists.
     fn method_resource(&self, method: &MethodDescriptor) -> Option<&ResourceInfo> {
         let output = method.output();
         self.resource_info(&output)
-            .or_else(|| {
-                output.fields().find_map(|field| match field.kind() {
-                    Kind::Message(message) if field.is_list() => self.resource_info(&message),
-                    _ => None,
-                })
-            })
             .or_else(|| {
                 let name = method.input().get_field_by_name("name")?;
                 let reference =
@@ -478,6 +473,12 @@ impl<'a> Reader<'a> {
                 self.resources
                     .iter()
                     .find(|resource| resource.resource_type == resource_type)
+            })
+            .or_else(|| {
+                output.fields().find_map(|field| match field.kind() {
+                    Kind::Message(message) if field.is_list() => self.resource_info(&message),
+                    _ => None,
+                })
             })
     }
 }
@@ -641,6 +642,7 @@ mod tests {
                 "InstructorService",
                 "InstructorPageService",
                 "SubjectService",
+                "SubjectPageService",
                 "VersionService"
             ]
         );
@@ -805,7 +807,7 @@ mod tests {
     fn lists_every_method() {
         let api = api();
         let methods: Vec<_> = api.methods().collect();
-        assert_eq!(methods.len(), 20);
+        assert_eq!(methods.len(), 21);
         assert!(methods.contains(&"madgrades.v2.CourseService/GetCourseOfferingGrades"));
         let instructor = api.resource("instructor").unwrap();
         assert!(
@@ -813,6 +815,13 @@ mod tests {
                 .methods
                 .iter()
                 .any(|m| m.grpc == "madgrades.v2.InstructorPageService/ShowInstructorPage")
+        );
+        let subject = api.resource("subject").unwrap();
+        assert!(
+            subject
+                .methods
+                .iter()
+                .any(|m| m.grpc == "madgrades.v2.SubjectPageService/ShowSubjectPage")
         );
         for service in &api.services {
             for method in &service.methods {

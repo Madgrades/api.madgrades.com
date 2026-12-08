@@ -45,6 +45,7 @@ pub mod instructor_page;
 pub mod instructors;
 pub mod list;
 pub mod offerings;
+pub mod subject_page;
 pub mod subjects;
 pub mod terms;
 

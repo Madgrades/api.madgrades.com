@@ -182,6 +182,16 @@ MATERIALIZED_VIEWS = {
     + ", ".join(f"coalesce(sum(t.{x}), 0)" for x in COUNTS)
     + ", min(t.term_code), max(t.term_code) FROM instructors i "
     "LEFT JOIN mv_instructor_terms t USING (instructor_id) GROUP BY i.instructor_id",
+    "mv_subject_terms": f"SELECT g.subject_code, g.term_code, {SUMS} FROM grades g "
+    "GROUP BY g.subject_code, g.term_code",
+    "mv_subject": "SELECT s.subject_code, "
+    + ", ".join(f"coalesce(sum(t.{x}), 0)" for x in COUNTS)
+    + ", min(t.term_code), max(t.term_code) FROM subjects s "
+    "LEFT JOIN mv_subject_terms t USING (subject_code) GROUP BY s.subject_code",
+    "mv_subject_courses": "SELECT m.subject_code, m.course_id, coalesce(cg.graded, 0), "
+    "coalesce(cg.grade_reports, 0), cg.gpa FROM (SELECT DISTINCT o.subject_code, co.course_id "
+    "FROM offerings o JOIN course_offerings co USING (course_offering_id)) m "
+    "LEFT JOIN course_grades cg USING (course_id)",
 }
 
 
