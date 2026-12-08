@@ -1,27 +1,27 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT c.course_id AS \"id!\", coalesce(c.course_number, '') AS \"number!: String\",\n               coalesce(c.title, '') AS \"title!: String\", coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM courses c LEFT JOIN course_grades g USING (course_id)\n           WHERE c.course_id = ?1",
+  "query": "SELECT s.subject_code AS \"code!\",\n               coalesce(s.display_name, s.name, '') AS \"display_name!: String\",\n               coalesce(s.abbreviation, '') AS \"abbreviation!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM subjects s LEFT JOIN subject_grades g USING (subject_code)\n           WHERE s.subject_code = ?1",
   "describe": {
     "columns": [
       {
-        "name": "id!",
+        "name": "code!",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "courses",
-            "name": "course_id"
+            "table": "subjects",
+            "name": "subject_code"
           }
         }
       },
       {
-        "name": "number!: String",
+        "name": "display_name!: String",
         "ordinal": 1,
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "name": "title!: String",
+        "name": "abbreviation!: String",
         "ordinal": 2,
         "type_info": "Text",
         "origin": "Expression"
@@ -44,7 +44,7 @@
         "type_info": "Null",
         "origin": {
           "Table": {
-            "table": "course_grades",
+            "table": "subject_grades",
             "name": "gpa"
           }
         }
@@ -62,5 +62,5 @@
       true
     ]
   },
-  "hash": "beb2c4a21f852c06891b413251382e53e60dd7f3f2143a784826cf798fc6dde5"
+  "hash": "bb67ec14d31db830b441136fdec0f4edd7ca650ab7f8d2826763a89968f79648"
 }

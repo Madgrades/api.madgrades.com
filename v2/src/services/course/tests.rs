@@ -53,7 +53,7 @@ async fn gets_a_course() {
         .into_inner();
     expect_that!(course.name, eq(&format!("courses/{CS_252}")));
     expect_that!(course.number, eq("252"));
-    expect_that!(course.title, eq("Intro to Computer Engineering"));
+    expect_that!(course.title, eq("Introduction to Computer Engineering"));
     expect_that!(
         course.subjects,
         elements_are![eq("subjects/266"), eq("subjects/320")]

@@ -510,6 +510,18 @@ async fn searches_the_fixture() {
 }
 
 #[tokio::test]
+async fn finds_a_course_by_its_full_title_or_its_report_title() {
+    // COMP SCI 540's report title is "Intro-Artificl Intelligence" and its
+    // full title "Introduction to Artificial Intelligence".
+    const CS_540: &str = "9c6bf9c7-02b9-3540-af32-ca0fce138f07";
+    let db = crate::data::testing::database().await;
+    for text in ["artificial intelligence", "artificl intelligence"] {
+        let found = courses(&db, &query(text), 10).await.unwrap();
+        assert_eq!(found.first().map(String::as_str), Some(CS_540), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn pages_results() {
     let db = crate::data::testing::database().await;
     let search = async |page_size, page_token: &str| {

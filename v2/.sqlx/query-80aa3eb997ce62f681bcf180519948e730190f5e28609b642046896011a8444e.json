@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT c.course_id AS \"id!\", coalesce(c.course_number, '') AS \"number!: String\",\n               coalesce(c.title, '') AS \"title!: String\", coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM courses c LEFT JOIN course_grades g USING (course_id)\n           WHERE c.course_id IN (SELECT value FROM json_each(?1))",
+  "query": "SELECT c.course_id AS \"id!\", coalesce(c.course_number, '') AS \"number!: String\",\n               coalesce(c.full_title, c.title, '') AS \"title!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM courses c LEFT JOIN course_grades g USING (course_id)\n           WHERE c.course_id IN (SELECT value FROM json_each(?1))",
   "describe": {
     "columns": [
       {
@@ -62,5 +62,5 @@
       true
     ]
   },
-  "hash": "f5e0c3462e247b7cb2a2de716cac52ea8b121be1d4b9cbd103ad96060034fbaa"
+  "hash": "80aa3eb997ce62f681bcf180519948e730190f5e28609b642046896011a8444e"
 }

@@ -271,11 +271,14 @@ message Course {
     (google.api.resource_reference) = {type: "api.madgrades.com/Subject"}
   ];
 
-  // The course's title in its latest offering with one, such as
-  // `Introduction to Algorithms`.
+  // The course's full title from the catalog, such as `Introduction to
+  // Algorithms`. A course the catalog has no match for has its latest
+  // offering's title as the grade reports abbreviate it, such as `Intro to
+  // Algorithms`.
   string title = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Every title the course has had, newest first, each once.
+  // Every title the course has had, newest first, each once. The one it has
+  // now is its full title, as in `title`.
   repeated string titles = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // IDs the course had before, which the API still accepts in its place.
@@ -381,7 +384,9 @@ message CourseOffering {
   ];
 
   // The course's title in the term, such as `Introduction to Algorithms`, or
-  // empty if the registrar didn't report one.
+  // empty if the registrar didn't report one. It's the course's full title
+  // when the course has the same title now, and otherwise the title as the
+  // grade reports abbreviate it.
   string title = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // The course offering's sections, by component and number.
