@@ -26,6 +26,7 @@ map.
 flowchart LR
   Site["madgrades.com"] -- "gRPC-Web" --> V2["v2 server"]
   Clients["Other clients"] -- "Connect JSON, gRPC, /v1 JSON" --> V2
+  Assistants["AI assistants"] -- "MCP at /mcp" --> V2
   V2 -- "/v1, /assets" --> V1["v1 Rails app"]
   V2 --> CourseDb[("course-db.sqlite, read-only")]
   V2 --> ApiDb[("api.sqlite")]
@@ -44,6 +45,8 @@ today:
   into `data`'s `ListRequest` and `SearchRequest`), reads the current
   `course-db.sqlite` through the response cache, and converts the rows to
   wire messages; `services::status` maps errors to gRPC codes.
+  `services::mcp` is the MCP server at `/mcp`, whose tools call the
+  services' methods in-process.
 - `accounts/`: the pages (landing, account, tokens, sign-in), tokens and
   when they were last used, the token check, site keys, the v1
   import.

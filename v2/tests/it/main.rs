@@ -13,6 +13,7 @@ mod docs;
 mod health;
 mod import_v1;
 mod limits;
+mod mcp;
 mod serve;
 mod support;
 mod v1;

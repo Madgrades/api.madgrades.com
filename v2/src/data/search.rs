@@ -308,6 +308,21 @@ impl CourseSearchRequest {
     }
 }
 
+impl CourseSearchRequest {
+    /// A course search a page method builds: `query`'s words, parsed as
+    /// [`Query::parse`] parses them, with `list`'s page, order and filter.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if the query isn't valid.
+    pub(crate) fn built(query: &str, list: ListRequest) -> Result<Self> {
+        Ok(Self {
+            query: Query::parse(query)?,
+            list,
+        })
+    }
+}
+
 /// The page of courses that match `request`'s query, its filter by
 /// `filters`, those that match every word first, each group best match
 /// first unless it sorts them by `order`, with how

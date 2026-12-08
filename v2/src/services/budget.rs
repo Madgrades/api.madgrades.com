@@ -12,12 +12,18 @@
 //! handles on the same connections with different versions, and the response
 //! cache, keyed by version, clears whenever the version changes.
 
-use std::{sync::Arc, time::Instant};
+mod page_calls;
+
+use std::{num::NonZeroU32, sync::Arc, time::Instant};
 
 use tonic::transport::Channel;
 
 use crate::{
     AppState, Config,
+    accounts::{
+        Limit,
+        site_key::{self, Origin},
+    },
     data::Database,
     proto::madgrades::v2::{
         BatchGetInstructorsRequest, GetCourseGradesRequest, GetCourseOfferingGradesRequest,
@@ -25,11 +31,14 @@ use crate::{
         GetInstructorRequest, GetSubjectRequest, GetTermRequest, ListCourseOfferingsRequest,
         ListCoursesRequest, ListInstructorsRequest, ListSubjectsRequest, ListTermsRequest,
         ResolveCourseListingRequest, SearchCoursesRequest, SearchInstructorsRequest,
-        SearchSubjectsRequest, course_service_client::CourseServiceClient,
+        SearchSubjectsRequest, ShowExplorePageRequest, ShowSearchPageRequest,
+        course_service_client::CourseServiceClient,
+        explore_page_service_client::ExplorePageServiceClient,
         instructor_service_client::InstructorServiceClient,
+        search_page_service_client::SearchPageServiceClient,
         subject_service_client::SubjectServiceClient, term_service_client::TermServiceClient,
     },
-    services::testing::Server,
+    services::testing::{SITE, Server},
 };
 
 /// A method's budget on a GitHub-hosted runner unless it has its own. The
@@ -141,6 +150,8 @@ struct Clients {
     instructors: InstructorServiceClient<Channel>,
     subjects: SubjectServiceClient<Channel>,
     terms: TermServiceClient<Channel>,
+    explore_pages: ExplorePageServiceClient<Channel>,
+    search_pages: SearchPageServiceClient<Channel>,
 }
 
 /// A request to one of the methods.
@@ -163,6 +174,8 @@ enum Rpc {
     SearchSubjects(SearchSubjectsRequest),
     GetTerm(GetTermRequest),
     ListTerms(ListTermsRequest),
+    ShowExplorePage(ShowExplorePageRequest),
+    ShowSearchPage(ShowSearchPageRequest),
 }
 
 impl Rpc {
@@ -247,6 +260,16 @@ impl Rpc {
                 .err(),
             Self::GetTerm(m) => c.terms.get_term(server.request(m.clone())).await.err(),
             Self::ListTerms(m) => c.terms.list_terms(server.request(m.clone())).await.err(),
+            Self::ShowExplorePage(m) => c
+                .explore_pages
+                .show_explore_page(server.site_request(m.clone()))
+                .await
+                .err(),
+            Self::ShowSearchPage(m) => c
+                .search_pages
+                .show_search_page(server.site_request(m.clone()))
+                .await
+                .err(),
         };
         assert!(status.is_none(), "{status:?}");
     }
@@ -266,6 +289,7 @@ fn calls(worst: &Worst) -> Vec<Call> {
     calls.extend(other_calls(worst));
     calls.extend(list_calls(&subject));
     calls.extend(search_calls(&subject, &instructor));
+    calls.extend(page_calls::calls(&subject, &instructor));
     calls
 }
 
@@ -550,13 +574,29 @@ async fn every_method_is_within_its_budget() {
     .await
     .unwrap();
     let course_db = state.course_db().clone();
+    let accounts = state.accounts().clone();
     let server = Server::serve(state).await;
+    // The page methods take only the site key, whose limit is sized for
+    // people browsing; this test calls far faster.
+    let unlimited = NonZeroU32::new(1_000_000).unwrap();
+    site_key::set_limit(
+        accounts.db(),
+        &Origin::parse(SITE).unwrap(),
+        Limit {
+            burst: unlimited,
+            per_second: unlimited,
+        },
+    )
+    .await
+    .unwrap();
     let channel = server.channel().await;
     let mut clients = Clients {
         courses: CourseServiceClient::new(channel.clone()),
         instructors: InstructorServiceClient::new(channel.clone()),
         subjects: SubjectServiceClient::new(channel.clone()),
-        terms: TermServiceClient::new(channel),
+        terms: TermServiceClient::new(channel.clone()),
+        explore_pages: ExplorePageServiceClient::new(channel.clone()),
+        search_pages: SearchPageServiceClient::new(channel),
     };
 
     let mut over = Vec::new();

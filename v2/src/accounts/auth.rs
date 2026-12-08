@@ -33,6 +33,8 @@ pub const PUBLIC_PREFIXES: &[&str] = &["/madgrades.v2.VersionService/", "/grpc.r
 /// the resource services are the stable API.
 pub const SITE_ONLY_PREFIXES: &[&str] = &[
     "/madgrades.v2.CoursePageService/",
+    "/madgrades.v2.ExplorePageService/",
+    "/madgrades.v2.SearchPageService/",
     "/madgrades.v2.InstructorPageService/",
     "/madgrades.v2.SubjectPageService/",
 ];

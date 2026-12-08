@@ -164,6 +164,12 @@ impl Limit {
     /// flooding the server.
     pub const ANONYMOUS: Self = Self::new(100, 10);
 
+    /// The limit per client address for the MCP server, which anyone may
+    /// call without a token: 60 calls a minute, with bursts of 120, so an
+    /// assistant answering a question with a few calls never waits, while
+    /// copying the dataset through it takes days.
+    pub const MCP: Self = Self::new(120, 1);
+
     /// The limit per client address for the sign-in routes, since each
     /// callback makes the server call GitHub. Signing in is two requests.
     pub const SIGN_IN: Self = Self::new(10, 1);

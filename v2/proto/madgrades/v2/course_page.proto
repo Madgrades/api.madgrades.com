@@ -168,6 +168,10 @@ message CoursePageInstructor {
 
   // The year of the last term they taught the course in.
   int32 last_year = 5;
+
+  // How many A to F grades the instructor gave in the course, across every
+  // term, which says how much their `gpa` rests on.
+  int32 graded = 6;
 }
 
 // A choice in the course page's term picker.

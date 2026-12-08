@@ -8,7 +8,7 @@ use super::{
     GradeTotals, ids_json, in_order, is_code,
     list::{
         AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
-        subject, text,
+        Value, subject, text,
     },
 };
 use crate::data::{Database, Error, Result};
@@ -144,9 +144,28 @@ pub async fn get(db: &Database, id: &str) -> Result<Instructor> {
 ///
 /// Returns [`Error::NotFound`] if any of them doesn't exist.
 pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Instructor>> {
+    let found = found(db, ids).await?;
+    in_order(ids, &found, |id| format!("instructors/{id}"))
+}
+
+/// The instructors with `ids` that exist, in their order.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn existing(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Instructor>> {
+    let mut found = found(db, ids).await?;
+    Ok(ids
+        .iter()
+        .filter_map(|id| found.remove(id.as_ref()))
+        .collect())
+}
+
+/// The instructors with `ids` that exist, by ID.
+async fn found(db: &Database, ids: &[impl AsRef<str>]) -> Result<HashMap<String, Instructor>> {
     let json = ids_json(ids.iter().map(AsRef::as_ref));
     // [`SELECT`] with the macros' type overrides.
-    let found: HashMap<String, Instructor> = sqlx::query_as!(
+    Ok(sqlx::query_as!(
         Row,
         r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
                coalesce(g.graded, 0) AS "graded!: i64",
@@ -160,8 +179,7 @@ pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Ins
     .await?
     .into_iter()
     .map(|row| (row.id.clone(), Instructor::from(row)))
-    .collect();
-    in_order(ids, &found, |id| format!("instructors/{id}"))
+    .collect())
 }
 
 /// Lists instructors, by ID unless `request` sorts them by `name` (their ID),
@@ -173,10 +191,28 @@ pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Ins
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Instructor>> {
-    let page = Plan::new(request, ORDER, FILTERS, "", "g.instructor_id")?
-        .counting_from(COUNT)
-        .page::<Row>(db, SELECT)
-        .await?;
+    let plan = Plan::new(request, ORDER, FILTERS, "", "g.instructor_id")?;
+    page(db, plan).await
+}
+
+/// Lists the instructors with `ids`, as [`list`] lists every instructor.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if `request` isn't valid.
+pub async fn list_among(
+    db: &Database,
+    request: &ListRequest,
+    ids: &[String],
+) -> Result<Page<Instructor>> {
+    let ids = ids.iter().cloned().map(Value::Text).collect();
+    let plan = Plan::new(request, ORDER, FILTERS, "", "g.instructor_id")?
+        .and_any("g.instructor_id = ?", ids);
+    page(db, plan).await
+}
+
+async fn page(db: &Database, plan: Plan) -> Result<Page<Instructor>> {
+    let page = plan.counting_from(COUNT).page::<Row>(db, SELECT).await?;
     Ok(page.map(Instructor::from))
 }
 

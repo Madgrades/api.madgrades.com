@@ -1,0 +1,171 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "madgrades/v2/term.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "ExplorePageProto";
+option java_package = "com.madgrades.v2";
+
+// madgrades.com's explore pages, in one call: the explore page's view model,
+// read from course-db's grade totals. Only the site key may call it, and its
+// messages change with the site's page; the resource services are the stable
+// API.
+service ExplorePageService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Returns a page of the explore table of courses, instructors or subjects,
+  // with what the page's filters and notes show.
+  //
+  // Request to `madgrades.v2.ExplorePageService/ShowExplorePage`:
+  //
+  // ```textproto
+  // entity: EXPLORE_ENTITY_COURSES
+  // sort: EXPLORE_SORT_GPA
+  // subjects: "subjects/266"
+  // ```
+  //
+  // Response, a `madgrades.v2.ShowExplorePageResponse`:
+  //
+  // ```textproto
+  // rows { resource: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a" display_name: "Introduction to Algorithms" codes: "COMP SCI 577" graded: 12050 average_graded: 61.2 gpa: 3.0153 }
+  // total_count: 48
+  // page_count: 4
+  // subjects { resource: "subjects/266" display_name: "Computer Sciences" }
+  // first_term { name: "terms/1072" display_name: "Fall 2006" season: SEASON_FALL year: 2006 }
+  // ```
+  rpc ShowExplorePage(ShowExplorePageRequest) returns (ShowExplorePageResponse) {
+    option (google.api.method_signature) = "entity";
+  }
+}
+
+// The request message for `ShowExplorePage`.
+message ShowExplorePageRequest {
+  // What to list.
+  ExploreEntity entity = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // What to sort by.
+  ExploreSort sort = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Whether to sort smallest first rather than largest first.
+  bool ascending = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // Subjects' resource names, such as `subjects/266`: courses listed under
+  // any of them, or instructors who taught a section in any of them.
+  // Subjects don't take it.
+  repeated string subjects = 4 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "api.madgrades.com/Subject"
+  ];
+
+  // Instructors' resource names, such as `instructors/0006043085`: courses
+  // any of them taught a section of, or those of them who taught in the
+  // subjects. Instructors that don't exist are left out, and subjects don't
+  // take it.
+  repeated string instructors = 5 [
+    (google.api.field_behavior) = OPTIONAL,
+    (google.api.resource_reference).type = "api.madgrades.com/Instructor"
+  ];
+
+  // The fewest A to F grades a row has in all. Unset, it's madgrades.com's
+  // default for the entity (1,500 for courses, 500 for instructors and
+  // subjects), or 0 when instructors are picked.
+  optional int32 min_graded = 6 [(google.api.field_behavior) = OPTIONAL];
+
+  // The fewest A to F grades a row has per grade report on average. Unset,
+  // it's madgrades.com's default for the entity (25 for courses and
+  // instructors, 1 for subjects), or 0 when instructors are picked.
+  optional int32 min_average_graded = 7 [(google.api.field_behavior) = OPTIONAL];
+
+  // The page to show, of 15 rows, from 1; 0 is the first.
+  int32 page = 8 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Everything madgrades.com's explore page shows, shaped as it shows it.
+// It's the site's view model: only the site key may read it, and its shape
+// follows the site's page rather than the API's compatibility rules.
+message ShowExplorePageResponse {
+  // The page's rows, in order.
+  repeated ExploreRow rows = 1;
+
+  // How many rows match, on every page.
+  int32 total_count = 2;
+
+  // How many pages of rows there are, at least 1.
+  int32 page_count = 3;
+
+  // The request's subjects that exist, for their filter chips, in the
+  // request's order.
+  repeated FilterChoice subjects = 4;
+
+  // The request's instructors that exist, for their filter chips, in the
+  // request's order.
+  repeated FilterChoice instructors = 5;
+
+  // The oldest term the totals count, unset without terms.
+  Term first_term = 6;
+}
+
+// A row of the explore table.
+message ExploreRow {
+  // The course's, instructor's or subject's resource name.
+  string resource = 1;
+
+  // The course's title, the instructor's name or the subject's name.
+  string display_name = 2;
+
+  // A course's codes, one per subject it's listed under, such as
+  // `COMP SCI 577`, by abbreviation; empty for instructors and subjects.
+  repeated string codes = 3;
+
+  // How many A to F grades were given.
+  int32 graded = 4;
+
+  // How many A to F grades were given per grade report on average, 0
+  // without grade reports.
+  double average_graded = 5;
+
+  // The GPA, unset without A to F grades.
+  optional double gpa = 6;
+}
+
+// A picked filter's choice, as its chip shows it.
+message FilterChoice {
+  // The subject's or instructor's resource name.
+  string resource = 1;
+
+  // The subject's or instructor's name.
+  string display_name = 2;
+}
+
+// What an explore page lists.
+enum ExploreEntity {
+  // Not given; the request is invalid.
+  EXPLORE_ENTITY_UNSPECIFIED = 0;
+
+  // Courses.
+  EXPLORE_ENTITY_COURSES = 1;
+
+  // Instructors.
+  EXPLORE_ENTITY_INSTRUCTORS = 2;
+
+  // Subjects.
+  EXPLORE_ENTITY_SUBJECTS = 3;
+}
+
+// What an explore page sorts by.
+enum ExploreSort {
+  // How many A to F grades were given, the default.
+  EXPLORE_SORT_UNSPECIFIED = 0;
+
+  // The GPA; those without one sort last either way.
+  EXPLORE_SORT_GPA = 1;
+
+  // How many A to F grades were given per grade report on average, the
+  // average class size.
+  EXPLORE_SORT_AVERAGE_GRADED = 2;
+}
