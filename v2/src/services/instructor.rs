@@ -52,6 +52,7 @@ impl instructor_service_server::InstructorService for InstructorService {
             "",
             request.page_size,
             &request.page_token,
+            request.skip,
             &request.order_by,
             &request.filter,
         )?;
@@ -115,7 +116,12 @@ impl instructor_service_server::InstructorService for InstructorService {
         request: Request<SearchInstructorsRequest>,
     ) -> Result<Response<SearchInstructorsResponse>, Status> {
         let request = request.into_inner();
-        let search = SearchRequest::parse(&request.query, request.page_size, &request.page_token)?;
+        let search = SearchRequest::parse(
+            &request.query,
+            request.page_size,
+            &request.page_token,
+            request.skip,
+        )?;
         respond(
             &self.state,
             "madgrades.v2.InstructorService/SearchInstructors",

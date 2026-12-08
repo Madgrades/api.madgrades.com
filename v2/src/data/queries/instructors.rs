@@ -4,7 +4,10 @@ use sqlx::FromRow;
 
 use super::{
     GradeTotals,
-    list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, subject, text},
+    list::{
+        AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
+        subject, text,
+    },
 };
 use crate::data::{Database, Error, Result};
 
@@ -51,6 +54,7 @@ const ORDER: &[(&str, &str)] = &[
     ("name", "i.instructor_id"),
     ("gpa", "g.gpa"),
     ("graded", "coalesce(g.graded, 0)"),
+    AVERAGE_GRADED_ORDER,
 ];
 
 const FILTERS: &[FilterField] = &[
@@ -154,7 +158,7 @@ mod tests {
     #[tokio::test]
     async fn lists_instructors() {
         let db = database().await;
-        let request = ListRequest::parse("", 2, "", "graded desc", "").unwrap();
+        let request = ListRequest::parse("", 2, "", 0, "graded desc", "").unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].id, "0003467904");
         assert!(page.items[0].grades.graded >= page.items[1].grades.graded);
@@ -162,7 +166,7 @@ mod tests {
 
         let name = page.items[0].display_name.clone();
         let request =
-            ListRequest::parse("", 0, "", "", &format!("display_name = {name:?}")).unwrap();
+            ListRequest::parse("", 0, "", 0, "", &format!("display_name = {name:?}")).unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].id, "0003467904");
     }
@@ -172,7 +176,7 @@ mod tests {
     async fn lists_instructors_with_at_least_so_many_grades() {
         let db = database().await;
         let list = async |filter| {
-            let request = ListRequest::parse("", 0, "", "", filter).unwrap();
+            let request = ListRequest::parse("", 0, "", 0, "", filter).unwrap();
             list(&db, &request).await.unwrap()
         };
         // Instructors with no grades count as 0, so a bound of 0 keeps them all.
@@ -193,7 +197,7 @@ mod tests {
     async fn lists_the_instructors_of_a_subject() {
         let db = database().await;
         let page = async |filter| {
-            let request = ListRequest::parse("", 0, "", "graded desc", filter).unwrap();
+            let request = ListRequest::parse("", 0, "", 0, "graded desc", filter).unwrap();
             list(&db, &request).await.unwrap()
         };
         let ece = page(r#"subjects:"subjects/320""#).await;
@@ -205,7 +209,7 @@ mod tests {
         );
         let busy = page(r#"subjects:"subjects/320" AND graded >= 360"#).await;
         expect_that!(busy.total_size, some(eq(2)));
-        let request = ListRequest::parse("", 0, "", "", r#"subjects:"courses/1""#).unwrap();
+        let request = ListRequest::parse("", 0, "", 0, "", r#"subjects:"courses/1""#).unwrap();
         let error = list(&db, &request).await.unwrap_err();
         assert!(
             matches!(error, Error::InvalidArgument(m) if m == r#"filter's subjects can't be "courses/1"."#)

@@ -554,7 +554,7 @@ async fn ranks_a_course_search_as_the_ranking_tests_do() {
     // it must rank as the search these tests check does.
     let db = crate::data::testing::database().await;
     for text in ["cs 300", "math", "intro", "calculus 2", "programing"] {
-        let request = CourseSearchRequest::parse(text, 0, "", "", "").unwrap();
+        let request = CourseSearchRequest::parse(text, 0, "", 0, "", "").unwrap();
         let page = crate::data::queries::courses::search(&db, &request)
             .await
             .unwrap();
@@ -585,7 +585,7 @@ async fn finds_a_course_by_its_full_title_or_its_report_title() {
 async fn pages_results() {
     let db = crate::data::testing::database().await;
     let search = async |page_size, page_token: &str| {
-        let request = SearchRequest::parse("math", page_size, page_token).unwrap();
+        let request = SearchRequest::parse("math", page_size, page_token, 0).unwrap();
         page(&request, async |q, n| courses(&db, q, n).await)
             .await
             .unwrap()
@@ -601,11 +601,18 @@ async fn pages_results() {
     assert_eq!(second.items, all.items[2..]);
     assert_eq!(second.next_page_token, None);
 
+    let skip = SearchRequest::parse("math", 1, "", 2).unwrap();
+    let skipped = page(&skip, async |q, n| courses(&db, q, n).await)
+        .await
+        .unwrap();
+    assert_eq!(skipped.items, all.items[2..]);
+    assert_eq!(skipped.next_page_token, None);
+
     for (query, page_token, message) in [
         ("math", "x", "page_token isn't a token this API returned."),
         (" ", "", "query is required."),
     ] {
-        let error = SearchRequest::parse(query, 0, page_token).unwrap_err();
+        let error = SearchRequest::parse(query, 0, page_token, 0).unwrap_err();
         assert!(
             matches!(&error, crate::data::Error::InvalidArgument(m) if m == message),
             "{error}"
@@ -658,13 +665,13 @@ fn merges_repeated_words() {
 #[tokio::test]
 async fn rejects_another_querys_page_token() {
     let db = crate::data::testing::database().await;
-    let request = SearchRequest::parse("math", 1, "").unwrap();
+    let request = SearchRequest::parse("math", 1, "", 0).unwrap();
     let first = page(&request, async |q, n| courses(&db, q, n).await)
         .await
         .unwrap();
     let token = first.next_page_token.unwrap();
-    expect_that!(SearchRequest::parse("math", 1, &token), ok(anything()));
-    let error = SearchRequest::parse("history", 1, &token).unwrap_err();
+    expect_that!(SearchRequest::parse("math", 1, &token, 0), ok(anything()));
+    let error = SearchRequest::parse("history", 1, &token, 0).unwrap_err();
     expect_that!(
         error.to_string(),
         contains_substring("page_token is for a request with other fields")

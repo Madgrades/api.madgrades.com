@@ -5,7 +5,8 @@ use sqlx::FromRow;
 use super::{
     GradeTotals, Kind, current_id, grouped, ids_json, legacy_ids_of,
     list::{
-        AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, instructor, subject, text,
+        AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
+        instructor, subject, text,
     },
 };
 use crate::data::{
@@ -65,6 +66,7 @@ const ORDER: &[(&str, &str)] = &[
     ("gpa", "g.gpa"),
     ("graded", "coalesce(g.graded, 0)"),
     NUMBER,
+    AVERAGE_GRADED_ORDER,
 ];
 
 /// What a search can sort by instead of its best match.
@@ -274,12 +276,14 @@ mod tests {
     async fn lists_courses() {
         let all = ListRequest::default();
         assert_eq!(numbers(&all).await.len(), 10);
-        let math = ListRequest::parse("", 0, "", "gpa desc", r#"subjects:"subjects/600""#).unwrap();
+        let math =
+            ListRequest::parse("", 0, "", 0, "gpa desc", r#"subjects:"subjects/600""#).unwrap();
         assert_eq!(numbers(&math).await, ["340", "221", "222"]);
         let cross_listed = ListRequest::parse(
             "",
             0,
             "",
+            0,
             "",
             r#"subjects:"subjects/320" AND number = "252""#,
         )
@@ -294,7 +298,8 @@ mod tests {
     #[gtest]
     #[tokio::test]
     async fn lists_courses_by_number_and_instructor() {
-        let request = |order_by, filter| ListRequest::parse("", 0, "", order_by, filter).unwrap();
+        let request =
+            |order_by, filter| ListRequest::parse("", 0, "", 0, order_by, filter).unwrap();
         expect_that!(
             numbers(&request(
                 "number",
@@ -326,7 +331,8 @@ mod tests {
         filter: &str,
     ) -> (Vec<String>, Option<i64>) {
         let db = database().await;
-        let request = CourseSearchRequest::parse(query, page_size, "", order_by, filter).unwrap();
+        let request =
+            CourseSearchRequest::parse(query, page_size, "", 0, order_by, filter).unwrap();
         let page = search(&db, &request).await.unwrap();
         (
             page.items.into_iter().map(|c| c.number).collect(),
@@ -380,7 +386,7 @@ mod tests {
     async fn pages_a_filtered_search() {
         let db = database().await;
         let request = |page_token: &str| {
-            CourseSearchRequest::parse("cs", 2, page_token, "number", "").unwrap()
+            CourseSearchRequest::parse("cs", 2, page_token, 0, "number", "").unwrap()
         };
         let first = search(&db, &request("")).await.unwrap();
         let token = first.next_page_token.clone().unwrap();
@@ -395,15 +401,41 @@ mod tests {
         expect_that!(second.next_page_token, none());
         // A token is for its own order and filter.
         expect_that!(
-            CourseSearchRequest::parse("cs", 2, &token, "", ""),
+            CourseSearchRequest::parse("cs", 2, &token, 0, "", ""),
             err(anything())
         );
     }
 
     #[gtest]
     #[tokio::test]
+    async fn sorts_courses_by_average_graded() {
+        let db = database().await;
+        for (order_by, descending) in [("average_graded", false), ("average_graded desc", true)] {
+            let request = ListRequest::parse("", 0, "", 0, order_by, "").unwrap();
+            let page = list(&db, &request).await.unwrap();
+            let average = |c: &Course| match c.grades.grade_reports {
+                0 => 0.0,
+                n => {
+                    f64::from(i32::try_from(c.grades.graded).unwrap())
+                        / f64::from(i32::try_from(n).unwrap())
+                }
+            };
+            let mut averages: Vec<f64> = page.items.iter().map(average).collect();
+            expect_that!(averages, len(eq(10)));
+            expect_that!(averages.iter().any(|&a| a.fract() != 0.0), eq(true));
+            let shown = averages.clone();
+            averages.sort_by(f64::total_cmp);
+            if descending {
+                averages.reverse();
+            }
+            expect_that!(shown, eq(&averages), "{order_by}");
+        }
+    }
+
+    #[gtest]
+    #[tokio::test]
     async fn lists_courses_with_at_least_so_many_grades() {
-        let request = |filter| ListRequest::parse("", 0, "", "graded desc", filter).unwrap();
+        let request = |filter| ListRequest::parse("", 0, "", 0, "graded desc", filter).unwrap();
         // 300 averages 194.4 grades a report, so it's in at 194 and out at 195.
         expect_that!(
             numbers(&request("graded >= 1500 AND average_graded >= 194")).await,

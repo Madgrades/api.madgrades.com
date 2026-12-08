@@ -50,6 +50,7 @@ impl subject_service_server::SubjectService for SubjectService {
             "",
             request.page_size,
             &request.page_token,
+            request.skip,
             &request.order_by,
             &request.filter,
         )?;
@@ -78,7 +79,12 @@ impl subject_service_server::SubjectService for SubjectService {
         request: Request<SearchSubjectsRequest>,
     ) -> Result<Response<SearchSubjectsResponse>, Status> {
         let request = request.into_inner();
-        let search = SearchRequest::parse(&request.query, request.page_size, &request.page_token)?;
+        let search = SearchRequest::parse(
+            &request.query,
+            request.page_size,
+            &request.page_token,
+            request.skip,
+        )?;
         respond(
             &self.state,
             "madgrades.v2.SubjectService/SearchSubjects",

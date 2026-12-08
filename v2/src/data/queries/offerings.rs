@@ -497,7 +497,7 @@ mod tests {
             .collect();
         assert_eq!(terms, [1252, 1244, 1244]);
 
-        let request = ListRequest::parse("", 0, "", "", "term = terms/1252").unwrap();
+        let request = ListRequest::parse("", 0, "", 0, "", "term = terms/1252").unwrap();
         assert_eq!(
             list_ids(Some(CS_252), &request).await,
             [(1252, CS_252_1252.to_owned())]
@@ -516,6 +516,7 @@ mod tests {
             "",
             0,
             "",
+            0,
             "",
             r#"term = "terms/1252" AND subjects:"subjects/320""#,
         )
@@ -524,7 +525,7 @@ mod tests {
             list_ids(None, &request).await,
             [(1252, CS_252_1252.to_owned())]
         );
-        let request = ListRequest::parse("", 0, "", "term", r#"number = "300""#).unwrap();
+        let request = ListRequest::parse("", 0, "", 0, "term", r#"number = "300""#).unwrap();
         let terms: Vec<_> = list_ids(None, &request)
             .await
             .into_iter()

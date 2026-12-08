@@ -418,9 +418,16 @@ message ListCoursesRequest {
   // this is unset or 0.
   int32 page_size = 1 [(google.api.field_behavior) = OPTIONAL];
 
-  // A `next_page_token` from an earlier `ListCourses` call, to get the page
-  // after it. All other parameters must match the earlier call's.
+  // A `next_page_token` from an earlier `ListCourses` call, to get the page after
+  // it. All other parameters but `page_size` and `skip` must match the earlier
+  // call's.
   string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // The number of individual courses to skip before returning results, after the
+  // `page_token`'s position if there is one, to jump to a later page in one call
+  // ([AIP-158](https://aip.dev/158)). It can't be negative, and the position it
+  // skips to can be at most 1,000,000.
+  int32 skip = 5 [(google.api.field_behavior) = OPTIONAL];
 
   // Which courses to return, in the [AIP-160](https://aip.dev/160) syntax
   // with restrictions joined by `AND`: equality on `number`, `:` (has) on
@@ -436,9 +443,10 @@ message ListCoursesRequest {
   string filter = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the courses, as a comma-separated list of `name`, `gpa`,
-  // `graded` and `number`, each followed by `desc` to sort it descending.
-  // For example, `gpa desc`. `number` sorts numerically, so 99 comes before
-  // 100. The default is `name`, by ID.
+  // `graded`, `number` and `average_graded`, A to F grades per grade report on
+  // average, each followed by `desc` to sort it descending. For example, `gpa
+  // desc`. `number` sorts numerically, so 99 comes before 100. The default is
+  // `name`, by ID.
   string order_by = 4 [(google.api.field_behavior) = OPTIONAL];
 }
 
@@ -465,8 +473,15 @@ message SearchCoursesRequest {
   int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
 
   // A `next_page_token` from an earlier `SearchCourses` call, to get the page
-  // after it. All other parameters must match the earlier call's.
+  // after it. All other parameters but `page_size` and `skip` must match the
+  // earlier call's.
   string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // The number of individual courses to skip before returning results, after the
+  // `page_token`'s position if there is one, to jump to a later page in one call
+  // ([AIP-158](https://aip.dev/158)). It can't be negative, and the position it
+  // skips to can be at most 1,000,000.
+  int32 skip = 6 [(google.api.field_behavior) = OPTIONAL];
 
   // Which of the matching courses to return, as `ListCourses`' `filter`
   // takes it. For example, `subjects:"subjects/600"` for the courses that
@@ -529,8 +544,15 @@ message ListCourseOfferingsRequest {
   int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
 
   // A `next_page_token` from an earlier `ListCourseOfferings` call, to get the
-  // page after it. All other parameters must match the earlier call's.
+  // page after it. All other parameters but `page_size` and `skip` must match the
+  // earlier call's.
   string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // The number of individual course offerings to skip before returning results,
+  // after the `page_token`'s position if there is one, to jump to a later page
+  // in one call ([AIP-158](https://aip.dev/158)). It can't be negative, and the
+  // position it skips to can be at most 1,000,000.
+  int32 skip = 6 [(google.api.field_behavior) = OPTIONAL];
 
   // Which course offerings to return, in the [AIP-160](https://aip.dev/160)
   // syntax with restrictions joined by `AND`: equality on `term` and `number`,

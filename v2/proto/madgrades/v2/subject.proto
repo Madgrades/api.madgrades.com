@@ -138,8 +138,15 @@ message ListSubjectsRequest {
   int32 page_size = 1 [(google.api.field_behavior) = OPTIONAL];
 
   // A `next_page_token` from an earlier `ListSubjects` call, to get the page
-  // after it. All other parameters must match the earlier call's.
+  // after it. All other parameters but `page_size` and `skip` must match the
+  // earlier call's.
   string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // The number of individual subjects to skip before returning results, after
+  // the `page_token`'s position if there is one, to jump to a later page in one
+  // call ([AIP-158](https://aip.dev/158)). It can't be negative, and the
+  // position it skips to can be at most 1,000,000.
+  int32 skip = 5 [(google.api.field_behavior) = OPTIONAL];
 
   // Which subjects to return, in the [AIP-160](https://aip.dev/160) syntax
   // with restrictions joined by `AND`: equality on `abbreviation`, and `>=`
@@ -150,9 +157,10 @@ message ListSubjectsRequest {
   // field can appear once.
   string filter = 3 [(google.api.field_behavior) = OPTIONAL];
 
-  // How to sort the subjects, as a comma-separated list of `name`, `gpa` and
-  // `graded`, each followed by `desc` to sort it descending. For example,
-  // `gpa desc`. The default is `name`, by code.
+  // How to sort the subjects, as a comma-separated list of `name`, `gpa`,
+  // `graded` and `average_graded`, A to F grades per grade report on average,
+  // each followed by `desc` to sort it descending. For example, `gpa desc`. The
+  // default is `name`, by code.
   string order_by = 4 [(google.api.field_behavior) = OPTIONAL];
 }
 
@@ -179,8 +187,15 @@ message SearchSubjectsRequest {
   int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
 
   // A `next_page_token` from an earlier `SearchSubjects` call, to get the page
-  // after it. All other parameters must match the earlier call's.
+  // after it. All other parameters but `page_size` and `skip` must match the
+  // earlier call's.
   string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // The number of individual subjects to skip before returning results, after
+  // the `page_token`'s position if there is one, to jump to a later page in one
+  // call ([AIP-158](https://aip.dev/158)). It can't be negative, and the
+  // position it skips to can be at most 1,000,000.
+  int32 skip = 4 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // The response message for `SearchSubjects`.
