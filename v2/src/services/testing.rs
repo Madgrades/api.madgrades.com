@@ -3,6 +3,7 @@
 
 use std::net::SocketAddr;
 
+use axum::serve::ListenerExt as _;
 use tokio::{net::TcpListener, task::JoinHandle};
 use tonic::{metadata::MetadataValue, transport::Channel};
 
@@ -26,15 +27,25 @@ pub(crate) struct Server {
     addr: SocketAddr,
     token: Token,
     task: JoinHandle<()>,
-    _fixture: Fixture,
+    _fixture: Option<Fixture>,
 }
 
 impl Server {
     pub(crate) async fn start() -> Self {
         let (state, fixture) = state().await;
+        Self::serving(state, Some(fixture)).await
+    }
+
+    /// A server of `state`, whatever course data it has.
+    pub(crate) async fn serve(state: AppState) -> Self {
+        Self::serving(state, None).await
+    }
+
+    async fn serving(state: AppState, fixture: Option<Fixture>) -> Self {
         let token = state.accounts().create_test_token().await.unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let listener = listener.tap_io(|stream| stream.set_nodelay(true).unwrap());
         let app = crate::app(state).into_make_service_with_connect_info::<SocketAddr>();
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         Self {

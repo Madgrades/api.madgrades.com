@@ -48,6 +48,28 @@ pub struct Distribution {
     pub grade_reports: i64,
 }
 
+impl std::ops::AddAssign<&Distribution> for Distribution {
+    fn add_assign(&mut self, other: &Self) {
+        self.a += other.a;
+        self.ab += other.ab;
+        self.b += other.b;
+        self.bc += other.bc;
+        self.c += other.c;
+        self.d += other.d;
+        self.f += other.f;
+        self.s += other.s;
+        self.u += other.u;
+        self.cr += other.cr;
+        self.n += other.n;
+        self.p += other.p;
+        self.i += other.i;
+        self.nw += other.nw;
+        self.nr += other.nr;
+        self.other += other.other;
+        self.grade_reports += other.grade_reports;
+    }
+}
+
 impl Distribution {
     /// How many A to F grades were given, the grades that count toward a GPA.
     #[must_use]
@@ -223,19 +245,6 @@ macro_rules! distribution {
     };
 }
 
-/// A scope's total.
-macro_rules! total {
-    ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
-        sqlx::query!(
-            "WITH scope AS (" + $scope + ") SELECT " + $sums + " FROM scope",
-            $id
-        )
-        .fetch_one($db.pool())
-        .await
-        .map(|row| distribution!(row))
-    };
-}
-
 /// A scope's sections' instructors: the teachings of each report's
 /// listing's sections with its number.
 macro_rules! section_instructors {
@@ -262,19 +271,23 @@ macro_rules! section_instructors {
     };
 }
 
-/// A scope's sections' totals.
+/// A scope's sections' totals, by offering and number, with each one's
+/// offering's course and term. Reports with no offering, which an
+/// instructor's scope can have, are a row with no offering.
 macro_rules! sections {
     ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
         sqlx::query!(
             "WITH scope AS ("
                 + $scope
                 + ")
-             SELECT course_offering_id AS \"offering!: String\",
-                 coalesce(section, '') AS \"section!: String\",
+             SELECT s.course_offering_id AS \"offering?: String\",
+                 co.course_id AS \"course_id?: String\", co.term_code AS \"term_code?: i64\",
+                 coalesce(s.section, '') AS \"section!: String\",
                  count(a_count) = 0 AS \"redacted!: bool\", "
                 + $sums
                 + "
-             FROM scope WHERE course_offering_id IS NOT NULL GROUP BY 1, 2 ORDER BY 1, 2",
+             FROM scope s LEFT JOIN course_offerings co USING (course_offering_id)
+             GROUP BY 1, 4 ORDER BY 1, 4",
             $id
         )
         .fetch_all($db.pool())
@@ -282,43 +295,14 @@ macro_rules! sections {
         .map(|rows| {
             rows.into_iter()
                 .map(|row| {
-                    let section = SectionGrades {
-                        section: row.section.clone(),
-                        instructors: Vec::new(),
-                        distribution: (!row.redacted).then(|| distribution!(row)),
+                    let offering = match (row.offering, row.course_id, row.term_code) {
+                        (Some(id), Some(course_id), Some(term_code)) => {
+                            Some((id, course_id, term_code))
+                        }
+                        _ => None,
                     };
-                    (row.offering, section)
-                })
-                .collect::<Vec<_>>()
-        })
-    };
-}
-
-/// A scope's offerings' totals, oldest first, then by ID.
-macro_rules! offerings {
-    ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
-        sqlx::query!(
-            "WITH scope AS ("
-                + $scope
-                + ")
-             SELECT co.course_offering_id AS \"course_offering_id!\",
-                 co.course_id AS \"course_id!\", co.term_code AS \"term_code!\", "
-                + $sums
-                + "
-             FROM scope JOIN course_offerings co USING (course_offering_id)
-             GROUP BY 1 ORDER BY 3, 1",
-            $id
-        )
-        .fetch_all($db.pool())
-        .await
-        .map(|rows| {
-            rows.into_iter()
-                .map(|row| OfferingGrades {
-                    course_offering_id: row.course_offering_id.clone(),
-                    course_id: row.course_id.clone(),
-                    term_code: row.term_code,
-                    distribution: distribution!(row),
-                    sections: Vec::new(),
+                    let sums = distribution!(row);
+                    (offering, row.section, row.redacted, sums)
                 })
                 .collect::<Vec<_>>()
         })
@@ -357,16 +341,10 @@ macro_rules! instructors {
 }
 
 impl Scope {
-    async fn total(self, db: &Database, id: &str) -> Result<Distribution> {
-        Ok(in_scope!(self, total(id, db))?)
-    }
-
-    /// The scope's sections, by offering ID.
-    async fn sections(
-        self,
-        db: &Database,
-        id: &str,
-    ) -> Result<HashMap<String, Vec<SectionGrades>>> {
+    /// The scope's total, and its offerings, newest term first, each with
+    /// its sections. Both come from one statement's section totals, since
+    /// each of the three read every report in the scope.
+    async fn grades(self, db: &Database, id: &str) -> Result<(Distribution, Vec<OfferingGrades>)> {
         let mut instructors: HashMap<(String, String), Vec<String>> = HashMap::new();
         for (offering, section, instructor) in in_scope!(self, section_instructors(id, db))? {
             instructors
@@ -374,35 +352,42 @@ impl Scope {
                 .or_default()
                 .push(instructor);
         }
-        let mut sections: HashMap<String, Vec<SectionGrades>> = HashMap::new();
-        for (offering, section) in in_scope!(self, sections(id, db))? {
-            let key = (offering, section.section.clone());
-            let section = SectionGrades {
-                instructors: instructors.remove(&key).unwrap_or_default(),
-                ..section
+        let mut total = Distribution::default();
+        // The rows are by offering, so each offering's are together.
+        let mut offerings: Vec<OfferingGrades> = Vec::new();
+        for (offering, section, redacted, sums) in in_scope!(self, sections(id, db))? {
+            total += &sums;
+            let Some((offering_id, course_id, term_code)) = offering else {
+                continue;
             };
-            sections.entry(key.0).or_default().push(section);
-        }
-        Ok(sections)
-    }
-
-    /// The scope's offerings, newest term first.
-    async fn offerings(self, db: &Database, id: &str) -> Result<Vec<OfferingGrades>> {
-        let mut sections = self.sections(db, id).await?;
-        let offerings = in_scope!(self, offerings(id, db))?;
-        let mut offerings: Vec<_> = offerings
-            .into_iter()
-            .map(|offering| OfferingGrades {
-                sections: sections
-                    .remove(&offering.course_offering_id)
+            if offerings
+                .last()
+                .is_none_or(|last| last.course_offering_id != offering_id)
+            {
+                offerings.push(OfferingGrades {
+                    course_offering_id: offering_id.clone(),
+                    course_id,
+                    term_code,
+                    distribution: Distribution::default(),
+                    sections: Vec::new(),
+                });
+            }
+            let Some(current) = offerings.last_mut() else {
+                continue;
+            };
+            current.distribution += &sums;
+            current.sections.push(SectionGrades {
+                instructors: instructors
+                    .remove(&(offering_id, section.clone()))
                     .unwrap_or_default(),
-                ..offering
-            })
-            .collect();
-        // The query has them oldest first, and a stable sort keeps each
-        // term's in ID order.
+                section,
+                // A redacted section's sums are all 0: it has no grades.
+                distribution: (!redacted).then_some(sums),
+            });
+        }
+        // They're by ID, and a stable sort keeps each term's in ID order.
         offerings.sort_by_key(|offering| std::cmp::Reverse(offering.term_code));
-        Ok(offerings)
+        Ok((total, offerings))
     }
 
     /// The scope's instructors, most graded first, then by ID.
@@ -421,9 +406,10 @@ impl Scope {
 /// Returns [`Error::NotFound`] if there's no such course.
 pub async fn course(db: &Database, course: &str) -> Result<CourseGrades> {
     let id = courses::resolve(db, course).await?;
+    let (distribution, course_offerings) = Scope::Course.grades(db, &id).await?;
     Ok(CourseGrades {
-        distribution: Scope::Course.total(db, &id).await?,
-        course_offerings: Scope::Course.offerings(db, &id).await?,
+        distribution,
+        course_offerings,
         instructors: Scope::Course.instructors(db, &id).await?,
     })
 }
@@ -436,13 +422,13 @@ pub async fn course(db: &Database, course: &str) -> Result<CourseGrades> {
 /// Returns [`Error::NotFound`] if there's no such offering of the course.
 pub async fn offering(db: &Database, course: &str, offering: &str) -> Result<CourseOfferingGrades> {
     let (_, id) = offerings::resolve(db, course, offering).await?;
+    let (distribution, offerings) = Scope::Offering.grades(db, &id).await?;
     Ok(CourseOfferingGrades {
-        distribution: Scope::Offering.total(db, &id).await?,
-        sections: Scope::Offering
-            .sections(db, &id)
-            .await?
-            .remove(&id)
-            .unwrap_or_default(),
+        distribution,
+        sections: offerings
+            .into_iter()
+            .next()
+            .map_or_else(Vec::new, |offering| offering.sections),
         instructors: Scope::Offering.instructors(db, &id).await?,
     })
 }
@@ -460,9 +446,10 @@ pub async fn instructor(db: &Database, id: &str) -> Result<InstructorGradesTotal
     .fetch_optional(db.pool())
     .await?
     .ok_or_else(|| Error::NotFound(format!("instructors/{id} doesn't exist.")))?;
+    let (distribution, course_offerings) = Scope::Instructor.grades(db, id).await?;
     Ok(InstructorGradesTotal {
-        distribution: Scope::Instructor.total(db, id).await?,
-        course_offerings: Scope::Instructor.offerings(db, id).await?,
+        distribution,
+        course_offerings,
     })
 }
 
