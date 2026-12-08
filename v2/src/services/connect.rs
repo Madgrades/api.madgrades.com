@@ -1,8 +1,8 @@
 //! The [Connect protocol](https://connectrpc.com/docs/protocol/)'s unary
 //! calls, so clients without gRPC call the services with plain HTTP: a
 //! `POST` of the request as JSON or binary protobuf to the method's path,
-//! or a `GET` with the request in the query for a method with no side
-//! effects.
+//! or a `GET` with the request in the query. Every method only reads, so
+//! every method takes `GET`, which lets HTTP caches keep responses.
 //!
 //! [`translate`] turns a Connect call into a gRPC call to the same path and
 //! hands it to the rest of the stack, so the token check, the rate limits,
@@ -27,7 +27,6 @@ use prost::Message as _;
 use prost_reflect::{
     DescriptorPool, DeserializeOptions, DynamicMessage, MessageDescriptor, MethodDescriptor,
 };
-use prost_types::method_options::IdempotencyLevel;
 use serde::Deserialize;
 use tonic::{Code, Status};
 
@@ -210,13 +209,6 @@ pub(crate) async fn translate(
     };
     let (parts, body) = request.into_parts();
     let get = parts.method == Method::GET;
-    if get && !has_no_side_effects(&method) {
-        return (
-            StatusCode::METHOD_NOT_ALLOWED,
-            [(header::ALLOW, HeaderValue::from_static("POST"))],
-        )
-            .into_response();
-    }
     let message = if get {
         get_message(&parts.uri)
     } else {
@@ -246,16 +238,6 @@ pub(crate) async fn translate(
     headers.insert(header::TE, HeaderValue::from_static("trailers"));
 
     respond(&call, next.run(grpc).await).await
-}
-
-/// Whether `method` is marked `idempotency_level = NO_SIDE_EFFECTS`, which
-/// lets a client call it with `GET`.
-fn has_no_side_effects(method: &MethodDescriptor) -> bool {
-    method
-        .method_descriptor_proto()
-        .options
-        .as_ref()
-        .is_some_and(|options| options.idempotency_level() == IdempotencyLevel::NoSideEffects)
 }
 
 /// A `POST`'s codec and message, its body.
@@ -567,21 +549,6 @@ mod tests {
         expect_that!(codec("application/grpc"), none());
         expect_that!(codec("application/grpc-web+proto"), none());
         expect_that!(codec("text/plain"), none());
-    }
-
-    #[gtest]
-    fn every_method_can_be_called_with_get() {
-        let methods = Methods::new();
-        for service in methods.pool.services() {
-            for method in service.methods() {
-                expect_that!(
-                    has_no_side_effects(&method),
-                    eq(true),
-                    "{}",
-                    method.full_name()
-                );
-            }
-        }
     }
 
     #[gtest]

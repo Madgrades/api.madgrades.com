@@ -31,7 +31,6 @@ service TermService {
   // year: 2024
   // ```
   rpc GetTerm(GetTermRequest) returns (Term) {
-    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 
@@ -61,9 +60,7 @@ service TermService {
   // next_page_token: "CAI"
   // total_size: 75
   // ```
-  rpc ListTerms(ListTermsRequest) returns (ListTermsResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-  }
+  rpc ListTerms(ListTermsRequest) returns (ListTermsResponse) {}
 }
 
 // A term in which UW–Madison offers courses. Its ID is the registrar's term

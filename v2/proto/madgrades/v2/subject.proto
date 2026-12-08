@@ -33,7 +33,6 @@ service SubjectService {
   // gpa: 3.266272300862719
   // ```
   rpc GetSubject(GetSubjectRequest) returns (Subject) {
-    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 
@@ -60,9 +59,7 @@ service SubjectService {
   // next_page_token: "CAE"
   // total_size: 212
   // ```
-  rpc ListSubjects(ListSubjectsRequest) returns (ListSubjectsResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-  }
+  rpc ListSubjects(ListSubjectsRequest) returns (ListSubjectsResponse) {}
 
   // Searches the subjects by their names and abbreviations, best match
   // first. A subject matches when every word of the query starts a word of
@@ -86,9 +83,7 @@ service SubjectService {
   //   gpa: 3.266272300862719
   // }
   // ```
-  rpc SearchSubjects(SearchSubjectsRequest) returns (SearchSubjectsResponse) {
-    option idempotency_level = NO_SIDE_EFFECTS;
-  }
+  rpc SearchSubjects(SearchSubjectsRequest) returns (SearchSubjectsResponse) {}
 }
 
 // A subject that courses are listed under, such as Computer Sciences. Its ID

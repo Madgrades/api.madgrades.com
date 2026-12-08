@@ -177,8 +177,8 @@ a new entry, not an edit.
   (2026-12-08). Plain HTTP clients call the API with JSON, as v1's did, and
   `buf curl --protocol grpc` failed through Cloudflare, which blocks native
   gRPC. The server serves Connect's unary calls, `POST` with JSON or
-  protobuf and `GET` for methods marked `NO_SIDE_EFFECTS`, by turning each
-  into a gRPC call to the same path inside the router, so the token check,
+  protobuf and `GET` for every method, since every method only reads, by
+  turning each into a gRPC call to the same path inside the router, so the token check,
   rate limits, cache and services are the ones gRPC uses, then turning the
   response back. JSON uses prost-reflect's serde support on the descriptor
   set the server already embeds; the new crates are `serde-value` and
@@ -203,6 +203,9 @@ a new entry, not an edit.
   [Connect protocol](https://connectrpc.com/docs/protocol/),
   [proto3 JSON mapping](https://protobuf.dev/programming-guides/json/),
   [prost-reflect's serde support](https://docs.rs/prost-reflect/0.16.5/prost_reflect/struct.DynamicMessage.html#impl-Serialize-for-DynamicMessage).
+  The methods aren't marked `idempotency_level = NO_SIDE_EFFECTS`: buf
+  breaking reports that as a breaking change, so generated Connect
+  clients keep using `POST`, and `GET` is for URLs built by hand.
   #199, #198.
 - **CORS from any origin for the services** (2026-12-08). Browsers on any
   site call `/madgrades.v2.*`, as v1 allowed, with
