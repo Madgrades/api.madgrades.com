@@ -14,6 +14,8 @@ map.
 | `v2/src/` | The v2 server, a library crate (`lib.rs`) and its binary (`main.rs`). |
 | `v2/proto/` | The API's `.proto` files and the descriptor set built from them. |
 | `v2/migrations/` | `api.sqlite`'s migrations. |
+| `v2/.sqlx/` | sqlx's offline cache of the checked queries. |
+| `v2/xtask/` | Repo tooling, `cargo xtask`: the dev database and the query cache. |
 | `v2/templates/` | The askama templates for the pages and the docs. |
 | `v2/tests/` | Integration tests, one file per behavior, and fixtures. |
 | `.github/workflows/` | CI for v1 and v2, and the image builds. |
@@ -60,7 +62,8 @@ course data, owned by course-db and replaced by new releases, and
 
 | Concept | Table | Server type | Wire message |
 | --- | --- | --- | --- |
-| Account | `accounts` | `accounts::Account` | none, pages only |
+| Account | `accounts`, with `personal_accounts` or `site_accounts` | `accounts::Account` (signed in), `accounts::Caller` (by token) | none, pages only |
+| Token | `tokens`, the hash only | `accounts::Token` (new), `accounts::TokenSource` | none |
 | Course, offering, subject, instructor, term, grades | course-db's tables | `data::queries` rows | `madgrades.v2.*` messages |
 
 ## Shared mechanisms
@@ -85,3 +88,5 @@ origin. The pages' identity is a signed cookie set by GitHub sign-in.
 - The server never writes `course-db.sqlite`.
 - A token is stored only as its SHA-256 hash.
 - `api.sqlite` changes only through migrations, applied at startup.
+- An account's kind decides which table has its details, and the database
+  rejects details of the other kind.
