@@ -1,5 +1,5 @@
-//! The Madgrades API's server, which serves the v2 API over gRPC and
-//! gRPC-Web, its docs, and the pages at the root where people sign in to get
+//! The Madgrades API's server, which serves the v2 API over gRPC,
+//! gRPC-Web and Connect, its docs, and the pages at the root where people sign in to get
 //! an API token, all on one port, and forwards `/v1` to the v1 server.
 //!
 //! [`app`] builds the router, so tests can send it requests without a
@@ -127,8 +127,11 @@ impl AppState {
 /// [`accounts::needs_token`] lists as public, since the token check is a
 /// layer over the whole router. Inside it, the rate limits count every
 /// request: a call with a token against its caller's limit, anything else
-/// against its address's. Outside it, a request for another host is
-/// refused.
+/// against its address's. Outside those, every `/v1` response is marked
+/// deprecated; outside that, a Connect call is translated to gRPC and its
+/// response back, so it passes the same checks; outside that, CORS
+/// preflights for the services are answered; and outermost, a request for
+/// another host is refused.
 pub fn app(state: AppState) -> Router {
     // v1 checks its own tokens, and none of its paths needs one of v2's.
     let v1 = state.v1.clone().map_or_default(v1::routes);
@@ -147,6 +150,15 @@ pub fn app(state: AppState) -> Router {
             state.clone(),
             accounts::require_token,
         ))
+        .layer(middleware::from_fn_with_state(
+            state.v1.clone(),
+            v1::mark_deprecated,
+        ))
+        .layer(middleware::from_fn_with_state(
+            services::connect::Methods::new(),
+            services::connect::translate,
+        ))
+        .layer(middleware::from_fn(services::cors::allow))
         .layer(middleware::from_fn_with_state(state.clone(), require_host))
         .with_state(state)
 }

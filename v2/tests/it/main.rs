@@ -8,6 +8,7 @@ mod accounts;
 mod api;
 mod binary;
 mod commands;
+mod connect;
 mod docs;
 mod health;
 mod import_v1;

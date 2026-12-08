@@ -61,11 +61,11 @@ export MADGRADES_COOKIE_KEY="$(openssl rand -base64 64 | tr -d '\n')"
 cargo run
 ```
 
-Open `http://localhost:8080`, not `127.0.0.1`, and sign in. The session cookie is `Secure`, which Chrome and Firefox allow over plain HTTP only on `localhost`. Then make a token at `/account/tokens` and use it with [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/):
+Open `http://localhost:8080`, not `127.0.0.1`, and sign in. The session cookie is `Secure`, which Chrome and Firefox allow over plain HTTP only on `localhost`. Then make a token at `/account/tokens` and call the API with it:
 
 ```sh
-buf curl --protocol grpcweb --header "Authorization: Bearer mg_..." \
-  http://localhost:8080/madgrades.v2.VersionService/GetVersion
+curl -H "Authorization: Bearer mg_..." -H "Content-Type: application/json" \
+  -d '{"pageSize": 1}' http://localhost:8080/madgrades.v2.CourseService/ListCourses
 ```
 
 Keep the app's secret out of the repository, and use a separate OAuth app in production.
@@ -139,7 +139,7 @@ cargo xtask prepare --check
 cargo llvm-cov --fail-under-lines 90
 ```
 
-The tests in `tests/it/`, one test crate, send requests to the router from `madgrades_api::app` without a socket, call the services over a socket with tonic's generated clients and with gRPC-Web over HTTP/1.1, and run the built binary to check its configuration and its shutdown. Coverage includes the binary, so new code needs tests to keep lines above 90%.
+The tests in `tests/it/`, one test crate, send requests to the router from `madgrades_api::app` without a socket, call the services over a socket with tonic's generated clients, with gRPC-Web over HTTP/1.1 and with Connect's JSON and protobuf, and run the built binary to check its configuration and its shutdown. Coverage includes the binary, so new code needs tests to keep lines above 90%.
 
 Calls to the gRPC services under `/madgrades.v2.*` need an API token unless `PUBLIC_PREFIXES` in `src/accounts/auth.rs` lists them. Tests make one with `state.accounts().create_test_token()` on an `AppState` whose `api_db` is `:memory:`. An `AppState` has no course data until `serve` opens a release from its data directory, so tests that serve write the fixture there with `tests/it/support.rs`'s `write_release` and set no update interval, so nothing calls GitHub; tests inside the crate swap the fixture into `state.course_db()` instead. The sign-in tests in `tests/it/accounts.rs` run against a local stand-in for GitHub's OAuth and REST endpoints, which `config::GitHub`'s URLs point to.
 
