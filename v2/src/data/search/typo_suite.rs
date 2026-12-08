@@ -121,6 +121,25 @@ fn typo_cases(examples: &[Case]) -> Vec<Case> {
     cases
 }
 
+/// Searches whose course must be first: a course titled exactly as the
+/// query, recently taught, comes first, though more popular courses share its
+/// words; one last taught long ago doesn't.
+const FIRST: [(&str, &str, &str); 4] = [
+    ("programming i", "200", "Programming I"),
+    ("machine learning", "760", "Machine Learning"),
+    (
+        "data science programming i",
+        "220",
+        "Data Science Programming I",
+    ),
+    // O T M 750 Operations Management was last graded in 2005.
+    (
+        "operations management",
+        "300",
+        "Operations and Supply Chain Management",
+    ),
+];
+
 /// The top `n` courses for `query`, as number and title.
 async fn top(db: &Database, query: &str, n: i32) -> Vec<(String, String)> {
     let request = CourseSearchRequest::parse(query, n, "", 0, "", "").unwrap();
@@ -198,4 +217,12 @@ async fn finds_the_course_despite_a_typo() {
     println!("top 5 of \"theatre 100\" and \"theatrre 100\" share {overlap}: {exact:?} {typo:?}");
 
     assert!(share(top3, typos.len()) >= MIN_PASS_RATE);
+    for (query, number, title) in FIRST {
+        let found = top(&db, query, 1).await;
+        assert_eq!(
+            found.first(),
+            Some(&(number.to_owned(), title.to_owned())),
+            "{query}"
+        );
+    }
 }
