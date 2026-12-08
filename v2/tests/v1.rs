@@ -8,7 +8,8 @@ use axum::{
     http::{HeaderMap, StatusCode, Uri},
     routing::any,
 };
-use madgrades_api::{AppState, Config, config::V1_URL};
+use madgrades_api::{AppState, Config};
+use oauth2::url::Url;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -62,12 +63,11 @@ async fn v1() -> SocketAddr {
 
 /// Serves the API forwarding to `v1_url`, and returns its address.
 async fn server(v1_url: Option<String>) -> SocketAddr {
-    let config = Config::from_vars(|name| match name {
-        "MADGRADES_API_DB" => Some(":memory:".to_owned()),
-        V1_URL => v1_url.clone(),
-        _ => None,
-    })
-    .unwrap();
+    let config = Config {
+        api_db: ":memory:".into(),
+        v1_url: v1_url.map(|url| Url::parse(&url).unwrap()),
+        ..Config::default()
+    };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let state = AppState::new(&config).await.unwrap();

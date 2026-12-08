@@ -64,10 +64,7 @@ impl Accounts {
             let redirect_url = config.base_url.join("auth/github/callback")?;
             Some(Arc::new(GitHub::new(app, redirect_url)?))
         } else {
-            tracing::warn!(
-                "sign-in is off, since MADGRADES_GITHUB_CLIENT_ID and \
-                 MADGRADES_GITHUB_CLIENT_SECRET aren't set"
-            );
+            tracing::warn!("sign-in is off, since the configuration has no github_app");
             None
         };
         let cookie_key = if let Some(key) = &config.cookie_key {

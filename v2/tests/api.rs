@@ -45,7 +45,7 @@ impl Server {
                 github_token: None,
             },
             api_db: ":memory:".into(),
-            ..Config::from_vars(|_| None).unwrap()
+            ..Config::default()
         };
         let state = AppState::new(&config).await.unwrap();
         let (shutdown, shutdown_received) = oneshot::channel::<()>();

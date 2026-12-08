@@ -145,7 +145,7 @@ impl ApiDb {
     /// until it's dropped.
     pub async fn run_backups(self) {
         let Some(backups) = &self.backups else {
-            tracing::warn!("api.sqlite isn't backed up, since MADGRADES_BACKUP_DIR isn't set");
+            tracing::warn!("api.sqlite isn't backed up, since the configuration has no backups");
             return;
         };
         tracing::info!(dir = %backups.dir.display(), "backing api.sqlite up daily");

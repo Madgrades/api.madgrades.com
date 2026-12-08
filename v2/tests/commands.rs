@@ -14,15 +14,27 @@ use tempfile::TempDir;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_madgrades-api");
 
-fn run(dir: &Path, args: &[&str]) -> Output {
+/// Runs the binary with `args` and a configuration file in `dir` with
+/// `textproto`, without the secrets' variables.
+fn run_with_config(dir: &Path, textproto: &str, args: &[&str]) -> Output {
+    let config = dir.join("config.textproto");
+    fs::write(&config, textproto).unwrap();
     Command::new(BINARY)
         .args(args)
-        .env("MADGRADES_API_DB", dir.join("api.sqlite"))
-        .env("MADGRADES_BACKUP_DIR", dir.join("backups"))
-        .env_remove("MADGRADES_BASE_URL")
-        .env_remove("MADGRADES_TRUSTED_PROXY")
+        .env("MADGRADES_CONFIG", config)
+        .env_remove("MADGRADES_GITHUB_CLIENT_SECRET")
+        .env_remove("MADGRADES_COOKIE_KEY")
         .output()
         .unwrap()
+}
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    let textproto = format!(
+        "api_db_path: {:?}\nbackups {{ dir: {:?} }}\n",
+        dir.join("api.sqlite"),
+        dir.join("backups"),
+    );
+    run_with_config(dir, &textproto, args)
 }
 
 fn stdout(output: &Output) -> String {
@@ -176,11 +188,12 @@ fn reports_an_unreadable_export() {
 #[test]
 fn reports_an_invalid_config() {
     let dir = TempDir::new().unwrap();
-    let output = Command::new(BINARY)
-        .args(["site-key", "create", "--origin", "https://madgrades.com"])
-        .env("MADGRADES_API_DB", dir.path().join("missing/api.sqlite"))
-        .output()
-        .unwrap();
+    let create = ["site-key", "create", "--origin", "https://madgrades.com"];
+    let output = run_with_config(
+        dir.path(),
+        &format!("api_db_path: {:?}", dir.path().join("missing/api.sqlite")),
+        &create,
+    );
     assert!(!output.status.success());
     assert!(
         stderr(&output).contains("api.sqlite: "),
@@ -188,14 +201,10 @@ fn reports_an_invalid_config() {
         stderr(&output)
     );
 
-    let output = Command::new(BINARY)
-        .args(["site-key", "create", "--origin", "https://madgrades.com"])
-        .env("MADGRADES_TRUSTED_PROXY", "maybe")
-        .output()
-        .unwrap();
+    let output = run_with_config(dir.path(), "trusted_proxy: maybe", &create);
     assert!(!output.status.success());
     assert!(
-        stderr(&output).contains("MADGRADES_TRUSTED_PROXY is \"maybe\""),
+        stderr(&output).contains("isn't a valid madgrades.config.v1.Config"),
         "{}",
         stderr(&output)
     );

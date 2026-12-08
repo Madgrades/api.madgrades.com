@@ -302,7 +302,7 @@ mod tests {
     async fn every_method_is_unavailable_before_the_data_is() {
         let config = Config {
             api_db: ":memory:".into(),
-            ..Config::from_vars(|_| None).unwrap()
+            ..Config::default()
         };
         let state = AppState::new(&config).await.unwrap();
         let token = state.accounts().create_test_token().await.unwrap();

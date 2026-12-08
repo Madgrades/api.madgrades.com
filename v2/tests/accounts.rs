@@ -120,7 +120,7 @@ fn config(github: Option<GitHub>) -> Config {
         api_db: ":memory:".into(),
         base_url: Url::parse("https://api.example.com").unwrap(),
         github,
-        ..Config::from_vars(|_| None).unwrap()
+        ..Config::default()
     }
 }
 

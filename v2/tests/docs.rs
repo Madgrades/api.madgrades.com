@@ -10,7 +10,7 @@ use tower::ServiceExt;
 async fn get(uri: &str) -> (StatusCode, String, String) {
     let config = Config {
         api_db: ":memory:".into(),
-        ..Config::from_vars(|_| None).unwrap()
+        ..Config::default()
     };
     let state = AppState::new(&config).await.unwrap();
     let request = Request::get(uri).body(Body::empty()).unwrap();
