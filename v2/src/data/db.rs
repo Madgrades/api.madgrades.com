@@ -210,6 +210,11 @@ impl Database {
         let options = SqliteConnectOptions::new()
             .filename(&path)
             .read_only(true)
+            // A release's file never changes once it's downloaded: a new
+            // release is a new file. So SQLite can skip locking it and
+            // checking whether another process changed it, before every
+            // statement.
+            .immutable(true)
             .pragma("trusted_schema", "OFF")
             // Read the file through memory mapping, which shares the OS's
             // page cache across the pool's connections instead of copying
@@ -392,6 +397,12 @@ impl CourseDb {
     /// Makes `db` the current database, returning the one it replaces.
     pub fn swap(&self, db: Database) -> Option<Arc<Database>> {
         self.0.swap(Some(Arc::new(db)))
+    }
+
+    /// Makes `db`, which may have been current before, the current database.
+    #[cfg(test)]
+    pub(crate) fn store(&self, db: Arc<Database>) {
+        self.0.store(Some(db));
     }
 }
 
