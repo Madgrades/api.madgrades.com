@@ -46,10 +46,17 @@ struct Row {
     gpa: Option<f64>,
 }
 
-const SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
-    coalesce(c.full_title, c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
-    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa \
-    FROM courses c LEFT JOIN course_grades g USING (course_id)";
+/// A course's row, from its grade totals, which course-db keeps for every
+/// course with an index per sort, so a page in any order is an index scan.
+/// Every condition reads only `g`, so SQLite skips the join to `c` until it
+/// reads the page's rows, and [`COUNT`] counts the same rows.
+const SELECT: &str = "SELECT g.course_id AS id, coalesce(c.course_number, '') AS number, \
+    coalesce(c.full_title, c.title, '') AS title, g.graded AS graded, \
+    g.grade_reports AS grade_reports, g.gpa AS gpa \
+    FROM course_grades g LEFT JOIN courses c USING (course_id)";
+
+/// [`SELECT`]'s rows, to count.
+const COUNT: &str = "SELECT 1 FROM course_grades g";
 
 /// [`SELECT`] for a search, from its matches in `course_search`.
 const SEARCH_SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
@@ -62,9 +69,9 @@ const SEARCH_SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number,
 const NUMBER: (&str, &str) = ("number", "CAST(c.course_number AS INTEGER)");
 
 const ORDER: &[(&str, &str)] = &[
-    ("name", "c.course_id"),
+    ("name", "g.course_id"),
     ("gpa", "g.gpa"),
-    ("graded", "coalesce(g.graded, 0)"),
+    ("graded", "g.graded"),
     NUMBER,
     AVERAGE_GRADED_ORDER,
 ];
@@ -76,14 +83,14 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "number",
         op: Op::Equals,
-        condition: "c.course_number = ?",
+        condition: "g.course_id IN (SELECT course_id FROM courses WHERE course_number = ?)",
         parse: text,
     },
     FilterField {
         name: "subjects",
         op: Op::Has,
         condition: concat!(
-            "c.course_id IN (SELECT co.course_id FROM offerings o \
+            "g.course_id IN (SELECT co.course_id FROM offerings o \
              JOIN course_offerings co USING (course_offering_id) \
              WHERE o.term_code IN (",
             term_codes!(),
@@ -94,7 +101,7 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "instructors",
         op: Op::Has,
-        condition: "c.course_id IN (SELECT co.course_id FROM teachings t \
+        condition: "g.course_id IN (SELECT co.course_id FROM teachings t \
             JOIN offerings o USING (term_code, subject_code, course_number, offer) \
             JOIN course_offerings co USING (course_offering_id) WHERE t.instructor_id = ?)",
         parse: instructor,
@@ -208,7 +215,8 @@ pub async fn get(db: &Database, id: &str) -> Result<Course> {
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Course>> {
-    let page = Plan::new(request, ORDER, FILTERS, "", "c.course_id")?
+    let page = Plan::new(request, ORDER, FILTERS, "", "g.course_id")?
+        .counting_from(COUNT)
         .page::<Row>(db, SELECT)
         .await?;
     Ok(Page {
