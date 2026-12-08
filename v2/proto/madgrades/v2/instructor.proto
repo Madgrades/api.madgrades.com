@@ -33,6 +33,7 @@ service InstructorService {
   // gpa: 2.9910848191968005
   // ```
   rpc GetInstructor(GetInstructorRequest) returns (Instructor) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 
@@ -58,7 +59,9 @@ service InstructorService {
   // next_page_token: "CAE"
   // total_size: 32048
   // ```
-  rpc ListInstructors(ListInstructorsRequest) returns (ListInstructorsResponse) {}
+  rpc ListInstructors(ListInstructorsRequest) returns (ListInstructorsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 
   // Gets several instructors by their IDs at once, in the order asked for,
   // such as the instructors of a course offering's sections. It fails if any
@@ -89,7 +92,9 @@ service InstructorService {
   //   gpa: 3.2246835443037973
   // }
   // ```
-  rpc BatchGetInstructors(BatchGetInstructorsRequest) returns (BatchGetInstructorsResponse) {}
+  rpc BatchGetInstructors(BatchGetInstructorsRequest) returns (BatchGetInstructorsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 
   // Searches the instructors by name, best match first. An instructor
   // matches when every word of the query starts a word of their name, and
@@ -112,7 +117,9 @@ service InstructorService {
   //   gpa: 2.9910848191968005
   // }
   // ```
-  rpc SearchInstructors(SearchInstructorsRequest) returns (SearchInstructorsResponse) {}
+  rpc SearchInstructors(SearchInstructorsRequest) returns (SearchInstructorsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 
   // Gets the grades an instructor gave, in total and in each course offering
   // they taught.
@@ -140,6 +147,7 @@ service InstructorService {
   // }
   // ```
   rpc GetInstructorGrades(GetInstructorGradesRequest) returns (InstructorGrades) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 }

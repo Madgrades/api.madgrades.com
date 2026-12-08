@@ -45,6 +45,7 @@ service CoursePageService {
   // }
   // ```
   rpc ShowCoursePage(ShowCoursePageRequest) returns (ShowCoursePageResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 }

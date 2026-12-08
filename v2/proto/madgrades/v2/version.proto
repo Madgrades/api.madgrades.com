@@ -16,6 +16,7 @@ service VersionService {
 
   // Gets the version of the course data the API is serving.
   rpc GetVersion(GetVersionRequest) returns (Version) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 }

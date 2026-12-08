@@ -40,6 +40,7 @@ service CourseService {
   // gpa: 3.094308943089431
   // ```
   rpc GetCourse(GetCourseRequest) returns (Course) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 
@@ -70,7 +71,9 @@ service CourseService {
   // next_page_token: "CAE"
   // total_size: 177
   // ```
-  rpc ListCourses(ListCoursesRequest) returns (ListCoursesResponse) {}
+  rpc ListCourses(ListCoursesRequest) returns (ListCoursesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 
   // Searches the courses by their numbers, subjects and titles, best match
   // first unless sorted by number, within a filter like `ListCourses`'. A
@@ -103,7 +106,9 @@ service CourseService {
   // next_page_token: "CAE"
   // total_size: 380
   // ```
-  rpc SearchCourses(SearchCoursesRequest) returns (SearchCoursesResponse) {}
+  rpc SearchCourses(SearchCoursesRequest) returns (SearchCoursesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
 
   // Gets the grades given in a course, in total, in each of its offerings
   // and by each of its instructors.
@@ -135,6 +140,7 @@ service CourseService {
   // }
   // ```
   rpc GetCourseGrades(GetCourseGradesRequest) returns (CourseGrades) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 
@@ -173,6 +179,7 @@ service CourseService {
   // }
   // ```
   rpc GetCourseOffering(GetCourseOfferingRequest) returns (CourseOffering) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 
@@ -217,6 +224,7 @@ service CourseService {
   // total_size: 66
   // ```
   rpc ListCourseOfferings(ListCourseOfferingsRequest) returns (ListCourseOfferingsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "parent";
   }
 
@@ -245,6 +253,7 @@ service CourseService {
   // }
   // ```
   rpc GetCourseOfferingGrades(GetCourseOfferingGradesRequest) returns (CourseOfferingGrades) {
+    option idempotency_level = NO_SIDE_EFFECTS;
     option (google.api.method_signature) = "name";
   }
 }
