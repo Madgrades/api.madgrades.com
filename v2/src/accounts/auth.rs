@@ -1,7 +1,7 @@
 //! The check that calls to the API's services have a valid API token.
 //!
 //! It's a layer over the whole router, so it covers the gRPC services under
-//! `/madgrades.v2.*` and the `/v2` routes, whichever module adds them.
+//! `/madgrades.v2.*`, whichever module adds them.
 
 use std::fmt::Write as _;
 
@@ -12,21 +12,18 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::{ApiError, AppState};
+use crate::AppState;
 
 /// The path prefix of the API's gRPC services.
 const GRPC_PREFIX: &str = "/madgrades.v2.";
 
 /// The prefixes of the paths that need a token, unless they're public: the
-/// gRPC services, and the `/v2` routes.
-pub const PROTECTED_PREFIXES: &[&str] = &[GRPC_PREFIX, "/v2/"];
+/// gRPC services.
+pub const PROTECTED_PREFIXES: &[&str] = &[GRPC_PREFIX];
 
 /// The prefixes of the paths anyone can call without a token: the version
 /// service and gRPC reflection.
 pub const PUBLIC_PREFIXES: &[&str] = &["/madgrades.v2.VersionService/", "/grpc.reflection."];
-
-/// The paths anyone can request without a token.
-pub const PUBLIC_PATHS: &[&str] = &["/v2/version"];
 
 /// The gRPC status code for `UNAUTHENTICATED`.
 const GRPC_UNAUTHENTICATED: u8 = 16;
@@ -35,21 +32,19 @@ const GRPC_UNAUTHENTICATED: u8 = 16;
 const GRPC_INTERNAL: u8 = 13;
 
 /// Whether a request for `path` needs a token: it's under one of the
-/// [`PROTECTED_PREFIXES`] or is `/v2`, and isn't public.
+/// [`PROTECTED_PREFIXES`] and isn't under one of the [`PUBLIC_PREFIXES`].
 #[must_use]
 pub fn needs_token(path: &str) -> bool {
-    let protected = path == "/v2" || PROTECTED_PREFIXES.iter().any(|p| path.starts_with(p));
-    let public =
-        PUBLIC_PATHS.contains(&path) || PUBLIC_PREFIXES.iter().any(|p| path.starts_with(p));
+    let protected = PROTECTED_PREFIXES.iter().any(|p| path.starts_with(p));
+    let public = PUBLIC_PREFIXES.iter().any(|p| path.starts_with(p));
     protected && !public
 }
 
 /// Middleware that rejects a request that [needs a token](needs_token)
 /// unless it has a valid one in an `authorization: Bearer` header, which is
-/// how gRPC and gRPC-Web send metadata. A gRPC call is rejected with the
-/// gRPC status `UNAUTHENTICATED`, and a `/v2` request with an AIP-193 error.
-/// A request with a valid token gets its account's [`AccountId`] as an
-/// extension.
+/// how gRPC and gRPC-Web send metadata. A call is rejected with the gRPC
+/// status `UNAUTHENTICATED`. A request with a valid token gets its account's
+/// [`AccountId`] as an extension.
 ///
 /// [`AccountId`]: super::AccountId
 pub async fn require_token(
@@ -61,43 +56,24 @@ pub async fn require_token(
     if !needs_token(path) {
         return next.run(request).await;
     }
-    let grpc = path
-        .starts_with(GRPC_PREFIX)
-        .then(|| grpc_content_type(request.headers()));
-    let reject = |message: &str, challenge: &'static str| {
+    let content_type = grpc_content_type(request.headers());
+    let reject = |message: &str| {
         let message = format!("{message} Get one at {}.", state.accounts.base_url);
-        if let Some(content_type) = &grpc {
-            return grpc_error(content_type.clone(), GRPC_UNAUTHENTICATED, &message);
-        }
-        let mut response = ApiError::unauthenticated(message).into_response();
-        response.headers_mut().insert(
-            header::WWW_AUTHENTICATE,
-            HeaderValue::from_static(challenge),
-        );
-        response
+        grpc_error(content_type.clone(), GRPC_UNAUTHENTICATED, &message)
     };
     let Some(token) = bearer_token(request.headers()) else {
-        return reject(
-            "The request needs an API token, in an `authorization: Bearer` header.",
-            "Bearer",
-        );
+        return reject("The request needs an API token, in an `authorization: Bearer` header.");
     };
     match state.accounts.authenticate(token).await {
         Ok(Some(account)) => {
             request.extensions_mut().insert(account);
             next.run(request).await
         }
-        Ok(None) => reject(
-            "The API token isn't valid.",
-            r#"Bearer error="invalid_token""#,
-        ),
+        Ok(None) => reject("The API token isn't valid."),
         Err(error) => {
             tracing::error!(%error, "failed to check an API token");
             let message = "The server failed to check the API token.";
-            match grpc {
-                Some(content_type) => grpc_error(content_type, GRPC_INTERNAL, message),
-                None => ApiError::internal().into_response(),
-            }
+            grpc_error(content_type, GRPC_INTERNAL, message)
         }
     }
 }
@@ -162,12 +138,6 @@ mod tests {
             "/madgrades.v2.CourseService/SearchCourses",
             "/madgrades.v2.InstructorService/GetInstructor",
             "/madgrades.v2.VersionServiceX/GetVersion",
-            "/v2",
-            "/v2/",
-            "/v2/courses",
-            "/v2/courses:search",
-            "/v2/version/x",
-            "/v2/openapi.yaml",
         ] {
             assert!(needs_token(path), "{path}");
         }
@@ -177,8 +147,7 @@ mod tests {
             "/docs/course",
             "/auth/github",
             "/v1/courses",
-            "/v2x",
-            "/v2/version",
+            "/v2/courses",
             "/madgrades.v2.VersionService/GetVersion",
             "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo",
             "/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo",

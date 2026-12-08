@@ -1,6 +1,6 @@
 //! The API's docs, generated from the descriptor set the server embeds: an
 //! index of its services and resources at `/docs`, a page per resource at
-//! `/docs/{resource}`, and the OpenAPI description at `/v2/openapi.yaml`.
+//! `/docs/{resource}`.
 
 mod model;
 
@@ -10,7 +10,7 @@ use askama::Template;
 use axum::{
     Router,
     extract::Path,
-    http::{StatusCode, header},
+    http::StatusCode,
     response::{Html, IntoResponse, Response},
     routing::get,
 };
@@ -18,9 +18,6 @@ use axum::{
 pub(crate) use self::model::Api;
 use self::model::Resource;
 use crate::{AppState, proto::DESCRIPTOR_SET};
-
-/// The OpenAPI description `buf generate` writes from the `.proto` files.
-const OPENAPI: &str = include_str!("../../openapi.yaml");
 
 /// The API's reference, read once from the embedded descriptor set.
 pub(crate) static API: LazyLock<Api> = LazyLock::new(|| {
@@ -32,7 +29,6 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/docs", get(index))
         .route("/docs/{resource}", get(resource))
-        .route("/v2/openapi.yaml", get(openapi))
 }
 
 #[derive(Template)]
@@ -62,10 +58,6 @@ async fn resource(Path(slug): Path<String>) -> Response {
         Some(resource) => render(StatusCode::OK, &ResourcePage { resource }),
         None => render(StatusCode::NOT_FOUND, &NotFoundPage { slug: &slug }),
     }
-}
-
-async fn openapi() -> Response {
-    ([(header::CONTENT_TYPE, "application/yaml")], OPENAPI).into_response()
 }
 
 fn render(status: StatusCode, page: &impl Template) -> Response {
