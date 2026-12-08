@@ -216,31 +216,29 @@ fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCou
                 })
             })
             .collect::<Result<_, Status>>()?,
-        gpa_series: gpa_series(&rows.terms, instructor.map(|_| &rows.instructor_terms[..]))?,
+        gpa_series: match instructor {
+            Some(_) => graded_gpa_series(&rows.instructor_terms)?,
+            None => course_gpa_series(&rows.terms)?,
+        },
         cumulative_gpa_series: match instructor {
-            Some(_) => gpa_series(&rows.terms, None)?,
+            Some(_) => course_gpa_series(&rows.terms)?,
             None => Vec::new(),
         },
     })
 }
 
-/// The GPA over time, oldest first: every term with grades is a point. For
-/// the whole course, a fall or spring term it was offered in without grades
-/// (such as the current term) is a gap; summers never have grade reports, so
+/// The whole course's GPA over time, oldest first: every term with grades is
+/// a point, and a fall or spring term it was offered in without grades (such
+/// as the current term) is a gap; summers never have grade reports, so
 /// they're left out unless graded. Leading gaps say nothing and are dropped.
-fn gpa_series(
-    course_terms: &[TermCounts],
-    instructor_terms: Option<&[TermCounts]>,
-) -> Result<Vec<GpaPoint>, Status> {
+fn course_gpa_series(terms: &[TermCounts]) -> Result<Vec<GpaPoint>, Status> {
     let mut points = Vec::new();
-    for term in instructor_terms.unwrap_or(course_terms) {
-        let counts = wire_counts(term.counts);
-        let gap =
-            instructor_terms.is_none() && Term::new(term.term_code).season != Some(Season::Summer);
-        if counts.is_some() || gap {
+    for term in terms {
+        let grades = wire_counts(term.counts);
+        if grades.is_some() || Term::new(term.term_code).season != Some(Season::Summer) {
             points.push(GpaPoint {
                 term: Some(page_term(term.term_code)?),
-                grades: counts,
+                grades,
             });
         }
     }
@@ -251,12 +249,27 @@ fn gpa_series(
     Ok(points.split_off(first_graded))
 }
 
-fn page_term(code: i64) -> Result<crate::proto::madgrades::v2::Term, Status> {
+/// An instructor's GPA over time, oldest first: a point for each term with
+/// grades, since an instructor not teaching a term isn't a gap.
+pub(super) fn graded_gpa_series(terms: &[TermCounts]) -> Result<Vec<GpaPoint>, Status> {
+    terms
+        .iter()
+        .filter_map(|term| wire_counts(term.counts).map(|grades| (term.term_code, grades)))
+        .map(|(code, grades)| {
+            Ok(GpaPoint {
+                term: Some(page_term(code)?),
+                grades: Some(grades),
+            })
+        })
+        .collect()
+}
+
+pub(super) fn page_term(code: i64) -> Result<crate::proto::madgrades::v2::Term, Status> {
     wire_term(Term::new(code))
 }
 
 /// Counts as their wire message, or `None` without any A to F grades.
-fn wire_counts(counts: GpaCounts) -> Option<GpaGradeCounts> {
+pub(super) fn wire_counts(counts: GpaCounts) -> Option<GpaGradeCounts> {
     (counts.graded() > 0).then_some(GpaGradeCounts {
         a: counts.a,
         ab: counts.ab,

@@ -1,9 +1,11 @@
 //! `courses/{course}`: a course across terms.
 
+use std::collections::HashMap;
+
 use sqlx::FromRow;
 
 use super::{
-    GradeTotals, Kind, current_id, grouped, ids_json, legacy_ids_of,
+    GradeTotals, Kind, current_id, grouped, ids_json, in_order, legacy_ids_of,
     list::{
         AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
         instructor, subject, text,
@@ -196,6 +198,34 @@ pub async fn get(db: &Database, id: &str) -> Result<Course> {
     courses
         .pop()
         .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
+}
+
+/// Gets the courses with current IDs `ids`, in their order.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if any of them doesn't exist.
+pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Course>> {
+    let json = ids_json(ids.iter().map(AsRef::as_ref));
+    // [`SELECT`] with the macros' type overrides.
+    let rows = sqlx::query_as!(
+        Row,
+        r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
+               coalesce(c.full_title, c.title, '') AS "title!: String",
+               coalesce(g.graded, 0) AS "graded!: i64",
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+           FROM courses c LEFT JOIN course_grades g USING (course_id)
+           WHERE c.course_id IN (SELECT value FROM json_each(?1))"#,
+        json
+    )
+    .fetch_all(db.pool())
+    .await?;
+    let found: HashMap<String, Course> = with_details(db, rows)
+        .await?
+        .into_iter()
+        .map(|course| (course.id.clone(), course))
+        .collect();
+    in_order(ids, &found, |id| format!("courses/{id}"))
 }
 
 /// Lists courses, by ID unless `request` sorts them by `name` (their ID),

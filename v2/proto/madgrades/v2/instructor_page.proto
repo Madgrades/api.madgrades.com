@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "madgrades/v2/course.proto";
+import "madgrades/v2/course_page.proto";
+import "madgrades/v2/instructor.proto";
+import "madgrades/v2/term.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "InstructorPageProto";
+option java_package = "com.madgrades.v2";
+
+// madgrades.com's instructor page, in one call: the instructor page's view
+// model, read from course-db's materialized views. Only the site key may call
+// it, and its messages change with the site's page; the resource services are
+// the stable API.
+service InstructorPageService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Returns what the instructor page shows for an instructor.
+  //
+  // Request to `madgrades.v2.InstructorPageService/ShowInstructorPage`:
+  //
+  // ```textproto
+  // name: "instructors/0006043085"
+  // ```
+  //
+  // Response, a `madgrades.v2.ShowInstructorPageResponse`:
+  //
+  // ```textproto
+  // instructor { name: "instructors/0006043085" display_name: "MARC RENAULT" graded: 6201 grade_reports: 140 gpa: 3.0153 }
+  // grades { a: 1629 ab: 991 b: 1438 bc: 788 c: 649 d: 383 f: 123 }
+  // first_term { name: "terms/1182" display_name: "Fall 2017" season: SEASON_FALL year: 2017 }
+  // last_term { name: "terms/1264" display_name: "Spring 2026" season: SEASON_SPRING year: 2026 }
+  // gpa_series { term { name: "terms/1264" display_name: "Spring 2026" season: SEASON_SPRING year: 2026 } grades { a: 76 ab: 59 b: 68 bc: 64 c: 48 d: 40 f: 13 } }
+  // courses {
+  //   course { name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a" number: "577" title: "Introduction to Algorithms" }
+  //   grades { a: 967 ab: 614 b: 938 bc: 544 c: 453 d: 299 f: 70 }
+  //   first_year: 2019
+  //   last_year: 2026
+  // }
+  // ```
+  rpc ShowInstructorPage(ShowInstructorPageRequest) returns (ShowInstructorPageResponse) {
+    option (google.api.method_signature) = "name";
+  }
+}
+
+// The request message for `ShowInstructorPage`.
+message ShowInstructorPageRequest {
+  // The resource name of the instructor, such as `instructors/0006043085`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "api.madgrades.com/Instructor"
+  ];
+}
+
+// Everything madgrades.com's instructor page shows, shaped as it shows it.
+// It's the site's view model: only the site key may read it, and its shape
+// follows the site's page rather than the API's compatibility rules.
+message ShowInstructorPageResponse {
+  // The instructor.
+  Instructor instructor = 1;
+
+  // The instructor's A to F grades in every course, unset when they have
+  // none.
+  GpaGradeCounts grades = 2;
+
+  // The first term the instructor is credited with grade reports in, unset
+  // when they have none. Instructor data starts in Summer 2006.
+  Term first_term = 3;
+
+  // The last term the instructor is credited with grade reports in, unset
+  // when they have none.
+  Term last_term = 4;
+
+  // The instructor's GPA over time, oldest first: a point for each term
+  // with A to F grades.
+  repeated GpaPoint gpa_series = 5;
+
+  // The courses the instructor is credited with grade reports in, whoever
+  // taught most recently first, then by number.
+  repeated InstructorPageCourse courses = 6;
+}
+
+// A course on the instructor page, with the instructor's grades in it.
+message InstructorPageCourse {
+  // The course, with its current ID.
+  Course course = 1;
+
+  // The instructor's A to F grades in the course, unset when they have
+  // none.
+  GpaGradeCounts grades = 2;
+
+  // The year of the first term they taught the course in.
+  int32 first_year = 3;
+
+  // The year of the last term they taught the course in.
+  int32 last_year = 4;
+}

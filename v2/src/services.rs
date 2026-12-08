@@ -16,6 +16,7 @@ mod course;
 mod course_page;
 mod grades;
 mod instructor;
+mod instructor_page;
 mod names;
 mod status;
 mod subject;
@@ -39,6 +40,7 @@ use crate::{
         madgrades::v2::{
             course_page_service_server::CoursePageServiceServer,
             course_service_server::CourseServiceServer,
+            instructor_page_service_server::InstructorPageServiceServer,
             instructor_service_server::InstructorServiceServer,
             subject_service_server::SubjectServiceServer, term_service_server::TermServiceServer,
             version_service_server::VersionServiceServer,
@@ -93,6 +95,13 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     let router = route(
         router,
         InstructorServiceServer::new(instructor::InstructorService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        InstructorPageServiceServer::new(instructor_page::InstructorPageService {
             state: state.clone(),
         })
         .max_decoding_message_size(MAX_REQUEST_BYTES),
@@ -257,6 +266,7 @@ mod tests {
     /// Whether `method` is a page service's, which only the site key may call.
     fn is_page(method: &str) -> bool {
         method.starts_with("madgrades.v2.CoursePageService/")
+            || method.starts_with("madgrades.v2.InstructorPageService/")
     }
 
     fn is_version(method: &str) -> bool {

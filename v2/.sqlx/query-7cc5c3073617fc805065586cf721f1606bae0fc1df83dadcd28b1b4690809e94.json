@@ -1,0 +1,122 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a, ab, b, bc, c, d, f, first_term_code, last_term_code FROM mv_instructor\n         WHERE instructor_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "a",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "a"
+          }
+        }
+      },
+      {
+        "name": "ab",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "ab"
+          }
+        }
+      },
+      {
+        "name": "b",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "b"
+          }
+        }
+      },
+      {
+        "name": "bc",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "bc"
+          }
+        }
+      },
+      {
+        "name": "c",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "c"
+          }
+        }
+      },
+      {
+        "name": "d",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "d"
+          }
+        }
+      },
+      {
+        "name": "f",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "f"
+          }
+        }
+      },
+      {
+        "name": "first_term_code",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "first_term_code"
+          }
+        }
+      },
+      {
+        "name": "last_term_code",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "last_term_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "7cc5c3073617fc805065586cf721f1606bae0fc1df83dadcd28b1b4690809e94"
+}

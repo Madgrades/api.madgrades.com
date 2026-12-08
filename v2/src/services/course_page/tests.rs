@@ -4,7 +4,7 @@
 use googletest::prelude::*;
 use tonic::Code;
 
-use super::gpa_series;
+use super::{course_gpa_series, graded_gpa_series};
 use crate::{
     data::queries::course_page::{GpaCounts, TermCounts},
     proto::madgrades::v2::{
@@ -264,7 +264,7 @@ fn a_course_series_has_gaps_for_ungraded_falls_and_springs_only() {
     // An ungraded fall before any grades, a graded spring, an ungraded
     // summer, and the current fall without grades yet.
     let terms = [term(1242, 0), term(1244, 5), term(1246, 0), term(1252, 0)];
-    let series = gpa_series(&terms, None).unwrap();
+    let series = course_gpa_series(&terms).unwrap();
     expect_that!(
         series_terms(&series),
         elements_are![
@@ -276,11 +276,10 @@ fn a_course_series_has_gaps_for_ungraded_falls_and_springs_only() {
 
 #[gtest]
 fn an_instructor_series_has_only_graded_terms() {
-    let terms = [term(1244, 5), term(1252, 0)];
-    let series = gpa_series(&terms, Some(&[term(1244, 2), term(1252, 0)][..])).unwrap();
+    let series = graded_gpa_series(&[term(1244, 2), term(1252, 0)]).unwrap();
     expect_that!(
         series_terms(&series),
         elements_are![eq(&("terms/1244".to_owned(), true))]
     );
-    expect_that!(gpa_series(&[term(1252, 0)], None).unwrap(), is_empty());
+    expect_that!(course_gpa_series(&[term(1252, 0)]).unwrap(), is_empty());
 }

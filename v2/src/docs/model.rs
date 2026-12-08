@@ -639,6 +639,7 @@ mod tests {
                 "TermService",
                 "CoursePageService",
                 "InstructorService",
+                "InstructorPageService",
                 "SubjectService",
                 "VersionService"
             ]
@@ -804,8 +805,15 @@ mod tests {
     fn lists_every_method() {
         let api = api();
         let methods: Vec<_> = api.methods().collect();
-        assert_eq!(methods.len(), 19);
+        assert_eq!(methods.len(), 20);
         assert!(methods.contains(&"madgrades.v2.CourseService/GetCourseOfferingGrades"));
+        let instructor = api.resource("instructor").unwrap();
+        assert!(
+            instructor
+                .methods
+                .iter()
+                .any(|m| m.grpc == "madgrades.v2.InstructorPageService/ShowInstructorPage")
+        );
         for service in &api.services {
             for method in &service.methods {
                 assert!(method.resource.is_some(), "{}", method.name);
