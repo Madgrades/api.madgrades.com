@@ -58,6 +58,24 @@ a new entry, not an edit.
   `MADGRADES_DATA_VERSION` is gone. Source:
   [AIP-193](https://google.aip.dev/193). #130.
 
+- **Configuration from a textproto file, secrets from the environment**
+  (2026-12-07). Replaces "Configuration from environment variables, for
+  now". v2 reads a `madgrades.config.v1.Config` message as textproto from the
+  file `MADGRADES_CONFIG` names, as the owner's rule asks, and parses it once,
+  at startup, into the typed `Config`; unknown fields are errors. The file is
+  found through an environment variable rather than a `--config` flag
+  because every command reads the configuration and `docker compose exec`
+  passes the container's environment but not its entrypoint's arguments, so
+  `site-key create` and `import-v1` find the same file as the server. The
+  GitHub client secret, the cookie key and the GitHub token stay in
+  environment variables, so the file has no secrets and can be committed.
+  The message is in its own package, left out of the API's reflection and
+  docs, and parsed with prost-reflect's `text-format` feature, since
+  prost-reflect was already a dependency. Sources:
+  [text format spec](https://protobuf.dev/reference/protobuf/textformat-spec/),
+  [prost-reflect](https://docs.rs/prost-reflect/0.16.5/prost_reflect/struct.DynamicMessage.html#method.parse_text_format).
+  #126.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's

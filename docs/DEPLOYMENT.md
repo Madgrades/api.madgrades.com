@@ -20,8 +20,19 @@ chats or logs, or keep the only copy in a file.
 | `GITHUB_KEY`, `GITHUB_SECRET` | v1, GitHub sign-in (v2 reuses the same OAuth app) |
 | `SECRET_KEY_BASE` | v1, Rails sessions |
 | `MYSQL_*` | v1 and MariaDB |
+| `MADGRADES_GITHUB_CLIENT_SECRET` | v2, GitHub sign-in: the same value as `GITHUB_SECRET` (to add with v2) |
 | `MADGRADES_COOKIE_KEY` | v2, its cookies (to add with v2) |
 | `MADGRADES_GITHUB_TOKEN` | v2, checking course-db's releases with a higher rate limit (optional, to add with v2) |
+
+## Configuration
+
+v2 reads its configuration from a textproto file, which the Compose stack
+mounts into its container and names with `MADGRADES_CONFIG`. It holds no
+secrets, so it lives in the Madgrades/dockerfiles repo;
+[v2/config/example.textproto](../v2/config/example.textproto) is a starting
+point, and [v2/CONTRIBUTING.md](../v2/CONTRIBUTING.md#configuration) lists
+the fields. Only the secrets above go in `.env`. Without a mounted file, the
+image runs with `v2/config/docker.textproto`: no sign-in, backups or `/v1`.
 
 ## Deploying
 
@@ -39,7 +50,7 @@ Point the Compose file back at the previous image and `docker compose up -d`.
 
 ## Database backups
 
-v2 backs `api.sqlite` up when it starts and daily, to `MADGRADES_BACKUP_DIR`.
+v2 backs `api.sqlite` up when it starts and daily, to its configuration's `backups.dir`.
 `course-db.sqlite` needs none: it's a public release. v1's MariaDB backups are
 not documented yet.
 

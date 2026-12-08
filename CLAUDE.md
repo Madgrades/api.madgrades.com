@@ -28,7 +28,7 @@ this file, for agents that read that name.
 
 ## Environments
 There are two: local and production. No staging.
-- Local: `cd v2 && cargo run` (v2/CONTRIBUTING.md has the variables). Tests
+- Local: `cd v2 && cargo run` (v2/CONTRIBUTING.md has the configuration). Tests
   run on the same hermetic stack (docs/TESTING.md). Nothing local reaches
   production.
 - Production: one VPS behind Cloudflare, running the stack with Docker
