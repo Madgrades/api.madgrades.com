@@ -2,7 +2,8 @@
 //!
 //! Releases are kept in the data directory's `course-db/` folder, each as
 //! `<tag>.sqlite`. At startup the server serves the newest one there, or
-//! downloads the latest release if there's none. Then it checks for a new
+//! downloads the latest release if there's none, trying again every minute
+//! until one opens; until then it has no data to serve. Then it checks for a new
 //! release every so often, and when there is one, downloads and gunzips it to
 //! a temporary file beside the others, checks that it opens and has the
 //! expected tables, renames it into place and swaps it in. The release it
@@ -11,7 +12,7 @@
 
 use std::{
     ffi::OsStr,
-    fs, io,
+    fs, io, iter,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
@@ -56,107 +57,28 @@ fn io_error(context: impl Into<String>) -> impl FnOnce(io::Error) -> UpdateError
     move |source| UpdateError::Io { context, source }
 }
 
-/// The variable with the directory the server keeps its data in, `data` by
-/// default.
-pub const DATA_DIR: &str = "MADGRADES_DATA_DIR";
-
-/// The variable with how many seconds apart the server checks for a new
-/// course-db release, 3600 by default. 0 turns the checks off.
-pub const UPDATE_INTERVAL: &str = "MADGRADES_UPDATE_INTERVAL";
-
-/// The variable with a GitHub token for checking course-db's releases, which
-/// raises GitHub's rate limit. It's optional.
-pub const GITHUB_TOKEN: &str = "GITHUB_TOKEN";
-
-/// How the server keeps its course data, read from environment variables.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Settings {
-    /// The directory the server keeps its data in.
-    pub data_dir: PathBuf,
-    /// How often to check for a new release, or `None` to never check after
-    /// startup.
-    pub interval: Option<Duration>,
-    /// A GitHub token for checking releases.
-    pub github_token: Option<String>,
-}
-
-/// An environment variable with a value that isn't valid.
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-#[error("{name} is {value:?}, but should be {expected}")]
-pub struct SettingsError {
-    name: &'static str,
-    value: String,
-    expected: &'static str,
-}
-
-impl Settings {
-    /// Reads the settings from the process's environment variables.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a variable is set to a value that isn't valid.
-    pub fn from_env() -> Result<Self, SettingsError> {
-        Self::from_vars(|name| std::env::var(name).ok())
-    }
-
-    /// Reads the settings from `var`, which returns a variable's value by its
-    /// name, or `None` if it isn't set.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if a variable is set to a value that isn't valid.
-    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self, SettingsError> {
-        let interval = match var(UPDATE_INTERVAL) {
-            None => Some(Duration::from_secs(3600)),
-            Some(value) => match value.parse() {
-                Ok(0) => None,
-                Ok(seconds) => Some(Duration::from_secs(seconds)),
-                Err(_) => {
-                    return Err(SettingsError {
-                        name: UPDATE_INTERVAL,
-                        value,
-                        expected: "a whole number of seconds",
-                    });
-                }
-            },
-        };
-        Ok(Self {
-            data_dir: var(DATA_DIR).map_or_else(|| PathBuf::from("data"), PathBuf::from),
-            interval,
-            github_token: var(GITHUB_TOKEN).filter(|token| !token.is_empty()),
-        })
-    }
-
-    /// Opens the newest release on disk, or downloads the latest from GitHub,
-    /// and then checks GitHub for new ones every [`interval`](Self::interval).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if there's no release on disk and downloading one
-    /// fails.
-    pub async fn start(&self) -> Result<CourseDb, UpdateError> {
-        let releases = GitHubReleases::new(github::API, self.github_token.clone())?;
-        Updater::new(releases, &self.data_dir)
-            .start(self.interval)
-            .await
-    }
-}
+/// The longest the server waits to try again when it has no release to serve
+/// and getting one failed.
+const RETRY: Duration = Duration::from_secs(60);
 
 /// Finds, downloads and swaps in course-db's releases.
 #[derive(Clone, Debug)]
 pub struct Updater {
     releases: GitHubReleases,
     dir: PathBuf,
+    interval: Option<Duration>,
 }
 
 impl Updater {
-    /// Creates an updater that gets releases from `releases` and keeps them in
-    /// `data_dir`'s `course-db/` folder.
+    /// Creates an updater that gets releases from `releases`, keeps them in
+    /// `data_dir`'s `course-db/` folder, and checks for a new one every
+    /// `interval`, or only until it has one for `None`.
     #[must_use]
-    pub fn new(releases: GitHubReleases, data_dir: &Path) -> Self {
+    pub fn new(releases: GitHubReleases, data_dir: &Path, interval: Option<Duration>) -> Self {
         Self {
             releases,
             dir: data_dir.join("course-db"),
+            interval,
         }
     }
 
@@ -166,33 +88,29 @@ impl Updater {
         &self.dir
     }
 
-    /// Opens the newest release on disk, or downloads the latest if there's
-    /// none, then, unless `interval` is `None`, checks for new releases every
-    /// `interval` in a background task.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if there's no release on disk and downloading one
-    /// fails.
-    pub async fn start(self, interval: Option<Duration>) -> Result<CourseDb, UpdateError> {
-        let db = if let Some(db) = self.newest_on_disk().await? {
-            db
-        } else {
-            tracing::info!("no course-db release on disk; downloading the latest");
-            let release = self.releases.latest().await?;
-            self.download(&release).await?
-        };
-        tracing::info!(version = db.version(), "serving course-db release");
-        let course_db = CourseDb::new(db);
-        if let Some(interval) = interval {
-            tokio::spawn(self.run(course_db.clone(), interval));
+    /// Swaps the newest release on disk into `course_db`, or the latest from
+    /// GitHub if there's none, trying again until one opens. Then, unless its
+    /// interval is `None`, checks for a new release every interval, starting
+    /// now, logging failures and trying again at the next check. It runs until
+    /// it's aborted.
+    pub async fn run(self, course_db: CourseDb) {
+        let retry = self.interval.map_or(RETRY, |interval| interval.min(RETRY));
+        loop {
+            match self.open_or_download().await {
+                Ok(db) => {
+                    tracing::info!(version = db.version(), "serving course-db release");
+                    course_db.swap(db);
+                    break;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "there's no course-db release to serve yet");
+                    tokio::time::sleep(retry).await;
+                }
+            }
         }
-        Ok(course_db)
-    }
-
-    /// Checks for a new release every `interval`, starting now, logging
-    /// failures and trying again at the next check.
-    pub async fn run(self, course_db: CourseDb, interval: Duration) {
+        let Some(interval) = self.interval else {
+            return;
+        };
         let mut ticks = tokio::time::interval(interval);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -201,6 +119,22 @@ impl Updater {
                 tracing::warn!(%error, "checking for a new course-db release failed");
             }
         }
+    }
+
+    /// Opens the newest release on disk, or downloads the latest if there's
+    /// none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if there's no release on disk and downloading one
+    /// fails.
+    pub async fn open_or_download(&self) -> Result<Database, UpdateError> {
+        if let Some(db) = self.newest_on_disk().await? {
+            return Ok(db);
+        }
+        tracing::info!("no course-db release on disk; downloading the latest");
+        let release = self.releases.latest().await?;
+        self.download(&release).await
     }
 
     /// Swaps in the latest release if `course_db` isn't serving it already,
@@ -212,15 +146,22 @@ impl Updater {
     /// and then keeps serving the current one.
     pub async fn check(&self, course_db: &CourseDb) -> Result<bool, UpdateError> {
         let release = self.releases.latest().await?;
-        if release.tag == course_db.current().version() {
+        let current = course_db.current();
+        if current
+            .as_ref()
+            .is_some_and(|db| db.version() == release.tag)
+        {
             return Ok(false);
         }
         let db = self.download(&release).await?;
-        let keep = [db.path().to_owned(), course_db.current().path().to_owned()];
+        let keep: Vec<PathBuf> = iter::once(&db)
+            .chain(current.as_deref())
+            .map(|db| db.path().to_owned())
+            .collect();
         let old = course_db.swap(db);
         tracing::info!(
             version = release.tag,
-            replaced = old.version(),
+            replaced = old.as_ref().map(|db| db.version()),
             "serving course-db release"
         );
         let dir = self.dir.clone();
@@ -381,8 +322,16 @@ mod tests {
     }
 
     async fn updater(fake: &FakeGitHub, data_dir: &Path) -> Updater {
+        updater_every(fake, data_dir, None).await
+    }
+
+    async fn updater_every(
+        fake: &FakeGitHub,
+        data_dir: &Path,
+        interval: Option<Duration>,
+    ) -> Updater {
         let releases = GitHubReleases::new(fake.serve().await, None).unwrap();
-        Updater::new(releases, data_dir)
+        Updater::new(releases, data_dir, interval)
     }
 
     fn files(dir: &Path) -> Vec<String> {
@@ -414,9 +363,9 @@ mod tests {
         let updater = updater(&fake, data.path()).await;
         let dir = updater.dir().to_owned();
 
-        let course_db = updater.start(None).await.unwrap();
+        let db = updater.open_or_download().await.unwrap();
 
-        assert_eq!(course_db.current().version(), "db-1");
+        assert_eq!(db.version(), "db-1");
         assert_eq!(files(&dir), ["db-1.sqlite"]);
     }
 
@@ -433,9 +382,9 @@ mod tests {
         fs::write(dir.join(".stopped.tmp"), "partial").unwrap();
         fs::write(dir.join("notes.txt"), "").unwrap();
 
-        let course_db = updater.start(None).await.unwrap();
+        let db = updater.open_or_download().await.unwrap();
 
-        assert_eq!(course_db.current().version(), "db-new");
+        assert_eq!(db.version(), "db-new");
         assert_eq!(
             files(&dir),
             [
@@ -454,7 +403,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         let error = updater(&fake, data.path())
             .await
-            .start(None)
+            .open_or_download()
             .await
             .unwrap_err();
         assert!(matches!(error, UpdateError::GitHub(_)), "{error}");
@@ -467,15 +416,15 @@ mod tests {
         let updater = updater(&fake, data.path()).await;
         let dir = updater.dir().to_owned();
         put_release(&dir, "db-1", Duration::ZERO).await;
-        let course_db = updater.clone().start(None).await.unwrap();
+        let course_db = CourseDb::new(updater.open_or_download().await.unwrap());
 
         fake.release("db-1", Some(release().await));
         assert!(!updater.check(&course_db).await.unwrap());
 
         fake.release("db-2", Some(release().await));
-        let before = course_db.current();
+        let before = course_db.current().unwrap();
         assert!(updater.check(&course_db).await.unwrap());
-        assert_eq!(course_db.current().version(), "db-2");
+        assert_eq!(course_db.current().unwrap().version(), "db-2");
         // The replaced release stays for the requests still reading it.
         assert_eq!(files(&dir), ["db-1.sqlite", "db-2.sqlite"]);
         sqlx::query!("SELECT 1 AS x")
@@ -494,11 +443,11 @@ mod tests {
         let updater = updater(&fake, data.path()).await;
         let dir = updater.dir().to_owned();
         put_release(&dir, "db-1", Duration::ZERO).await;
-        let course_db = updater.clone().start(None).await.unwrap();
+        let course_db = CourseDb::new(updater.open_or_download().await.unwrap());
 
         fake.release(tag, Some(asset));
         let error = updater.check(&course_db).await.unwrap_err();
-        assert_eq!(course_db.current().version(), "db-1");
+        assert_eq!(course_db.current().unwrap().version(), "db-1");
         (error, files(&dir))
     }
 
@@ -529,24 +478,10 @@ mod tests {
         assert_eq!(files, ["db-1.sqlite"]);
     }
 
-    #[tokio::test]
-    async fn checks_every_interval() {
-        let fake = FakeGitHub::default();
-        let data = tempfile::tempdir().unwrap();
-        let updater = updater(&fake, data.path()).await;
-        put_release(updater.dir(), "db-1", Duration::ZERO).await;
-        // The first check fails, and a later one swaps in db-2.
-        fake.fail(StatusCode::INTERNAL_SERVER_ERROR);
-        let course_db = updater
-            .start(Some(Duration::from_millis(10)))
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        fake.release("db-2", Some(release().await));
-        fake.recover();
-
+    /// Waits until `course_db` serves `version`.
+    async fn wait_for(course_db: &CourseDb, version: &str) {
         tokio::time::timeout(Duration::from_secs(10), async {
-            while course_db.current().version() != "db-2" {
+            while course_db.current().is_none_or(|db| db.version() != version) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -554,57 +489,52 @@ mod tests {
         .unwrap();
     }
 
-    fn settings(vars: &[(&str, &str)]) -> Result<Settings, SettingsError> {
-        Settings::from_vars(|name| {
-            vars.iter()
-                .find(|(n, _)| *n == name)
-                .map(|(_, v)| (*v).to_owned())
-        })
-    }
+    #[tokio::test]
+    async fn checks_every_interval() {
+        let fake = FakeGitHub::default();
+        let data = tempfile::tempdir().unwrap();
+        let updater = updater_every(&fake, data.path(), Some(Duration::from_millis(10))).await;
+        put_release(updater.dir(), "db-1", Duration::ZERO).await;
+        // The first check fails, and a later one swaps in db-2.
+        fake.fail(StatusCode::INTERNAL_SERVER_ERROR);
+        let course_db = CourseDb::empty();
+        let task = tokio::spawn(updater.run(course_db.clone()));
+        wait_for(&course_db, "db-1").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        fake.release("db-2", Some(release().await));
+        fake.recover();
 
-    #[test]
-    fn reads_settings() {
-        assert_eq!(
-            settings(&[]),
-            Ok(Settings {
-                data_dir: PathBuf::from("data"),
-                interval: Some(Duration::from_secs(3600)),
-                github_token: None,
-            })
-        );
-        assert_eq!(
-            settings(&[
-                (DATA_DIR, "/var/lib/madgrades"),
-                (UPDATE_INTERVAL, "60"),
-                (GITHUB_TOKEN, "token"),
-            ]),
-            Ok(Settings {
-                data_dir: PathBuf::from("/var/lib/madgrades"),
-                interval: Some(Duration::from_secs(60)),
-                github_token: Some("token".to_owned()),
-            })
-        );
-        let off = settings(&[(UPDATE_INTERVAL, "0"), (GITHUB_TOKEN, "")]).unwrap();
-        assert_eq!((off.interval, off.github_token), (None, None));
-        assert_eq!(
-            settings(&[(UPDATE_INTERVAL, "1h")])
-                .unwrap_err()
-                .to_string(),
-            "MADGRADES_UPDATE_INTERVAL is \"1h\", but should be a whole number of seconds"
-        );
+        wait_for(&course_db, "db-2").await;
+        task.abort();
     }
 
     #[tokio::test]
-    async fn starts_from_settings() {
+    async fn tries_again_until_there_is_a_release() {
+        let fake = FakeGitHub::default();
+        fake.fail(StatusCode::INTERNAL_SERVER_ERROR);
         let data = tempfile::tempdir().unwrap();
-        put_release(&data.path().join("course-db"), "db-1", Duration::ZERO).await;
-        let settings = Settings {
-            data_dir: data.path().to_owned(),
-            interval: None,
-            github_token: None,
-        };
-        let course_db = settings.start().await.unwrap();
-        assert_eq!(course_db.current_version(), "db-1");
+        let updater = updater_every(&fake, data.path(), Some(Duration::from_millis(10))).await;
+        let course_db = CourseDb::empty();
+        let task = tokio::spawn(updater.run(course_db.clone()));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(course_db.current().is_none());
+
+        fake.release("db-1", Some(release().await));
+        fake.recover();
+        wait_for(&course_db, "db-1").await;
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn stops_after_the_first_release_without_an_interval() {
+        let fake = FakeGitHub::default();
+        fake.fail(StatusCode::INTERNAL_SERVER_ERROR);
+        let data = tempfile::tempdir().unwrap();
+        let updater = updater(&fake, data.path()).await;
+        put_release(updater.dir(), "db-1", Duration::ZERO).await;
+        let course_db = CourseDb::empty();
+        updater.run(course_db.clone()).await;
+        assert_eq!(course_db.current().unwrap().version(), "db-1");
     }
 
     #[test]

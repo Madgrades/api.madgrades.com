@@ -13,13 +13,25 @@ No query joins the two. A request checks its token against `api.sqlite`, then re
 
 ### Updates
 
-The server checks course-db's releases every hour. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned by `VersionService.GetVersion`. Responses only change when the data does, so the server caches each method's responses in memory, keyed on the method, the encoded request and the data's version, up to a fixed size, and clears the cache when the version changes.
+The server keeps course-db's releases in its data directory, `MADGRADES_DATA_DIR`, as `course-db/<tag>.sqlite`. When it starts, it serves the newest release there, or downloads the latest if there's none, and then checks course-db's releases every hour, `MADGRADES_UPDATE_INTERVAL`, with a GitHub token for a higher rate limit if `MADGRADES_GITHUB_TOKEN` is set. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned by `VersionService.GetVersion`.
+
+The server takes calls as soon as it starts, before it has a release, such as while a fresh server downloads its first. Until one opens, every method that reads the data, `GetVersion` included, returns `UNAVAILABLE` with a message to try again in a minute, and the server retries the download every minute. A request that doesn't parse is still `INVALID_ARGUMENT`, since that doesn't depend on the data.
+
+Responses only change when the data does, so the server caches each method's responses in memory, keyed on the method, the encoded request and the version of the release that answered it, up to a fixed size, and clears the cache when the version changes. Errors aren't cached.
 
 ## API
 
 The API is defined in Protocol Buffers, in `v2/proto/`, following Google's [API Improvement Proposals](https://aip.dev). The `.proto` files are the API's reference: their comments become the [docs](#docs), madgrades.com generates its client from them, and CI checks them with `buf lint`, Google's `api-linter` and `buf breaking`, so a change that would break clients fails before it merges.
 
-It's served with [gRPC](https://grpc.io), and [gRPC-Web](https://github.com/grpc/grpc-web) for browsers, on the same port as the pages. madgrades.com calls it with a client generated from the `.proto` files by [protobuf-es](https://github.com/bufbuild/protobuf-es) and [connect-es](https://github.com/connectrpc/connect-es)'s gRPC-Web transport. Other clients use any gRPC library, or [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/) and `grpcurl` from a terminal; the server supports gRPC reflection so those need no `.proto` files. Each method still has a `google.api.http` annotation, as the AIPs require, which the docs show as the method's REST equivalent. Errors follow [AIP-193](https://aip.dev/193): a gRPC status with the canonical code, such as `NOT_FOUND`, and a message.
+It's served with [gRPC](https://grpc.io), and [gRPC-Web](https://github.com/grpc/grpc-web) for browsers, on the same port as the pages. madgrades.com calls it with a client generated from the `.proto` files by [protobuf-es](https://github.com/bufbuild/protobuf-es) and [connect-es](https://github.com/connectrpc/connect-es)'s gRPC-Web transport. Other clients use any gRPC library, or [`buf curl`](https://buf.build/docs/reference/cli/buf/curl/) and `grpcurl` from a terminal; the server supports gRPC reflection so those need no `.proto` files. Each method still has a `google.api.http` annotation, as the AIPs require, which the docs show as the method's REST equivalent. Errors follow [AIP-193](https://aip.dev/193): a gRPC status with the canonical code and a message:
+
+- `INVALID_ARGUMENT` for a request that doesn't parse: a missing or malformed resource name, a `filter` or `order_by` the method doesn't take, a `page_token` the server didn't return, a negative `page_size`, an empty search `query`, or a BatchGet with no names or more than 100.
+- `NOT_FOUND` for a resource that doesn't exist, with its name in the message, such as `courses/x doesn't exist.`
+- `UNAVAILABLE` before the server has any course data.
+- `INTERNAL` when reading the data fails. The server logs the error, and the message says only that the request failed.
+- `UNAUTHENTICATED`, `PERMISSION_DENIED` and `RESOURCE_EXHAUSTED` from the token check and the rate limits, below.
+
+A request is parsed once, as it arrives: its names into the IDs they name, and a List's `page_size`, `page_token`, `order_by` and `filter` into typed values, whose fields the resource then checks against the ones it has.
 
 ### Resources
 
@@ -29,13 +41,13 @@ It's served with [gRPC](https://grpc.io), and [gRPC-Web](https://github.com/grpc
 - `courses/{course}/offerings/{offering}`: a course in one term, with its sections, meetings and instructors. The parent `courses/-` lists every course's offerings.
 - `terms/{term}`: a term by its code, e.g. `terms/1252`.
 
-Each has the standard Get and List methods, and instructors also have BatchGet, so a page can get a course offering's instructors in one request. Resources refer to each other by resource name, such as a course's `subjects`. List methods page with `page_size` and `page_token`, sort with `order_by` (such as `gpa desc` or `graded desc` for the explore pages, which courses, subjects and instructors carry as `gpa`, `graded` and `grade_reports`), and take a `filter` in a small subset of [AIP-160](https://aip.dev/160): equality on a resource's fields and `:` on its repeated ones, such as `subjects:"subjects/266"`, joined by `AND`.
+Each has the standard Get and List methods, and instructors also have BatchGet, so a page can get a course offering's instructors in one request, up to 100 at a time, in the order asked for; if any doesn't exist, the whole call is `NOT_FOUND`. Resources refer to each other by resource name, such as a course's `subjects`. List methods page with `page_size`, 50 by default and at most 100, and `page_token`, and return the `total_size` of the items that match, sort with `order_by` (such as `gpa desc` or `graded desc` for the explore pages, which courses, subjects and instructors carry as `gpa`, `graded` and `grade_reports`), and take a `filter` in a small subset of [AIP-160](https://aip.dev/160): equality on a resource's fields and `:` on its repeated ones, such as `subjects:"subjects/266"`, joined by `AND`.
 
-Grades are singletons under the resource they describe: `courses/{course}/grades`, `courses/{course}/offerings/{offering}/grades` and `instructors/{instructor}/grades`. Each has the totals and the distribution by term, section and instructor. Counts are `int32`, which holds the largest totals many times over.
+Grades are singletons under the resource they describe: `courses/{course}/grades`, `courses/{course}/offerings/{offering}/grades` and `instructors/{instructor}/grades`. Each has the totals and the distribution by term, section and instructor, with offerings newest term first and instructors most graded first. Their names have the current IDs, even when the request used legacy ones. Counts are `int32`, which holds the largest totals many times over.
 
 ### Search
 
-`courses:search`, `subjects:search` and `instructors:search` take a `query` and return results best match first, from course-db's FTS5 tables. The query rules are course-db's, ported to Rust: word starts match, whole words rank higher, numbers split from words, popular results rank higher, and queries with fewer than 5 results retry with one-typo corrections. The server's search tests are course-db's search tests, ported case by case, so the two rank the same rows the same way.
+`courses:search`, `subjects:search` and `instructors:search` take a `query` and return results best match first, 20 a page by default and at most 100, from course-db's FTS5 tables. The query rules are course-db's, ported to Rust: word starts match, whole words rank higher, numbers split from words, popular results rank higher, and queries with fewer than 5 results retry with one-typo corrections. The server's search tests are course-db's search tests, ported case by case, so the two rank the same rows the same way.
 
 ### Legacy IDs
 

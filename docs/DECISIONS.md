@@ -50,6 +50,14 @@ a new entry, not an edit.
   to it by `(id, kind)`, so a column that applies to one kind can't sit empty
   on the other; tokens are their own table. #124.
 
+- **The server starts before it has course data** (2026-12-07). On a fresh
+  start it takes calls while it downloads the first course-db release, and
+  the data's methods return `UNAVAILABLE` until the release opens, retrying
+  the download every minute, rather than refusing to start when GitHub is
+  down. The data's version is the release tag in use, so
+  `MADGRADES_DATA_VERSION` is gone. Source:
+  [AIP-193](https://google.aip.dev/193). #130.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's

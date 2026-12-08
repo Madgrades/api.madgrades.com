@@ -112,9 +112,9 @@ pub struct InstructorGrades {
 pub struct CourseGrades {
     /// All the course's grades.
     pub distribution: Distribution,
-    /// The grades of each offering, oldest first.
+    /// The grades of each offering, newest term first.
     pub course_offerings: Vec<OfferingGrades>,
-    /// The grades of each instructor, by ID.
+    /// The grades of each instructor, most graded first.
     pub instructors: Vec<InstructorGrades>,
 }
 
@@ -125,7 +125,7 @@ pub struct CourseOfferingGrades {
     pub distribution: Distribution,
     /// The grades of each section, by number.
     pub sections: Vec<SectionGrades>,
-    /// The grades of each instructor, by ID.
+    /// The grades of each instructor, most graded first.
     pub instructors: Vec<InstructorGrades>,
 }
 
@@ -134,7 +134,7 @@ pub struct CourseOfferingGrades {
 pub struct InstructorGradesTotal {
     /// All the instructor's grades.
     pub distribution: Distribution,
-    /// The grades of each offering they taught, oldest first, with the
+    /// The grades of each offering they taught, newest term first, with the
     /// sections they taught.
     pub course_offerings: Vec<OfferingGrades>,
 }
@@ -294,7 +294,7 @@ macro_rules! sections {
     };
 }
 
-/// A scope's offerings' totals, oldest first.
+/// A scope's offerings' totals, oldest first, then by ID.
 macro_rules! offerings {
     ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
         sqlx::query!(
@@ -386,10 +386,11 @@ impl Scope {
         Ok(sections)
     }
 
+    /// The scope's offerings, newest term first.
     async fn offerings(self, db: &Database, id: &str) -> Result<Vec<OfferingGrades>> {
         let mut sections = self.sections(db, id).await?;
         let offerings = in_scope!(self, offerings(id, db))?;
-        Ok(offerings
+        let mut offerings: Vec<_> = offerings
             .into_iter()
             .map(|offering| OfferingGrades {
                 sections: sections
@@ -397,11 +398,19 @@ impl Scope {
                     .unwrap_or_default(),
                 ..offering
             })
-            .collect())
+            .collect();
+        // The query has them oldest first, and a stable sort keeps each
+        // term's in ID order.
+        offerings.sort_by_key(|offering| std::cmp::Reverse(offering.term_code));
+        Ok(offerings)
     }
 
+    /// The scope's instructors, most graded first, then by ID.
     async fn instructors(self, db: &Database, id: &str) -> Result<Vec<InstructorGrades>> {
-        Ok(in_scope!(self, instructors(id, db))?)
+        let mut instructors = in_scope!(self, instructors(id, db))?;
+        // The query has them by ID, and a stable sort keeps that for ties.
+        instructors.sort_by_key(|instructor| std::cmp::Reverse(instructor.distribution.graded()));
+        Ok(instructors)
     }
 }
 
@@ -486,7 +495,8 @@ mod tests {
             .iter()
             .map(|o| o.term_code)
             .collect();
-        assert_eq!(terms, [1244, 1252]);
+        // Newest first, as the API lists them.
+        assert_eq!(terms, [1252, 1244]);
         assert!(
             grades
                 .course_offerings
@@ -502,6 +512,13 @@ mod tests {
             .filter_map(|s| s.distribution.as_ref());
         assert_eq!(graded(sections), total.graded());
         assert_ne!(grades.instructors.len(), 0);
+        // Most graded first.
+        assert!(
+            grades
+                .instructors
+                .windows(2)
+                .all(|pair| pair[0].distribution.graded() >= pair[1].distribution.graded())
+        );
     }
 
     #[tokio::test]

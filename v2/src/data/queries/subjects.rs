@@ -133,19 +133,12 @@ mod tests {
         assert_eq!(page.next_page_token, None);
         assert_eq!(page.total_size, Some(7));
 
-        let request = ListRequest {
-            order_by: "graded desc".into(),
-            page_size: 1,
-            ..ListRequest::default()
-        };
+        let request = ListRequest::parse(1, "", "graded desc", "").unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].abbreviation, "MATH");
         assert_eq!(page.next_page_token.as_deref(), Some("1"));
 
-        let request = ListRequest {
-            filter: r#"abbreviation = "E C E""#.into(),
-            ..ListRequest::default()
-        };
+        let request = ListRequest::parse(0, "", "", r#"abbreviation = "E C E""#).unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].code, "320");
         assert_eq!(page.total_size, Some(1));

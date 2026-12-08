@@ -1,6 +1,6 @@
 //! The server's configuration, read from environment variables.
 
-use std::{env, error::Error, fmt, net::SocketAddr, path::PathBuf};
+use std::{env, error::Error, fmt, net::SocketAddr, path::PathBuf, time::Duration};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use oauth2::url::Url;
@@ -8,9 +8,19 @@ use oauth2::url::Url;
 /// The variable with the address to listen on, `0.0.0.0:8080` by default.
 pub const ADDR: &str = "MADGRADES_ADDR";
 
-/// The variable with the course data's version, `unknown` by default. It
-/// stands in for the release tag until the server loads releases itself.
-pub const DATA_VERSION: &str = "MADGRADES_DATA_VERSION";
+/// The variable with the directory the server keeps course-db's releases in,
+/// in its `course-db/` folder, `data` by default.
+pub const DATA_DIR: &str = "MADGRADES_DATA_DIR";
+
+/// The variable with how many seconds apart the server checks for a new
+/// course-db release, 3600 by default. 0 turns the checks off once the server
+/// has a release.
+pub const UPDATE_INTERVAL: &str = "MADGRADES_UPDATE_INTERVAL";
+
+/// The variable with a GitHub token the server checks course-db's releases
+/// with, which raises GitHub's rate limit. Without it, the server checks
+/// without one.
+pub const GITHUB_TOKEN: &str = "MADGRADES_GITHUB_TOKEN";
 
 /// The variable with the path to `api.sqlite`, `api.sqlite` by default.
 pub const API_DB: &str = "MADGRADES_API_DB";
@@ -54,8 +64,8 @@ pub const V1_URL: &str = "MADGRADES_V1_URL";
 pub struct Config {
     /// The address to listen on.
     pub addr: SocketAddr,
-    /// The version of the course data being served.
-    pub data_version: String,
+    /// How the server gets and updates the course data.
+    pub updates: Updates,
     /// The path to `api.sqlite`, or `:memory:` for a database that lasts as
     /// long as the server.
     pub api_db: PathBuf,
@@ -72,6 +82,19 @@ pub struct Config {
     pub trusted_proxy: bool,
     /// The v1 server that `/v1` is forwarded to, if it's served.
     pub v1_url: Option<Url>,
+}
+
+/// Where the server keeps course-db's releases, and how it checks for new
+/// ones.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Updates {
+    /// The directory the releases are in, in its `course-db/` folder.
+    pub data_dir: PathBuf,
+    /// How often to check for a new release, or `None` to stop once there's
+    /// one.
+    pub interval: Option<Duration>,
+    /// A GitHub token to check releases with, if one is set.
+    pub github_token: Option<Secret>,
 }
 
 /// Where to back `api.sqlite` up to, and how many backups to keep.
@@ -170,7 +193,7 @@ impl Config {
             })?,
             None => SocketAddr::from(([0, 0, 0, 0], 8080)),
         };
-        let data_version = var(DATA_VERSION).unwrap_or_else(|| "unknown".to_owned());
+        let updates = updates(&var)?;
         let api_db = PathBuf::from(var(API_DB).unwrap_or_else(|| "api.sqlite".to_owned()));
         let kept = match var(BACKUPS_KEPT) {
             Some(value) => match value.parse() {
@@ -255,7 +278,7 @@ impl Config {
         }
         Ok(Self {
             addr,
-            data_version,
+            updates,
             api_db,
             backups,
             base_url,
@@ -265,6 +288,31 @@ impl Config {
             v1_url,
         })
     }
+}
+
+/// How the server gets and updates the course data, from `var`.
+fn updates(var: &impl Fn(&str) -> Option<String>) -> Result<Updates, ConfigError> {
+    let interval = match var(UPDATE_INTERVAL) {
+        Some(value) => match value.parse() {
+            Ok(0) => None,
+            Ok(seconds) => Some(Duration::from_secs(seconds)),
+            Err(_) => {
+                return Err(ConfigError {
+                    name: UPDATE_INTERVAL,
+                    value: Value::Shown(value),
+                    expected: "a whole number of seconds",
+                });
+            }
+        },
+        None => Some(Duration::from_secs(3600)),
+    };
+    Ok(Updates {
+        data_dir: PathBuf::from(var(DATA_DIR).unwrap_or_else(|| "data".to_owned())),
+        interval,
+        github_token: var(GITHUB_TOKEN)
+            .filter(|token| !token.is_empty())
+            .map(Secret::new),
+    })
 }
 
 /// A `true` or `false` variable's value, `false` if it isn't set.
@@ -345,7 +393,11 @@ mod tests {
             config(&[]),
             Ok(Config {
                 addr: "0.0.0.0:8080".parse().unwrap(),
-                data_version: "unknown".to_owned(),
+                updates: Updates {
+                    data_dir: "data".into(),
+                    interval: Some(Duration::from_secs(3600)),
+                    github_token: None,
+                },
                 api_db: "api.sqlite".into(),
                 backups: None,
                 base_url: Url::parse("http://localhost:8080").unwrap(),
@@ -362,7 +414,9 @@ mod tests {
         let key = [7; 64];
         let config = config(&[
             (ADDR, "127.0.0.1:3000"),
-            (DATA_VERSION, "v2026.1"),
+            (DATA_DIR, "/var/lib/madgrades"),
+            (UPDATE_INTERVAL, "60"),
+            (GITHUB_TOKEN, "github-token"),
             (API_DB, "/var/lib/madgrades/api.sqlite"),
             (BACKUP_DIR, "/var/backups/madgrades"),
             (BACKUPS_KEPT, "3"),
@@ -378,7 +432,11 @@ mod tests {
             config,
             Config {
                 addr: "127.0.0.1:3000".parse().unwrap(),
-                data_version: "v2026.1".to_owned(),
+                updates: Updates {
+                    data_dir: "/var/lib/madgrades".into(),
+                    interval: Some(Duration::from_secs(60)),
+                    github_token: Some(Secret::new("github-token")),
+                },
                 api_db: "/var/lib/madgrades/api.sqlite".into(),
                 backups: Some(Backups {
                     dir: "/var/backups/madgrades".into(),
@@ -401,11 +459,13 @@ mod tests {
         let config = config(&[
             (GITHUB_CLIENT_ID, "client-id"),
             (GITHUB_CLIENT_SECRET, "client-secret"),
+            (GITHUB_TOKEN, "github-token"),
         ])
         .unwrap();
         let debug = format!("{config:?}");
         assert!(debug.contains("client-id"), "{debug}");
         assert!(!debug.contains("client-secret"), "{debug}");
+        assert!(!debug.contains("github-token"), "{debug}");
     }
 
     #[test]
@@ -414,6 +474,21 @@ mod tests {
             error(&[(ADDR, "localhost")]),
             "MADGRADES_ADDR is \"localhost\", but should be a socket address such as 0.0.0.0:8080"
         );
+    }
+
+    #[test]
+    fn reads_update_interval() {
+        let off = config(&[(UPDATE_INTERVAL, "0"), (GITHUB_TOKEN, "")]).unwrap();
+        assert_eq!(off.updates.interval, None);
+        assert_eq!(off.updates.github_token, None);
+        for interval in ["1h", "-1"] {
+            assert_eq!(
+                error(&[(UPDATE_INTERVAL, interval)]),
+                format!(
+                    "MADGRADES_UPDATE_INTERVAL is {interval:?}, but should be a whole number of seconds"
+                )
+            );
+        }
     }
 
     #[test]

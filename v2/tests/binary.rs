@@ -1,6 +1,8 @@
 //! Tests the server's binary: its configuration and its shutdown on `SIGTERM`.
 #![cfg(unix)]
 
+mod support;
+
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -49,20 +51,32 @@ fn connect(server: &mut Child, addr: SocketAddr) -> TcpStream {
 fn serves_until_sigterm() {
     let addr = unused_addr();
     let dir = TempDir::new().unwrap();
+    let version = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(support::write_release(dir.path()));
     let mut server = Command::new(BINARY)
         .env("MADGRADES_ADDR", addr.to_string())
         .env("MADGRADES_API_DB", dir.path().join("api.sqlite"))
-        .env("MADGRADES_DATA_VERSION", "v2026.1")
+        .env("MADGRADES_DATA_DIR", dir.path())
+        .env("MADGRADES_UPDATE_INTERVAL", "0")
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
 
-    let mut stream = connect(&mut server, addr);
-    stream.write_all(GET_VERSION).unwrap();
-    let mut response = Vec::new();
-    stream.read_to_end(&mut response).unwrap();
-    let response = String::from_utf8_lossy(&response);
-    assert!(response.contains("v2026.1"), "{response}");
+    // It serves the release in its data directory once it's open.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let response = loop {
+        let mut stream = connect(&mut server, addr);
+        stream.write_all(GET_VERSION).unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let response = String::from_utf8_lossy(&response).into_owned();
+        if !response.contains("grpc-status: 14") || Instant::now() > deadline {
+            break response;
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert!(response.contains(version), "{response}");
 
     let killed = Command::new("kill")
         .args(["-TERM", &server.id().to_string()])

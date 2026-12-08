@@ -20,7 +20,7 @@ use std::{
 use sqlx::{AssertSqlSafe, SqliteConnection, SqlitePool};
 
 use super::{
-    Database, Result,
+    Database, Error, Result,
     queries::{Page, list::Paging},
 };
 
@@ -98,16 +98,33 @@ pub async fn instructors(db: &Database, query: &str, limit: usize) -> Result<Vec
 /// number.
 pub const DEFAULT_PAGE_SIZE: usize = 20;
 
-/// A request for a page of search results.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// A request for a page of search results, parsed from its wire fields by
+/// [`SearchRequest::parse`].
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchRequest {
-    /// What to search for.
-    pub query: String,
-    /// How many results to return, [`DEFAULT_PAGE_SIZE`] for 0, and at most
-    /// [`MAX_PAGE_SIZE`](super::queries::list::MAX_PAGE_SIZE).
-    pub page_size: i32,
-    /// The `next_page_token` of the previous page, or empty for the first.
-    pub page_token: String,
+    query: String,
+    paging: Paging,
+}
+
+impl SearchRequest {
+    /// Parses a search's `query`, which can't be empty, `page_size`, with 0
+    /// for [`DEFAULT_PAGE_SIZE`] and at most
+    /// [`MAX_PAGE_SIZE`](super::queries::list::MAX_PAGE_SIZE), and
+    /// `page_token`, the previous page's `next_page_token` or empty for the
+    /// first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if any of them isn't valid.
+    pub fn parse(query: &str, page_size: i32, page_token: &str) -> Result<Self> {
+        if query.trim().is_empty() {
+            return Err(Error::InvalidArgument("query is required.".to_owned()));
+        }
+        Ok(Self {
+            query: query.to_owned(),
+            paging: Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE)?,
+        })
+    }
 }
 
 /// The page of results `request` asks for from `search`, such as
@@ -119,13 +136,12 @@ pub struct SearchRequest {
 ///
 /// # Errors
 ///
-/// Returns [`Error::InvalidArgument`](super::Error::InvalidArgument) if
-/// `request`'s page size or token isn't valid, or `search`'s error.
+/// Returns `search`'s error.
 pub async fn page(
     request: &SearchRequest,
     search: impl AsyncFnOnce(&str, usize) -> Result<Vec<String>>,
 ) -> Result<Page<String>> {
-    let paging = Paging::new(request.page_size, &request.page_token, DEFAULT_PAGE_SIZE)?;
+    let paging = request.paging;
     let found = search(&request.query, (paging.offset + paging.limit + 1).max(FEW)).await?;
     Ok(paging.page(found.into_iter().skip(paging.offset).collect()))
 }

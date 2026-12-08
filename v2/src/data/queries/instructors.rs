@@ -137,21 +137,14 @@ mod tests {
     #[tokio::test]
     async fn lists_instructors() {
         let db = database().await;
-        let request = ListRequest {
-            order_by: "graded desc".into(),
-            page_size: 2,
-            ..ListRequest::default()
-        };
+        let request = ListRequest::parse(2, "", "graded desc", "").unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].id, "0003467904");
         assert!(page.items[0].grades.graded >= page.items[1].grades.graded);
         assert_eq!(page.total_size, Some(222));
 
         let name = page.items[0].display_name.clone();
-        let request = ListRequest {
-            filter: format!("display_name = {name:?}"),
-            ..ListRequest::default()
-        };
+        let request = ListRequest::parse(0, "", "", &format!("display_name = {name:?}")).unwrap();
         let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].id, "0003467904");
     }

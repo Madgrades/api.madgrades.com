@@ -84,16 +84,16 @@ const FILTERS: &[FilterField] = &[
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if no offering is in such a term.
-pub async fn get(db: &Database, code: &str) -> Result<Term> {
-    let not_found = || Error::NotFound(format!("terms/{code} doesn't exist."));
-    let code: i64 = code.parse().map_err(|_| not_found())?;
+pub async fn get(db: &Database, code: i64) -> Result<Term> {
     let found = sqlx::query_scalar!(
         r#"SELECT term_code AS "term_code!" FROM offerings WHERE term_code = ?1 LIMIT 1"#,
         code
     )
     .fetch_optional(db.pool())
     .await?;
-    found.map(Term::new).ok_or_else(not_found)
+    found
+        .map(Term::new)
+        .ok_or_else(|| Error::NotFound(format!("terms/{code} doesn't exist.")))
 }
 
 /// A row of a list of terms.
@@ -144,11 +144,9 @@ mod tests {
     #[tokio::test]
     async fn gets_a_term() {
         let db = database().await;
-        assert_eq!(get(&db, "1252").await.unwrap(), Term::new(1252));
-        for missing in ["1262", "fall"] {
-            let error = get(&db, missing).await.unwrap_err();
-            assert!(matches!(error, Error::NotFound(_)), "{missing}");
-        }
+        assert_eq!(get(&db, 1252).await.unwrap(), Term::new(1252));
+        let error = get(&db, 1262).await.unwrap_err();
+        assert!(matches!(error, Error::NotFound(m) if m == "terms/1262 doesn't exist."));
     }
 
     async fn codes(request: &ListRequest) -> Vec<i64> {
@@ -160,25 +158,13 @@ mod tests {
     #[tokio::test]
     async fn lists_terms() {
         assert_eq!(codes(&ListRequest::default()).await, [1252, 1244]);
-        let oldest_first = ListRequest {
-            order_by: "name".into(),
-            ..ListRequest::default()
-        };
+        let oldest_first = ListRequest::parse(0, "", "name", "").unwrap();
         assert_eq!(codes(&oldest_first).await, [1244, 1252]);
-        let fall = ListRequest {
-            filter: "season = SEASON_FALL AND year = 2024".into(),
-            ..ListRequest::default()
-        };
+        let fall = ListRequest::parse(0, "", "", "season = SEASON_FALL AND year = 2024").unwrap();
         assert_eq!(codes(&fall).await, [1252]);
-        let spring = ListRequest {
-            filter: "year = 2024".into(),
-            ..ListRequest::default()
-        };
+        let spring = ListRequest::parse(0, "", "", "year = 2024").unwrap();
         assert_eq!(codes(&spring).await, [1252, 1244]);
-        let bad = ListRequest {
-            filter: "season = WINTER".into(),
-            ..ListRequest::default()
-        };
+        let bad = ListRequest::parse(0, "", "", "season = WINTER").unwrap();
         let db = database().await;
         assert!(list(&db, &bad).await.is_err());
     }

@@ -39,11 +39,17 @@ flowchart LR
 v2's modules by feature, each with its transport, logic and SQL together
 today:
 
-- `services/`: the gRPC services (transport).
+- `services/`: the gRPC services (transport). Each method parses its
+  request once (resource names in `services::names`, lists and searches
+  into `data`'s `ListRequest` and `SearchRequest`), reads the current
+  `course-db.sqlite` through the response cache, and converts the rows to
+  wire messages; `services::status` maps errors to gRPC codes.
 - `accounts/`: sign-in pages, tokens, the token check, site keys, the v1
   import.
 - `limits`: the rate limiter, a layer over the router.
-- `data/`: `course-db.sqlite`: opening, updates, queries and search.
+- `data/`: `course-db.sqlite`: opening, updates, queries and search. The
+  updater runs in `serve` and fills `data::CourseDb`, which is empty until
+  the first release opens.
 - `api_db`: `api.sqlite`: the connection, migrations and backups.
 - `docs/`: the docs pages, from the descriptor set.
 - `v1`: forwarding `/v1` to the Rails app.
@@ -64,16 +70,19 @@ course data, owned by course-db and replaced by new releases, and
 | --- | --- | --- | --- |
 | Account | `accounts`, with `personal_accounts` or `site_accounts` | `accounts::Account` (signed in), `accounts::Caller` (by token) | none, pages only |
 | Token | `tokens`, the hash only | `accounts::Token` (new), `accounts::TokenSource` | none |
-| Course, offering, subject, instructor, term, grades | course-db's tables | `data::queries` rows | `madgrades.v2.*` messages |
+| Course, offering, subject, instructor, term, grades | course-db's tables | `data::queries` types (`courses::Course`, `offerings::Offering`, `grades::CourseGrades`, ...) | `madgrades.v2.*` messages, converted in `services/` |
+| Resource name | none | `services::names` (`CourseName`, `CourseOfferingName`, `CourseParent`, ...) | the requests' `name`, `parent` and `names` strings |
+| List and search request | none | `data::queries::ListRequest`, `data::search::SearchRequest` | `page_size`, `page_token`, `order_by`, `filter`, `query` |
+| Course data's version | `course-db/<tag>.sqlite` | `data::Database::version` | `Version.data_version` |
 
 ## Shared mechanisms
 
 | Concern | Where |
 | --- | --- |
-| API errors | `tonic::Status` with AIP-193 codes, mapped where a service returns. |
+| API errors | `tonic::Status` with AIP-193 codes: `services::status` maps `data::Error`, and `services::names` rejects bad names. |
 | Token check | `accounts::require_token`, a layer over the whole router. |
 | Rate limits | `limits::rate_limit`, a layer after the token check. |
-| Response cache | `cache::ResponseCache`, keyed on the data's version. |
+| Response cache | `cache::ResponseCache`, keyed on the data's version, through `services::respond`. |
 | Errors shown to people | the pages' `error_page`. |
 
 ## Identity and authorization
