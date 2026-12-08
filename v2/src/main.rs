@@ -1,6 +1,12 @@
 //! Runs the Madgrades API's server, or one of its commands.
 
-use std::{error::Error, fs::File, io, path::PathBuf, process::ExitCode};
+use std::{
+    error::Error,
+    fs::File,
+    io::{self, Write as _},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 use clap::{Parser, Subcommand};
 use madgrades_api::{
@@ -104,7 +110,7 @@ async fn create_site_key(origin: &str) -> Result<(), Box<dyn Error>> {
         "Made a new site key for {}, replacing any it had. It's shown only this once:",
         origin.as_str()
     );
-    println!("{}", token.as_str());
+    writeln!(io::stdout().lock(), "{}", token.as_str())?;
     Ok(())
 }
 
@@ -123,21 +129,31 @@ async fn import_v1(users: PathBuf, identities: PathBuf) -> Result<(), Box<dyn Er
         eprintln!("Backed api.sqlite up to {} first.", path.display());
     }
     let summary = v1::import(&db, users, identities).await?;
-    println!("{summary}");
+    writeln!(io::stdout().lock(), "{summary}")?;
     Ok(())
 }
 
 /// Completes on ctrl-c or, on Unix, `SIGTERM`.
 async fn shutdown_signal() {
+    // A signal that can't be listened for never completes, so the server
+    // keeps running and the other signal can still stop it.
     let ctrl_c = async {
-        signal::ctrl_c().await.expect("failed to listen for ctrl-c");
+        if let Err(error) = signal::ctrl_c().await {
+            tracing::error!(%error, "failed to listen for ctrl-c");
+            std::future::pending::<()>().await;
+        }
     };
     #[cfg(unix)]
     let terminate = async {
-        signal::unix::signal(signal::unix::SignalKind::terminate())
-            .expect("failed to listen for SIGTERM")
-            .recv()
-            .await;
+        match signal::unix::signal(signal::unix::SignalKind::terminate()) {
+            Ok(mut terminate) => {
+                terminate.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "failed to listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
     };
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();

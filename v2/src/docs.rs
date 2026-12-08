@@ -20,6 +20,10 @@ use self::model::Resource;
 use crate::{AppState, proto::DESCRIPTOR_SET};
 
 /// The API's reference, read once from the embedded descriptor set.
+#[expect(
+    clippy::expect_used,
+    reason = "the descriptor set is built into the binary, and the docs tests decode it"
+)]
 pub(crate) static API: LazyLock<Api> = LazyLock::new(|| {
     Api::decode(DESCRIPTOR_SET).expect("the embedded descriptor set has the API's annotations")
 });

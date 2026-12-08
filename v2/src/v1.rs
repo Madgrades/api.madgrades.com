@@ -42,22 +42,20 @@ pub struct V1 {
 impl V1 {
     /// Forwards to the v1 server at `url`.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if the HTTP client can't be built, which happens only if the
-    /// TLS backend can't load.
-    #[must_use]
-    pub fn new(url: Url) -> Self {
+    /// Returns an error if the HTTP client can't be built, which happens only
+    /// if the TLS backend can't load.
+    pub fn new(url: Url) -> Result<Self, reqwest::Error> {
         let http = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(60))
-            .build()
-            .expect("the HTTP client builds");
-        Self {
+            .build()?;
+        Ok(Self {
             url: Arc::new(url),
             http,
-        }
+        })
     }
 }
 

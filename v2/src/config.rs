@@ -113,6 +113,10 @@ impl GitHub {
 }
 
 /// Parses a URL that's known to be valid.
+#[expect(
+    clippy::unreachable,
+    reason = "only called with constant URLs, which the config tests parse"
+)]
 fn url(url: &str) -> Url {
     Url::parse(url).unwrap_or_else(|error| unreachable!("{url} is invalid: {error}"))
 }
