@@ -37,7 +37,7 @@ The server reads its configuration from the [textproto](https://protobuf.dev/ref
 - `api_db_path`: the path to `api.sqlite`, `api.sqlite` by default, or `:memory:` for a database that's gone when the server stops.
 - `backups { dir kept }`: a directory to back `api.sqlite` up to when the server starts and every day after, and how many backups to keep, 7 by default. Without it, there are no backups.
 - `github_app { client_id }`: the GitHub OAuth app people sign in with. Without it, sign-in is off.
-- `trusted_proxy`: `true` when the server is behind a reverse proxy that appends the client's address to `X-Forwarded-For`, `false` by default. The site key's rate limit is per client address, which is then the header's last entry rather than the connection's. Leave it off when clients reach the server directly, or they can pick their own address.
+- `trusted_proxy`: `true` when the server is behind a reverse proxy that appends the client's address to `X-Forwarded-For`, `false` by default. The per-address rate limits (the site key's, and those for requests without a token) then count the header's last entry rather than the connection's, and `/v1` forwards that address to Rails. Leave it off when clients reach the server directly, or they can pick their own address.
 - `v1_uri`: the URL of the v1 server, such as `http://api-v1:80`. The server forwards `/v1` and `/assets` to it. Without it, the server doesn't serve `/v1`.
 - `course_data { dir update_interval no_updates }`: the directory the server keeps course-db's releases in, in its `course-db/` folder, `data` by default, and how often it checks for a new release, every hour by default, such as `update_interval { seconds: 600 }`. With `no_updates {}`, it stops checking once it has a release.
 

@@ -1,9 +1,11 @@
 //! Rate limits: token buckets in memory, one per caller.
 //!
 //! A personal token has one bucket, from any address. The site key has one
-//! per client address, since it's public: copying it into a script gets one
-//! visitor's worth of calls. An IPv6 client's address is its `/64`, since a
-//! single host can usually use any address in one.
+//! per client network, since it's public: copying it into a script gets one
+//! visitor's worth of calls. A request without a token counts against its
+//! client network's own bucket, a tighter one for the sign-in routes. A
+//! client's network is its IPv4 address, or its IPv6 address's `/56`, since
+//! an ISP usually gives one subscriber a whole `/56`.
 //!
 //! The buckets are [governor]'s keyed rate limiters, one for each distinct
 //! [`Limit`], so accounts with the same limit share a map. A bucket that's
@@ -12,7 +14,7 @@
 
 use std::{
     cmp::Reverse,
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     sync::{Arc, Mutex, PoisonError, RwLock},
@@ -21,7 +23,7 @@ use std::{
 
 use axum::{
     extract::{ConnectInfo, Request, State},
-    http::{HeaderMap, HeaderValue, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::Next,
     response::Response,
 };
@@ -35,7 +37,7 @@ use tokio::time::{self, MissedTickBehavior};
 
 use crate::{
     AppState,
-    accounts::{AccountId, Caller, Kind, Limit, auth},
+    accounts::{self, AccountId, Caller, Kind, Limit, auth},
 };
 
 /// How often to drop the buckets of callers that have gone quiet.
@@ -48,25 +50,83 @@ const SUMMARY_INTERVAL: Duration = Duration::from_mins(10);
 /// rest at `debug`.
 const SUMMARY_TOP: usize = 10;
 
+/// How many callers' calls a summary counts one by one. Requests without a
+/// token are counted per network, and a flood from many addresses would
+/// otherwise grow the counts without end; past this, calls are counted
+/// together.
+const SUMMARY_CALLERS: usize = 10_000;
+
+/// A client's network, which per-address limits count against: an IPv4
+/// address, or an IPv6 address's `/56`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Network(IpAddr);
+
+impl Network {
+    /// The network `address` is in. An IPv4 address mapped into IPv6 is the
+    /// IPv4 address.
+    fn of(address: IpAddr) -> Self {
+        Self(match address {
+            IpAddr::V4(_) => address,
+            IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+                Some(v4) => IpAddr::V4(v4),
+                None => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !((1_u128 << 72) - 1))),
+            },
+        })
+    }
+}
+
+impl fmt::Display for Network {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            IpAddr::V4(address) => write!(f, "{address}"),
+            IpAddr::V6(address) => write!(f, "{address}/56"),
+        }
+    }
+}
+
 /// What a bucket belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Key {
     /// A personal token's account.
     Account(AccountId),
-    /// A site key's account and a client address.
-    Address(AccountId, IpAddr),
+    /// A site key's account and a client network.
+    Address(AccountId, Network),
+    /// A client network's requests without a token, other than signing in.
+    Anonymous(Network),
+    /// A client network's requests to the sign-in routes.
+    SignIn(Network),
+}
+
+impl Key {
+    /// The bucket a request to `path` from `client` counts against, and its
+    /// limit: its caller's, if it has a valid token, or else its client
+    /// network's.
+    fn for_request(caller: Option<&Caller>, path: &str, client: IpAddr) -> (Self, Limit) {
+        let network = Network::of(client);
+        match caller {
+            Some(Caller {
+                account,
+                kind: Kind::Personal,
+                limit,
+            }) => (Self::Account(*account), *limit),
+            Some(Caller {
+                account,
+                kind: Kind::Site { .. },
+                limit,
+            }) => (Self::Address(*account, network), *limit),
+            None if accounts::is_sign_in(path) => (Self::SignIn(network), Limit::SIGN_IN),
+            None => (Self::Anonymous(network), Limit::ANONYMOUS),
+        }
+    }
 }
 
 impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Account(account) => write!(f, "account {account}"),
-            Self::Address(account, IpAddr::V6(address)) => {
-                write!(f, "{address}/64 with site key {account}")
-            }
-            Self::Address(account, address) => {
-                write!(f, "{address} with site key {account}")
-            }
+            Self::Address(account, network) => write!(f, "{network} with site key {account}"),
+            Self::Anonymous(network) => write!(f, "{network} without a token"),
+            Self::SignIn(network) => write!(f, "{network} signing in"),
         }
     }
 }
@@ -81,6 +141,14 @@ struct Calls {
     rejected: u64,
 }
 
+/// The calls since the last summary: up to [`SUMMARY_CALLERS`] callers'
+/// one by one, and the rest's together.
+#[derive(Debug, Default)]
+struct Counts {
+    callers: HashMap<Key, Calls>,
+    others: Calls,
+}
+
 /// The rate limits' buckets, and counts of each caller's calls for the
 /// logs.
 #[derive(Debug)]
@@ -88,7 +156,7 @@ pub struct Limits<C: Clock = DefaultClock> {
     clock: C,
     trusted_proxy: bool,
     limiters: RwLock<HashMap<Limit, Arc<Limiter<C>>>>,
-    calls: Mutex<HashMap<Key, Calls>>,
+    calls: Mutex<Counts>,
 }
 
 impl Limits {
@@ -117,24 +185,25 @@ impl<C: Clock + Clone> Limits<C> {
         self.trusted_proxy
     }
 
-    /// Counts a call against the caller's limit. A site key's call counts
-    /// against the bucket for the client's address, `client`.
+    /// Counts a call against `key`'s bucket, which holds `limit`.
     ///
     /// # Errors
     ///
-    /// Returns how long until the call would be allowed if the caller is
-    /// over its limit.
-    pub fn check(&self, caller: &Caller, client: IpAddr) -> Result<(), Duration> {
-        let key = match caller.kind {
-            Kind::Personal => Key::Account(caller.account),
-            Kind::Site { .. } => Key::Address(caller.account, network(client)),
-        };
+    /// Returns how long until the call would be allowed if the bucket is
+    /// empty.
+    fn check(&self, key: Key, limit: Limit) -> Result<(), Duration> {
         let result = self
-            .limiter(caller.limit)
+            .limiter(limit)
             .check_key(&key)
             .map_err(|not_until| not_until.wait_time_from(self.clock.now()));
-        let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
-        let calls = calls.entry(key).or_default();
+        let mut guard = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        let counts = &mut *guard;
+        let counted = counts.callers.len();
+        let calls = match counts.callers.entry(key) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) if counted < SUMMARY_CALLERS => entry.insert(Calls::default()),
+            Entry::Vacant(_) => &mut counts.others,
+        };
         if result.is_ok() {
             calls.allowed += 1;
         } else {
@@ -188,15 +257,24 @@ impl<C: Clock + Clone> Limits<C> {
     /// `info` and the rest at `debug`, if there were any, and starts counting
     /// again.
     fn log_summary(&self, period: Duration) {
-        let calls = std::mem::take(&mut *self.calls.lock().unwrap_or_else(PoisonError::into_inner));
-        if calls.is_empty() {
+        let Counts { callers, others } =
+            std::mem::take(&mut *self.calls.lock().unwrap_or_else(PoisonError::into_inner));
+        if callers.is_empty() {
             return;
         }
-        let mut calls: Vec<_> = calls.into_iter().collect();
+        let mut calls: Vec<_> = callers.into_iter().collect();
         calls.sort_by_key(|(_, calls)| Reverse(calls.allowed + calls.rejected));
-        let total: u64 = calls.iter().map(|(_, c)| c.allowed + c.rejected).sum();
-        let rejected: u64 = calls.iter().map(|(_, c)| c.rejected).sum();
+        let all = calls.iter().map(|(_, calls)| calls).chain([&others]);
+        let total: u64 = all.clone().map(|c| c.allowed + c.rejected).sum();
+        let rejected: u64 = all.map(|c| c.rejected).sum();
         let minutes = period.as_secs_f64() / 60.0;
+        if others != Calls::default() {
+            tracing::info!(
+                calls = others.allowed + others.rejected,
+                rejected = others.rejected,
+                "calls from callers past the summary's limit"
+            );
+        }
         tracing::info!(
             callers = calls.len(),
             calls = total,
@@ -239,22 +317,6 @@ impl Limits {
     }
 }
 
-/// The network an address is in, for rate limits: an IPv4 address itself,
-/// or an IPv6 address's `/64`. An IPv4 address mapped into IPv6 is the IPv4
-/// address.
-fn network(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V4(_) => address,
-        IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                IpAddr::V4(v4)
-            } else {
-                IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !((1_u128 << 64) - 1)))
-            }
-        }
-    }
-}
-
 /// The client's address for a request from `peer`. With `trusted_proxy`,
 /// the server is behind a proxy that appends the address it got the request
 /// from to `X-Forwarded-For`, so the last address there is the client's;
@@ -283,36 +345,45 @@ fn parse_hop(hop: &str) -> Option<IpAddr> {
         .or_else(|| hop.parse::<SocketAddr>().ok().map(|addr| addr.ip()))
 }
 
-/// Middleware that counts each call with a token against its caller's
-/// limit, and rejects a call over it with `RESOURCE_EXHAUSTED` and a
-/// `retry-after` header with the seconds until it can be retried. It goes
-/// inside [the token check](crate::accounts::require_token), which gives a
-/// call with a valid token its [`Caller`]; calls without one aren't counted.
+/// Middleware that counts every request against its bucket, as
+/// [`Key::for_request`] picks it, and rejects one over the limit with a
+/// `retry-after` header with the seconds until it can be retried: a gRPC
+/// call with `RESOURCE_EXHAUSTED`, anything else with `429 Too Many
+/// Requests`. It goes inside [the token check](crate::accounts::require_token),
+/// which gives a call with a valid token its [`Caller`].
 pub async fn rate_limit(State(state): State<AppState>, request: Request, next: Next) -> Response {
-    let Some(caller) = request.extensions().get::<Caller>() else {
-        return next.run(request).await;
-    };
     let limits = state.limits();
     let peer = request
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|info| info.0);
     let client = client_ip(request.headers(), peer, limits.trusted_proxy());
-    let Err(wait) = limits.check(caller, client) else {
+    let caller = request.extensions().get::<Caller>();
+    let (key, limit) = Key::for_request(caller, request.uri().path(), client);
+    let Err(wait) = limits.check(key, limit) else {
         return next.run(request).await;
     };
     let seconds = retry_after(wait);
-    let message = match caller.kind {
-        Kind::Personal => {
-            format!("The API token is over its rate limit. Try again in {seconds} s.")
-        }
-        Kind::Site { .. } => format!(
+    let headers = request.headers();
+    let grpc = |message: &str| auth::grpc_error(headers, tonic::Code::ResourceExhausted, message);
+    let mut response = match key {
+        Key::Account(_) => grpc(&format!(
+            "The API token is over its rate limit. Try again in {seconds} s."
+        )),
+        Key::Address(..) => grpc(&format!(
             "This address is over the site key's rate limit. Try again in {seconds} s, or get \
              your own API token."
-        ),
+        )),
+        Key::Anonymous(_) | Key::SignIn(_) => {
+            let message =
+                format!("This address is sending too many requests. Try again in {seconds} s.");
+            if auth::is_grpc(headers) {
+                grpc(&message)
+            } else {
+                accounts::error_page(StatusCode::TOO_MANY_REQUESTS, "Slow down", &message)
+            }
+        }
     };
-    let mut response =
-        auth::grpc_error(request.headers(), tonic::Code::ResourceExhausted, &message);
     response
         .headers_mut()
         .insert(header::RETRY_AFTER, HeaderValue::from(seconds));
@@ -329,6 +400,7 @@ fn retry_after(wait: Duration) -> u64 {
 mod tests {
     use std::num::NonZeroU32;
 
+    use googletest::prelude::*;
     use governor::clock::FakeRelativeClock;
 
     use super::*;
@@ -364,154 +436,268 @@ mod tests {
         address.parse().unwrap()
     }
 
+    fn network(address: &str) -> Network {
+        Network::of(ip(address))
+    }
+
     fn limits() -> (Limits<FakeRelativeClock>, FakeRelativeClock) {
         let clock = FakeRelativeClock::default();
         (Limits::with_clock(false, clock.clone()), clock)
     }
 
-    #[test]
+    /// Counts a call with a token from `client`.
+    fn check<C: Clock + Clone>(
+        limits: &Limits<C>,
+        caller: &Caller,
+        client: &str,
+    ) -> std::result::Result<(), Duration> {
+        let (key, limit) = Key::for_request(Some(caller), "/madgrades.v2.X/Y", ip(client));
+        limits.check(key, limit)
+    }
+
+    /// Counts a request without a token to `path` from `client`.
+    fn check_anonymous(
+        limits: &Limits<FakeRelativeClock>,
+        path: &str,
+        client: &str,
+    ) -> std::result::Result<(), Duration> {
+        let (key, limit) = Key::for_request(None, path, ip(client));
+        limits.check(key, limit)
+    }
+
+    #[gtest]
     fn limits_a_personal_token_from_any_address() {
         let (limits, clock) = limits();
         let caller = personal(1, 3, 2);
         for address in ["192.0.2.1", "192.0.2.2", "2001:db8::1"] {
-            assert_eq!(limits.check(&caller, ip(address)), Ok(()));
+            expect_that!(check(&limits, &caller, address), ok(eq(())));
         }
         // The bucket is empty, and refills one call every half second.
-        assert_eq!(
-            limits.check(&caller, ip("192.0.2.3")),
-            Err(Duration::from_millis(500))
+        expect_that!(
+            check(&limits, &caller, "192.0.2.3"),
+            err(eq(Duration::from_millis(500)))
         );
         clock.advance(Duration::from_millis(499));
-        assert_eq!(
-            limits.check(&caller, ip("192.0.2.1")),
-            Err(Duration::from_millis(1))
+        expect_that!(
+            check(&limits, &caller, "192.0.2.1"),
+            err(eq(Duration::from_millis(1)))
         );
         clock.advance(Duration::from_millis(1));
-        assert_eq!(limits.check(&caller, ip("192.0.2.1")), Ok(()));
+        expect_that!(check(&limits, &caller, "192.0.2.1"), ok(eq(())));
 
         // Another token with the same limit has its own bucket.
-        assert_eq!(limits.check(&personal(2, 3, 2), ip("192.0.2.1")), Ok(()));
+        expect_that!(check(&limits, &personal(2, 3, 2), "192.0.2.1"), ok(eq(())));
     }
 
-    #[test]
+    #[gtest]
     fn limits_the_site_key_per_address() {
         let (limits, clock) = limits();
         let caller = site(1);
         for _ in 0..200 {
-            assert_eq!(limits.check(&caller, ip("192.0.2.1")), Ok(()));
+            expect_that!(check(&limits, &caller, "192.0.2.1"), ok(eq(())));
         }
-        assert_eq!(
-            limits.check(&caller, ip("192.0.2.1")),
-            Err(Duration::from_millis(200))
+        expect_that!(
+            check(&limits, &caller, "192.0.2.1"),
+            err(eq(Duration::from_millis(200)))
         );
         // Another address has its own bucket.
-        assert_eq!(limits.check(&caller, ip("192.0.2.2")), Ok(()));
+        expect_that!(check(&limits, &caller, "192.0.2.2"), ok(eq(())));
         // It refills at 5 a second.
         clock.advance(Duration::from_secs(1));
         for _ in 0..5 {
-            assert_eq!(limits.check(&caller, ip("192.0.2.1")), Ok(()));
+            expect_that!(check(&limits, &caller, "192.0.2.1"), ok(eq(())));
         }
-        assert!(limits.check(&caller, ip("192.0.2.1")).is_err());
+        expect_that!(check(&limits, &caller, "192.0.2.1"), err(anything()));
     }
 
-    #[test]
-    fn limits_an_ipv6_client_by_its_64() {
+    #[gtest]
+    fn limits_an_ipv6_client_by_its_56() {
         let (limits, _) = limits();
         let caller = site(1);
         for i in 0..200 {
-            let address = format!("2001:db8:1:2::{i:x}");
-            assert_eq!(limits.check(&caller, ip(&address)), Ok(()));
+            // Addresses spread over the /64s of one /56.
+            let address = format!("2001:db8:1:2{i:02x}::1");
+            expect_that!(check(&limits, &caller, &address), ok(eq(())));
         }
-        assert!(limits.check(&caller, ip("2001:db8:1:2:ffff::1")).is_err());
-        assert_eq!(limits.check(&caller, ip("2001:db8:1:3::1")), Ok(()));
+        expect_that!(
+            check(&limits, &caller, "2001:db8:1:2ff:ffff::1"),
+            err(anything())
+        );
+        expect_that!(check(&limits, &caller, "2001:db8:1:300::1"), ok(eq(())));
     }
 
-    #[test]
+    #[gtest]
+    fn limits_requests_without_a_token_per_address() {
+        let (limits, clock) = limits();
+        for _ in 0..100 {
+            expect_that!(check_anonymous(&limits, "/docs", "192.0.2.1"), ok(eq(())));
+        }
+        // Every path without a token shares the bucket, which refills at 10
+        // a second.
+        expect_that!(
+            check_anonymous(&limits, "/v1/courses", "192.0.2.1"),
+            err(eq(Duration::from_millis(100)))
+        );
+        expect_that!(check_anonymous(&limits, "/docs", "192.0.2.2"), ok(eq(())));
+        // A token's bucket is its own.
+        expect_that!(check(&limits, &site(1), "192.0.2.1"), ok(eq(())));
+        clock.advance(Duration::from_millis(100));
+        expect_that!(check_anonymous(&limits, "/", "192.0.2.1"), ok(eq(())));
+    }
+
+    #[gtest]
+    fn limits_signing_in_more_tightly() {
+        let (limits, clock) = limits();
+        for path in ["/auth/github", "/auth/github/callback"]
+            .iter()
+            .cycle()
+            .take(10)
+        {
+            expect_that!(check_anonymous(&limits, path, "192.0.2.1"), ok(eq(())));
+        }
+        expect_that!(
+            check_anonymous(&limits, "/auth/github/callback", "192.0.2.1"),
+            err(eq(Duration::from_secs(1)))
+        );
+        // The rest of the site is still open to the address.
+        expect_that!(check_anonymous(&limits, "/", "192.0.2.1"), ok(eq(())));
+        clock.advance(Duration::from_secs(1));
+        expect_that!(
+            check_anonymous(&limits, "/auth/github", "192.0.2.1"),
+            ok(eq(()))
+        );
+    }
+
+    #[gtest]
     fn finds_networks() {
-        assert_eq!(network(ip("192.0.2.1")), ip("192.0.2.1"));
-        assert_eq!(network(ip("2001:db8:1:2:3:4:5:6")), ip("2001:db8:1:2::"));
-        assert_eq!(network(ip("::ffff:192.0.2.1")), ip("192.0.2.1"));
+        expect_that!(network("192.0.2.1"), eq(Network(ip("192.0.2.1"))));
+        expect_that!(
+            network("2001:db8:1:2:3:4:5:6"),
+            eq(Network(ip("2001:db8:1::")))
+        );
+        expect_that!(
+            network("2001:db8:1:2ff:ffff::"),
+            eq(Network(ip("2001:db8:1:200::")))
+        );
+        expect_that!(network("::ffff:192.0.2.1"), eq(Network(ip("192.0.2.1"))));
     }
 
-    #[test]
+    #[gtest]
     fn evicts_buckets_that_are_full_again() {
         let (limits, clock) = limits();
-        limits.check(&personal(1, 10, 1), ip("192.0.2.1")).unwrap();
-        limits.check(&personal(2, 10, 1), ip("192.0.2.1")).unwrap();
-        limits.check(&site(3), ip("192.0.2.1")).unwrap();
-        assert_eq!(limits.evict(), 3);
+        check(&limits, &personal(1, 10, 1), "192.0.2.1").unwrap();
+        check(&limits, &personal(2, 10, 1), "192.0.2.1").unwrap();
+        check(&limits, &site(3), "192.0.2.1").unwrap();
+        expect_that!(limits.evict(), eq(3));
 
         // The others refill after a second or less, and governor drops them a
         // refill interval later. Account 1 keeps calling.
         clock.advance(Duration::from_millis(900));
-        limits.check(&personal(1, 10, 1), ip("192.0.2.1")).unwrap();
+        check(&limits, &personal(1, 10, 1), "192.0.2.1").unwrap();
         clock.advance(Duration::from_millis(1100));
-        assert_eq!(limits.evict(), 1);
+        expect_that!(limits.evict(), eq(1));
 
         clock.advance(Duration::from_secs(2));
-        assert_eq!(limits.evict(), 0);
-        assert!(limits.limiters.read().unwrap().is_empty());
+        expect_that!(limits.evict(), eq(0));
+        expect_that!(limits.limiters.read().unwrap().is_empty(), eq(true));
     }
 
-    #[test]
+    #[gtest]
     fn counts_calls_for_the_logs() {
         let (limits, _) = limits();
         let caller = personal(1, 1, 1);
-        limits.check(&caller, ip("192.0.2.1")).unwrap();
-        limits.check(&caller, ip("192.0.2.1")).unwrap_err();
-        limits.check(&site(2), ip("2001:db8::1")).unwrap();
-        limits.check(&site(2), ip("192.0.2.1")).unwrap();
+        check(&limits, &caller, "192.0.2.1").unwrap();
+        check(&limits, &caller, "192.0.2.1").unwrap_err();
+        check(&limits, &site(2), "2001:db8::1").unwrap();
+        check(&limits, &site(2), "192.0.2.1").unwrap();
+        check_anonymous(&limits, "/", "192.0.2.1").unwrap();
         {
             let calls = limits.calls.lock().unwrap();
-            assert_eq!(
-                calls[&Key::Account(account(1))],
-                Calls {
+            expect_that!(
+                calls.callers[&Key::Account(account(1))],
+                eq(Calls {
                     allowed: 1,
                     rejected: 1,
-                }
+                })
             );
-            assert_eq!(calls.len(), 3);
+            expect_that!(calls.callers.len(), eq(4));
         }
         limits.log_summary(Duration::from_mins(10));
-        assert!(limits.calls.lock().unwrap().is_empty());
+        expect_that!(limits.calls.lock().unwrap().callers.is_empty(), eq(true));
         // With no calls, there's nothing to log.
         limits.log_summary(Duration::from_mins(10));
 
         // More callers than a summary shows at `info`.
         for id in 0..12 {
-            limits
-                .check(&personal(id, 100, 1), ip("192.0.2.1"))
-                .unwrap();
+            check(&limits, &personal(id, 100, 1), "192.0.2.1").unwrap();
         }
         limits.log_summary(Duration::from_mins(10));
     }
 
-    #[test]
+    #[gtest]
+    fn counts_callers_past_the_limit_together() {
+        let (limits, _) = limits();
+        for i in 0..=SUMMARY_CALLERS {
+            let address = Ipv4Addr::from(0xc000_0000_u32 + u32::try_from(i).unwrap());
+            check_anonymous(&limits, "/", &address.to_string()).unwrap();
+        }
+        check_anonymous(&limits, "/", "192.0.0.0").unwrap();
+        {
+            let calls = limits.calls.lock().unwrap();
+            expect_that!(calls.callers.len(), eq(SUMMARY_CALLERS));
+            expect_that!(
+                calls.others,
+                eq(Calls {
+                    allowed: 1,
+                    rejected: 0,
+                })
+            );
+            // A caller already counted is still counted on its own.
+            expect_that!(
+                calls.callers[&Key::Anonymous(network("192.0.0.0"))].allowed,
+                eq(2)
+            );
+        }
+        limits.log_summary(Duration::from_mins(10));
+        let calls = limits.calls.lock().unwrap();
+        expect_that!(calls.callers.is_empty(), eq(true));
+        expect_that!(calls.others, eq(Calls::default()));
+    }
+
+    #[gtest]
     fn shows_keys() {
-        assert_eq!(
+        expect_that!(
             Key::Account(account(4)).to_string(),
-            "account 00000000-0000-0000-0000-000000000004"
+            eq("account 00000000-0000-0000-0000-000000000004")
         );
-        assert_eq!(
-            Key::Address(account(1), ip("192.0.2.1")).to_string(),
-            "192.0.2.1 with site key 00000000-0000-0000-0000-000000000001"
+        expect_that!(
+            Key::Address(account(1), network("192.0.2.1")).to_string(),
+            eq("192.0.2.1 with site key 00000000-0000-0000-0000-000000000001")
         );
-        assert_eq!(
-            Key::Address(account(1), ip("2001:db8::")).to_string(),
-            "2001:db8::/64 with site key 00000000-0000-0000-0000-000000000001"
+        expect_that!(
+            Key::Address(account(1), network("2001:db8::")).to_string(),
+            eq("2001:db8::/56 with site key 00000000-0000-0000-0000-000000000001")
+        );
+        expect_that!(
+            Key::Anonymous(network("192.0.2.1")).to_string(),
+            eq("192.0.2.1 without a token")
+        );
+        expect_that!(
+            Key::SignIn(network("2001:db8::1")).to_string(),
+            eq("2001:db8::/56 signing in")
         );
     }
 
-    #[test]
+    #[gtest]
     fn rounds_retry_after_up() {
-        assert_eq!(retry_after(Duration::ZERO), 1);
-        assert_eq!(retry_after(Duration::from_millis(1)), 1);
-        assert_eq!(retry_after(Duration::from_secs(1)), 1);
-        assert_eq!(retry_after(Duration::from_millis(1001)), 2);
-        assert_eq!(retry_after(Duration::from_secs(40)), 40);
+        expect_that!(retry_after(Duration::ZERO), eq(1));
+        expect_that!(retry_after(Duration::from_millis(1)), eq(1));
+        expect_that!(retry_after(Duration::from_secs(1)), eq(1));
+        expect_that!(retry_after(Duration::from_millis(1001)), eq(2));
+        expect_that!(retry_after(Duration::from_secs(40)), eq(40));
     }
 
-    #[test]
+    #[gtest]
     fn takes_the_client_from_the_peer_or_a_trusted_proxy() {
         let peer: SocketAddr = "198.51.100.7:51234".parse().unwrap();
         let headers = |values: &[&str]| {
@@ -524,8 +710,11 @@ mod tests {
         let forwarded = headers(&["203.0.113.9, 192.0.2.1"]);
 
         // Without a trusted proxy, the header is whatever the client sent.
-        assert_eq!(client_ip(&forwarded, Some(peer), false), ip("198.51.100.7"));
-        assert_eq!(client_ip(&HeaderMap::new(), None, false), ip("0.0.0.0"));
+        expect_that!(
+            client_ip(&forwarded, Some(peer), false),
+            eq(ip("198.51.100.7"))
+        );
+        expect_that!(client_ip(&HeaderMap::new(), None, false), eq(ip("0.0.0.0")));
 
         // With one, the last address is the one the proxy saw.
         for (values, expected) in [
@@ -542,9 +731,9 @@ mod tests {
             (&[""], "198.51.100.7"),
             (&[], "198.51.100.7"),
         ] {
-            assert_eq!(
+            expect_that!(
                 client_ip(&headers(values), Some(peer), true),
-                ip(expected),
+                eq(ip(expected)),
                 "{values:?}"
             );
         }
@@ -553,19 +742,19 @@ mod tests {
             "x-forwarded-for",
             HeaderValue::from_bytes(b"192.0.2.\xff").unwrap(),
         );
-        assert_eq!(client_ip(&opaque, Some(peer), true), ip("198.51.100.7"));
+        expect_that!(client_ip(&opaque, Some(peer), true), eq(ip("198.51.100.7")));
     }
 
     #[tokio::test(start_paused = true)]
     async fn evicts_and_logs_periodically() {
         let limits = Arc::new(Limits::new(true));
         assert!(limits.trusted_proxy());
-        limits.check(&site(1), ip("192.0.2.1")).unwrap();
+        check(&limits, &site(1), "192.0.2.1").unwrap();
         let task = tokio::spawn(Arc::clone(&limits).run());
         // Tokio's paused clock skips ahead to the summary, but the limiter's
         // real clock doesn't, so the bucket stays.
         time::sleep(SUMMARY_INTERVAL + Duration::from_secs(1)).await;
-        assert!(limits.calls.lock().unwrap().is_empty());
+        assert!(limits.calls.lock().unwrap().callers.is_empty());
         assert_eq!(limits.evict(), 1);
         task.abort();
     }
