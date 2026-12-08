@@ -1,27 +1,27 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT s.subject_code AS \"code!\", coalesce(s.name, '') AS \"display_name!: String\",\n               coalesce(s.abbreviation, '') AS \"abbreviation!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM subjects s LEFT JOIN subject_grades g USING (subject_code)\n           WHERE s.subject_code = ?1",
+  "query": "SELECT c.course_id AS \"id!\", coalesce(c.course_number, '') AS \"number!: String\",\n               coalesce(c.full_title, c.title, '') AS \"title!: String\",\n               coalesce(g.graded, 0) AS \"graded!: i64\",\n               coalesce(g.grade_reports, 0) AS \"grade_reports!: i64\", g.gpa AS \"gpa?: f64\"\n           FROM courses c LEFT JOIN course_grades g USING (course_id)\n           WHERE c.course_id = ?1",
   "describe": {
     "columns": [
       {
-        "name": "code!",
+        "name": "id!",
         "ordinal": 0,
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "subjects",
-            "name": "subject_code"
+            "table": "courses",
+            "name": "course_id"
           }
         }
       },
       {
-        "name": "display_name!: String",
+        "name": "number!: String",
         "ordinal": 1,
         "type_info": "Text",
         "origin": "Expression"
       },
       {
-        "name": "abbreviation!: String",
+        "name": "title!: String",
         "ordinal": 2,
         "type_info": "Text",
         "origin": "Expression"
@@ -44,7 +44,7 @@
         "type_info": "Null",
         "origin": {
           "Table": {
-            "table": "subject_grades",
+            "table": "course_grades",
             "name": "gpa"
           }
         }
@@ -62,5 +62,5 @@
       true
     ]
   },
-  "hash": "b1c01df5d976992bec651cabfaefccdbb640cdc38d501f0a3db05e33c51e9f6b"
+  "hash": "dfb38dfd363a70c09b9993d75cd626056f28b56e4e9ab8e7e29a8f111e09109a"
 }
