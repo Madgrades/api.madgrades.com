@@ -88,8 +88,12 @@ enum SiteKeyCommand {
 #[tokio::main]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
+    // rmcp logs three lines at info for every MCP request, more than the
+    // rest of the server logs for one; its warnings and errors are enough.
     tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,rmcp=warn".into()),
+        )
         .with_writer(io::stderr)
         .init();
 
