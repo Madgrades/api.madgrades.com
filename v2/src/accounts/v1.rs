@@ -18,10 +18,10 @@ use std::{
     fmt, io,
 };
 
-use rusqlite::{Connection, OptionalExtension, params};
+use sqlx::SqliteConnection;
 
-use super::token;
-use crate::api_db::{self, ApiDb, NOW};
+use super::{AccountId, Limit, TokenSource, token};
+use crate::api_db::{self, ApiDb};
 
 /// A row of v1's `users` table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -300,22 +300,20 @@ pub async fn import(
     users: Vec<User>,
     identities: Vec<Identity>,
 ) -> Result<Summary, ImportError> {
-    let summary = db
-        .call(move |c| {
-            let transaction = c.transaction()?;
-            let summary = import_in(&transaction, &users, &identities)?;
-            transaction.commit()?;
-            Ok(summary)
-        })
-        .await?;
-    Ok(summary)
+    let import = async {
+        let mut transaction = db.pool().begin().await?;
+        let summary = import_in(&mut transaction, &users, &identities).await?;
+        transaction.commit().await?;
+        Ok::<_, sqlx::Error>(summary)
+    };
+    Ok(import.await.map_err(api_db::Error::from)?)
 }
 
-fn import_in(
-    connection: &Connection,
+async fn import_in(
+    connection: &mut SqliteConnection,
     users: &[User],
     identities: &[Identity],
-) -> rusqlite::Result<Summary> {
+) -> sqlx::Result<Summary> {
     // Each user's first GitHub identity's user ID.
     let mut github_ids = HashMap::new();
     for identity in identities {
@@ -355,61 +353,115 @@ fn import_in(
                 None
             }
         };
-        let existing: Option<Option<String>> = connection
-            .query_row(
-                "SELECT token_source FROM accounts WHERE github_id = ?1",
-                [github_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        upsert(connection, github_id, user, hash.as_ref())?;
-        match existing {
-            None => summary.created += 1,
-            Some(source) => {
-                summary.updated += 1;
-                if source.as_deref() == Some("v2") {
-                    summary.kept_v2_tokens += 1;
-                }
-            }
+        let existing = sqlx::query!(
+            r#"SELECT p.account_id, t.source AS "source?: TokenSource"
+               FROM personal_accounts p LEFT JOIN tokens t USING (account_id)
+               WHERE p.github_id = ?1"#,
+            github_id
+        )
+        .fetch_optional(&mut *connection)
+        .await?;
+        let (id, source) = if let Some(existing) = existing {
+            summary.updated += 1;
+            let id = AccountId(existing.account_id);
+            update(connection, id, user).await?;
+            (id, existing.source)
+        } else {
+            summary.created += 1;
+            (insert(connection, github_id, user).await?, None)
+        };
+        if source == Some(TokenSource::V2) {
+            summary.kept_v2_tokens += 1;
+        } else {
+            set_v1_token(connection, id, hash.as_ref(), &user.created_at).await?;
         }
     }
     Ok(summary)
 }
 
-/// Creates or updates the account for a v1 user. An account its owner has
-/// signed in to on v2 keeps its name and email from GitHub, and one with a
-/// token made on v2 keeps it.
-fn upsert(
-    connection: &Connection,
+/// Creates the account for a v1 user, which has no GitHub login until its
+/// owner signs in.
+async fn insert(
+    connection: &mut SqliteConnection,
     github_id: i64,
     user: &User,
+) -> sqlx::Result<AccountId> {
+    let id = sqlx::query_scalar!(
+        "INSERT INTO accounts (kind, rate_burst, rate_per_second, created_at, updated_at)
+         VALUES ('personal', ?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+         RETURNING id",
+        Limit::PERSONAL.burst,
+        Limit::PERSONAL.per_second,
+        user.created_at,
+    )
+    .fetch_one(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "INSERT INTO personal_accounts (account_id, kind, github_id, name, email)
+         VALUES (?1, 'personal', ?2, ?3, ?4)",
+        id,
+        github_id,
+        user.name,
+        user.email,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(AccountId(id))
+}
+
+/// Updates the account of a v1 user. One its owner has signed in to on v2
+/// keeps its name and email from GitHub.
+async fn update(connection: &mut SqliteConnection, id: AccountId, user: &User) -> sqlx::Result<()> {
+    sqlx::query!(
+        "UPDATE personal_accounts SET name = ?2, email = ?3
+         WHERE account_id = ?1 AND github_login IS NULL",
+        id.0,
+        user.name,
+        user.email,
+    )
+    .execute(&mut *connection)
+    .await?;
+    sqlx::query!(
+        "UPDATE accounts SET
+             created_at = min(created_at, ?2),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+         WHERE id = ?1",
+        id.0,
+        user.created_at,
+    )
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+/// Gives an account its v1 token, made when the user signed up, or takes
+/// its v1 token away if it has none now.
+async fn set_v1_token(
+    connection: &mut SqliteConnection,
+    id: AccountId,
     hash: Option<&[u8; 32]>,
-) -> rusqlite::Result<()> {
-    connection.execute(
-        &format!(
-            "INSERT INTO accounts
-                 (github_id, name, email, token_hash, token_source, token_created_at,
-                  created_at, updated_at)
-             VALUES (
-                 ?1, ?2, ?3, ?5,
-                 CASE WHEN ?5 IS NOT NULL THEN 'v1' END,
-                 CASE WHEN ?5 IS NOT NULL THEN ?4 END,
-                 ?4, {NOW}
-             )
-             ON CONFLICT (github_id) DO UPDATE SET
-                 name = CASE WHEN github_login IS NULL THEN excluded.name ELSE name END,
-                 email = CASE WHEN github_login IS NULL THEN excluded.email ELSE email END,
-                 created_at = min(created_at, excluded.created_at),
-                 token_hash = CASE WHEN token_source = 'v2'
-                     THEN token_hash ELSE excluded.token_hash END,
-                 token_source = CASE WHEN token_source = 'v2'
-                     THEN token_source ELSE excluded.token_source END,
-                 token_created_at = CASE WHEN token_source = 'v2'
-                     THEN token_created_at ELSE excluded.token_created_at END,
-                 updated_at = excluded.updated_at"
-        ),
-        params![github_id, user.name, user.email, user.created_at, hash],
-    )?;
+    created_at: &str,
+) -> sqlx::Result<()> {
+    if let Some(hash) = hash {
+        let hash = &hash[..];
+        sqlx::query!(
+            "INSERT INTO tokens (account_id, hash, source, created_at) VALUES (?1, ?2, 'v1', ?3)
+             ON CONFLICT (account_id) DO UPDATE SET
+                 hash = excluded.hash, source = excluded.source, created_at = excluded.created_at",
+            id.0,
+            hash,
+            created_at,
+        )
+        .execute(connection)
+        .await?;
+    } else {
+        sqlx::query!(
+            "DELETE FROM tokens WHERE account_id = ?1 AND source = 'v1'",
+            id.0
+        )
+        .execute(connection)
+        .await?;
+    }
     Ok(())
 }
 
@@ -525,8 +577,9 @@ mod tests {
 
     #[tokio::test]
     async fn reports_database_errors() {
-        let db = ApiDb::open(Path::new(":memory:"), None).unwrap();
-        db.call(|c| c.execute_batch("DROP TABLE accounts"))
+        let db = ApiDb::open(Path::new(":memory:"), None).await.unwrap();
+        sqlx::query!("DROP TABLE tokens")
+            .execute(db.pool())
             .await
             .unwrap();
         let user = User {

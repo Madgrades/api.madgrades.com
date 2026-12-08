@@ -1,13 +1,12 @@
 //! `instructors/{instructor}`: an instructor by their ID.
 
-use rusqlite::{Connection, Row};
+use sqlx::FromRow;
 
 use super::{
     GradeTotals,
     list::{FilterField, ListRequest, Op, Page, Plan, text},
-    row,
 };
-use crate::data::{Error, Result};
+use crate::data::{Database, Error, Result};
 
 /// An instructor.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,9 +19,33 @@ pub struct Instructor {
     pub grades: GradeTotals,
 }
 
-const SELECT: &str = "SELECT i.instructor_id, coalesce(i.name, ''), \
-    coalesce(g.graded, 0), coalesce(g.grade_reports, 0), g.gpa \
-    FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)";
+/// A row of [`SELECT`].
+#[derive(FromRow)]
+struct Row {
+    id: String,
+    display_name: String,
+    graded: i64,
+    grade_reports: i64,
+    gpa: Option<f64>,
+}
+
+impl From<Row> for Instructor {
+    fn from(row: Row) -> Self {
+        Self {
+            id: row.id,
+            display_name: row.display_name,
+            grades: GradeTotals {
+                graded: row.graded,
+                grade_reports: row.grade_reports,
+                gpa: row.gpa,
+            },
+        }
+    }
+}
+
+const SELECT: &str = "SELECT i.instructor_id AS id, coalesce(i.name, '') AS display_name, \
+    coalesce(g.graded, 0) AS graded, coalesce(g.grade_reports, 0) AS grade_reports, \
+    g.gpa AS gpa FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)";
 
 const ORDER: &[(&str, &str)] = &[
     ("name", "i.instructor_id"),
@@ -37,27 +60,26 @@ const FILTERS: &[FilterField] = &[FilterField {
     parse: text,
 }];
 
-fn instructor(row: &Row<'_>) -> rusqlite::Result<Instructor> {
-    Ok(Instructor {
-        id: row.get(0)?,
-        display_name: row.get(1)?,
-        grades: GradeTotals::from_row(row, 2)?,
-    })
-}
-
 /// Gets the instructor with `id`.
 ///
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such instructor.
-pub fn get(conn: &Connection, id: &str) -> Result<Instructor> {
-    row(
-        conn,
-        &format!("{SELECT} WHERE i.instructor_id = ?1"),
-        [id],
-        instructor,
-    )?
-    .ok_or_else(|| Error::NotFound(format!("instructors/{id} doesn't exist.")))
+pub async fn get(db: &Database, id: &str) -> Result<Instructor> {
+    // [`SELECT`] with the macros' type overrides.
+    let row = sqlx::query_as!(
+        Row,
+        r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
+               coalesce(g.graded, 0) AS "graded!: i64",
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+           FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)
+           WHERE i.instructor_id = ?1"#,
+        id
+    )
+    .fetch_optional(db.pool())
+    .await?;
+    row.map(Instructor::from)
+        .ok_or_else(|| Error::NotFound(format!("instructors/{id} doesn't exist.")))
 }
 
 /// Gets the instructors with `ids`, in their order.
@@ -65,8 +87,12 @@ pub fn get(conn: &Connection, id: &str) -> Result<Instructor> {
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if any of them doesn't exist.
-pub fn batch_get(conn: &Connection, ids: &[impl AsRef<str>]) -> Result<Vec<Instructor>> {
-    ids.iter().map(|id| get(conn, id.as_ref())).collect()
+pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Instructor>> {
+    let mut instructors = Vec::with_capacity(ids.len());
+    for id in ids {
+        instructors.push(get(db, id.as_ref()).await?);
+    }
+    Ok(instructors)
 }
 
 /// Lists instructors, by ID unless `request` sorts them by `name` (their ID),
@@ -75,8 +101,11 @@ pub fn batch_get(conn: &Connection, ids: &[impl AsRef<str>]) -> Result<Vec<Instr
 /// # Errors
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
-pub fn list(conn: &Connection, request: &ListRequest) -> Result<Page<Instructor>> {
-    Plan::new(request, ORDER, FILTERS, "", "i.instructor_id")?.page(conn, SELECT, instructor)
+pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Instructor>> {
+    let page = Plan::new(request, ORDER, FILTERS, "", "i.instructor_id")?
+        .page::<Row>(db, SELECT)
+        .await?;
+    Ok(page.map(Instructor::from))
 }
 
 #[cfg(test)]
@@ -84,38 +113,36 @@ mod tests {
     use super::*;
     use crate::data::testing::database;
 
-    #[test]
-    fn gets_an_instructor() {
-        let db = database();
-        let instructor = db.read_blocking(|r| get(r, "0003467904")).unwrap();
+    #[tokio::test]
+    async fn gets_an_instructor() {
+        let db = database().await;
+        let instructor = get(&db, "0003467904").await.unwrap();
         assert_eq!(instructor.grades.graded, 853);
         assert_ne!(instructor.display_name.len(), 0);
-        let error = db.read_blocking(|r| get(r, "0")).unwrap_err();
+        let error = get(&db, "0").await.unwrap_err();
         assert!(matches!(error, Error::NotFound(m) if m == "instructors/0 doesn't exist."));
     }
 
-    #[test]
-    fn gets_instructors_in_a_batch() {
-        let db = database();
+    #[tokio::test]
+    async fn gets_instructors_in_a_batch() {
+        let db = database().await;
         let ids = ["0005886956", "0003467904"];
-        let instructors = db.read_blocking(|r| batch_get(r, &ids)).unwrap();
+        let instructors = batch_get(&db, &ids).await.unwrap();
         let got: Vec<_> = instructors.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(got, ids);
-        let error = db
-            .read_blocking(|r| batch_get(r, &["0003467904", "0"]))
-            .unwrap_err();
+        let error = batch_get(&db, &["0003467904", "0"]).await.unwrap_err();
         assert!(matches!(error, Error::NotFound(_)));
     }
 
-    #[test]
-    fn lists_instructors() {
-        let db = database();
+    #[tokio::test]
+    async fn lists_instructors() {
+        let db = database().await;
         let request = ListRequest {
             order_by: "graded desc".into(),
             page_size: 2,
             ..ListRequest::default()
         };
-        let page = db.read_blocking(|r| list(r, &request)).unwrap();
+        let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].id, "0003467904");
         assert!(page.items[0].grades.graded >= page.items[1].grades.graded);
         assert_eq!(page.total_size, Some(222));
@@ -125,7 +152,7 @@ mod tests {
             filter: format!("display_name = {name:?}"),
             ..ListRequest::default()
         };
-        let page = db.read_blocking(|r| list(r, &request)).unwrap();
+        let page = list(&db, &request).await.unwrap();
         assert_eq!(page.items[0].id, "0003467904");
     }
 }

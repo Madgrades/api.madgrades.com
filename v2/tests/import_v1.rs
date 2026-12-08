@@ -13,12 +13,12 @@ use madgrades_api::{
 };
 use tower::ServiceExt;
 
-fn state() -> AppState {
+async fn state() -> AppState {
     let config = Config {
         api_db: ":memory:".into(),
         ..Config::from_vars(|_| None).unwrap()
     };
-    AppState::new(&config).unwrap()
+    AppState::new(&config).await.unwrap()
 }
 
 /// A token in v1's form: 32 random lowercase hex digits.
@@ -60,10 +60,8 @@ async fn import(state: &AppState, tokens: &[&str; 4]) -> Summary {
 }
 
 async fn account_count(state: &AppState) -> i64 {
-    state
-        .accounts()
-        .db()
-        .call(|c| c.query_row("SELECT count(*) FROM accounts", [], |row| row.get(0)))
+    sqlx::query_scalar!(r#"SELECT count(*) AS "n!: i64" FROM accounts"#)
+        .fetch_one(state.accounts().db().pool())
         .await
         .unwrap()
 }
@@ -84,7 +82,7 @@ async fn works(state: &AppState, token: &str) -> bool {
 
 #[tokio::test]
 async fn imports_github_users_and_their_tokens() {
-    let state = state();
+    let state = state().await;
     let ada = v1_token();
     let tokens = [ada.as_str(), &v1_token(), "NOT-A-V1-TOKEN", &v1_token()];
     let summary = import(&state, &tokens).await;
@@ -135,7 +133,7 @@ async fn imports_github_users_and_their_tokens() {
 
 #[tokio::test]
 async fn reruns_update_rather_than_duplicate() {
-    let state = state();
+    let state = state().await;
     let old = v1_token();
     let other = v1_token();
     import(&state, &[&old, &other, &other, &other]).await;
@@ -154,7 +152,7 @@ async fn reruns_update_rather_than_duplicate() {
 
 #[tokio::test]
 async fn keeps_tokens_made_on_v2_and_names_from_github() {
-    let state = state();
+    let state = state().await;
     let ada = v1_token();
     let other = v1_token();
     import(&state, &[&ada, &other, &other, &other]).await;
@@ -190,7 +188,7 @@ async fn keeps_tokens_made_on_v2_and_names_from_github() {
 
 #[tokio::test]
 async fn imported_accounts_are_not_signed_in_until_their_owner_does() {
-    let state = state();
+    let state = state().await;
     let ada = v1_token();
     import(&state, &[&ada, &v1_token(), "x", "y"]).await;
     let caller = state.accounts().authenticate(&ada).await.unwrap().unwrap();

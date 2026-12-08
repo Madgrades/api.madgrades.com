@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT legacy_id AS \"legacy_id!\" FROM legacy_ids WHERE id = ?1 AND kind = ?2\n           ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "legacy_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "legacy_ids",
+            "name": "legacy_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "f1eb7d58e3e91b3e4e0465a507976bece28dcb92cf10c1eece3b044c25acebed"
+}

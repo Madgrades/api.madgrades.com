@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tokens (account_id, hash, source, created_at) VALUES (?1, ?2, 'v1', ?3)\n             ON CONFLICT (account_id) DO UPDATE SET\n                 hash = excluded.hash, source = excluded.source, created_at = excluded.created_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "d8e3e979159f9dc028be9bc4262407db1b64a268ee4b2668bade36759a1d9d28"
+}

@@ -12,10 +12,8 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, Row};
-
-use super::{courses, offerings, row, rows};
-use crate::data::{Error, Result};
+use super::{courses, offerings};
+use crate::data::{Database, Error, Result};
 
 /// How many of each grade were given, from how many grade reports.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -71,39 +69,7 @@ impl Distribution {
         let graded = self.graded();
         (graded > 0).then(|| points / graded as f64)
     }
-
-    fn from_row(row: &Row<'_>, start: usize) -> rusqlite::Result<Self> {
-        let count = |i: usize| row.get::<_, i64>(start + i);
-        Ok(Self {
-            a: count(0)?,
-            ab: count(1)?,
-            b: count(2)?,
-            bc: count(3)?,
-            c: count(4)?,
-            d: count(5)?,
-            f: count(6)?,
-            s: count(7)?,
-            u: count(8)?,
-            cr: count(9)?,
-            n: count(10)?,
-            p: count(11)?,
-            i: count(12)?,
-            nw: count(13)?,
-            nr: count(14)?,
-            other: count(15)?,
-            grade_reports: count(16)?,
-        })
-    }
 }
-
-/// The columns [`Distribution::from_row`] reads, summed over grade reports.
-/// Redacted reports' counts are `NULL`, which `sum` and `count` skip.
-const SUMS: &str = "coalesce(sum(a_count), 0), coalesce(sum(ab_count), 0), \
-    coalesce(sum(b_count), 0), coalesce(sum(bc_count), 0), coalesce(sum(c_count), 0), \
-    coalesce(sum(d_count), 0), coalesce(sum(f_count), 0), coalesce(sum(s_count), 0), \
-    coalesce(sum(u_count), 0), coalesce(sum(cr_count), 0), coalesce(sum(n_count), 0), \
-    coalesce(sum(p_count), 0), coalesce(sum(i_count), 0), coalesce(sum(nw_count), 0), \
-    coalesce(sum(nr_count), 0), coalesce(sum(other_count), 0), count(a_count)";
 
 /// The grades of one section number of an offering, across its listings.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,11 +78,9 @@ pub struct SectionGrades {
     pub section: String,
     /// The IDs of the instructors who teach a section with this number.
     pub instructors: Vec<String>,
-    /// Whether the registrar redacted the section's grades, which leaves its
-    /// distribution empty.
-    pub redacted: bool,
-    /// The section's grades.
-    pub distribution: Distribution,
+    /// The section's grades, or `None` if the registrar redacted them, so no
+    /// grade report for it has counts.
+    pub distribution: Option<Distribution>,
 }
 
 /// The grades of one offering.
@@ -175,84 +139,243 @@ pub struct InstructorGradesTotal {
     pub course_offerings: Vec<OfferingGrades>,
 }
 
-/// The grade reports in a scope, each with its `rowid` as `grade_row`, from a
-/// query with one parameter.
-struct Scope(&'static str);
+/// The grade reports a query totals: a course's, an offering's or an
+/// instructor's.
+#[derive(Clone, Copy, Debug)]
+enum Scope {
+    Course,
+    Offering,
+    Instructor,
+}
 
-const COURSE: Scope = Scope(
-    "SELECT g.rowid AS grade_row, g.* FROM course_offerings co \
-     JOIN grades g USING (course_offering_id) WHERE co.course_id = ?1",
-);
+// The queries are checked when they're compiled, so their SQL has to be
+// string literals, which these macros paste together: `in_scope!` gives a
+// query the scope's grade reports, as a `scope` table of `grades` rows with
+// each one's `rowid` as `grade_row`, and `with_sums!` the columns that total
+// a [`Distribution`], named for its fields.
 
-const OFFERING: Scope =
-    Scope("SELECT g.rowid AS grade_row, g.* FROM grades g WHERE g.course_offering_id = ?1");
+/// Runs `$query!(sums, scope, ...)` with `$scope`'s SQL, which has one
+/// parameter, the scope's ID.
+macro_rules! in_scope {
+    ($scope:expr, $query:ident($($args:tt)*)) => {
+        match $scope {
+            Scope::Course => with_sums!($query(
+                "SELECT g.rowid AS grade_row, g.* FROM course_offerings co
+                 JOIN grades g USING (course_offering_id) WHERE co.course_id = ?1",
+                $($args)*
+            )),
+            Scope::Offering => with_sums!($query(
+                "SELECT g.rowid AS grade_row, g.* FROM grades g WHERE g.course_offering_id = ?1",
+                $($args)*
+            )),
+            Scope::Instructor => with_sums!($query(
+                "SELECT g.rowid AS grade_row, g.* FROM (SELECT DISTINCT term_code, subject_code,
+                     course_number, section FROM teachings WHERE instructor_id = ?1) t
+                 JOIN grades g USING (term_code, subject_code, course_number, section)",
+                $($args)*
+            )),
+        }
+    };
+}
 
-const INSTRUCTOR: Scope = Scope(
-    "SELECT g.rowid AS grade_row, g.* FROM (SELECT DISTINCT term_code, subject_code, \
-     course_number, section FROM teachings WHERE instructor_id = ?1) t \
-     JOIN grades g USING (term_code, subject_code, course_number, section)",
-);
+/// Runs `$query!(sums, ...)`. Redacted reports' counts are `NULL`, which
+/// `sum` and `count` skip.
+macro_rules! with_sums {
+    ($query:ident($($args:tt)*)) => {
+        $query!(
+            r#"coalesce(sum(a_count), 0) AS "a!: i64", coalesce(sum(ab_count), 0) AS "ab!: i64",
+               coalesce(sum(b_count), 0) AS "b!: i64", coalesce(sum(bc_count), 0) AS "bc!: i64",
+               coalesce(sum(c_count), 0) AS "c!: i64", coalesce(sum(d_count), 0) AS "d!: i64",
+               coalesce(sum(f_count), 0) AS "f!: i64", coalesce(sum(s_count), 0) AS "s!: i64",
+               coalesce(sum(u_count), 0) AS "u!: i64", coalesce(sum(cr_count), 0) AS "cr!: i64",
+               coalesce(sum(n_count), 0) AS "n!: i64", coalesce(sum(p_count), 0) AS "p!: i64",
+               coalesce(sum(i_count), 0) AS "i!: i64", coalesce(sum(nw_count), 0) AS "nw!: i64",
+               coalesce(sum(nr_count), 0) AS "nr!: i64",
+               coalesce(sum(other_count), 0) AS "other!: i64",
+               count(a_count) AS "grade_reports!: i64""#,
+            $($args)*
+        )
+    };
+}
 
-/// Joins a scope's report `s` to the teachings of its listing's sections with
-/// its number.
-const TEACHINGS: &str = "JOIN teachings t ON t.term_code = s.term_code \
-    AND t.subject_code = s.subject_code AND t.course_number = s.course_number \
-    AND t.section = s.section";
+/// The [`Distribution`] in a row with [`with_sums!`]'s columns.
+macro_rules! distribution {
+    ($row:expr) => {
+        Distribution {
+            a: $row.a,
+            ab: $row.ab,
+            b: $row.b,
+            bc: $row.bc,
+            c: $row.c,
+            d: $row.d,
+            f: $row.f,
+            s: $row.s,
+            u: $row.u,
+            cr: $row.cr,
+            n: $row.n,
+            p: $row.p,
+            i: $row.i,
+            nw: $row.nw,
+            nr: $row.nr,
+            other: $row.other,
+            grade_reports: $row.grade_reports,
+        }
+    };
+}
+
+/// A scope's total.
+macro_rules! total {
+    ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
+        sqlx::query!(
+            "WITH scope AS (" + $scope + ") SELECT " + $sums + " FROM scope",
+            $id
+        )
+        .fetch_one($db.pool())
+        .await
+        .map(|row| distribution!(row))
+    };
+}
+
+/// A scope's sections' instructors: the teachings of each report's
+/// listing's sections with its number.
+macro_rules! section_instructors {
+    ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
+        sqlx::query!(
+            "WITH scope AS ("
+                + $scope
+                + ")
+             SELECT DISTINCT s.course_offering_id AS \"offering!: String\",
+                 s.section AS \"section!: String\", t.instructor_id AS \"instructor!: String\"
+             FROM scope s JOIN teachings t ON t.term_code = s.term_code
+                 AND t.subject_code = s.subject_code AND t.course_number = s.course_number
+                 AND t.section = s.section
+             WHERE s.course_offering_id IS NOT NULL ORDER BY 1, 2, 3",
+            $id
+        )
+        .fetch_all($db.pool())
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| (row.offering, row.section, row.instructor))
+                .collect::<Vec<_>>()
+        })
+    };
+}
+
+/// A scope's sections' totals.
+macro_rules! sections {
+    ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
+        sqlx::query!(
+            "WITH scope AS ("
+                + $scope
+                + ")
+             SELECT course_offering_id AS \"offering!: String\",
+                 coalesce(section, '') AS \"section!: String\",
+                 count(a_count) = 0 AS \"redacted!: bool\", "
+                + $sums
+                + "
+             FROM scope WHERE course_offering_id IS NOT NULL GROUP BY 1, 2 ORDER BY 1, 2",
+            $id
+        )
+        .fetch_all($db.pool())
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| {
+                    let section = SectionGrades {
+                        section: row.section.clone(),
+                        instructors: Vec::new(),
+                        distribution: (!row.redacted).then(|| distribution!(row)),
+                    };
+                    (row.offering, section)
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+}
+
+/// A scope's offerings' totals, oldest first.
+macro_rules! offerings {
+    ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
+        sqlx::query!(
+            "WITH scope AS ("
+                + $scope
+                + ")
+             SELECT co.course_offering_id AS \"course_offering_id!\",
+                 co.course_id AS \"course_id!\", co.term_code AS \"term_code!\", "
+                + $sums
+                + "
+             FROM scope JOIN course_offerings co USING (course_offering_id)
+             GROUP BY 1 ORDER BY 3, 1",
+            $id
+        )
+        .fetch_all($db.pool())
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| OfferingGrades {
+                    course_offering_id: row.course_offering_id.clone(),
+                    course_id: row.course_id.clone(),
+                    term_code: row.term_code,
+                    distribution: distribution!(row),
+                    sections: Vec::new(),
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+}
+
+/// A scope's instructors' totals: each is credited with a report once,
+/// however many of its sections they teach.
+macro_rules! instructors {
+    ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
+        sqlx::query!(
+            "WITH scope AS ("
+                + $scope
+                + "),
+                 credited AS (SELECT DISTINCT s.grade_row, t.instructor_id FROM scope s
+                     JOIN teachings t ON t.term_code = s.term_code
+                     AND t.subject_code = s.subject_code AND t.course_number = s.course_number
+                     AND t.section = s.section)
+             SELECT c.instructor_id AS \"instructor_id!: String\", "
+                + $sums
+                + "
+             FROM credited c JOIN scope USING (grade_row) GROUP BY 1 ORDER BY 1",
+            $id
+        )
+        .fetch_all($db.pool())
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|row| InstructorGrades {
+                    instructor_id: row.instructor_id.clone(),
+                    distribution: distribution!(row),
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+}
 
 impl Scope {
-    fn with(&self) -> String {
-        format!("WITH scope AS ({})", self.0)
-    }
-
-    fn total(&self, conn: &Connection, id: &str) -> Result<Distribution> {
-        Ok(row(
-            conn,
-            &format!("{} SELECT {SUMS} FROM scope", self.with()),
-            [id],
-            |row| Distribution::from_row(row, 0),
-        )?
-        .unwrap_or_default())
+    async fn total(self, db: &Database, id: &str) -> Result<Distribution> {
+        Ok(in_scope!(self, total(id, db))?)
     }
 
     /// The scope's sections, by offering ID.
-    fn sections(&self, conn: &Connection, id: &str) -> Result<HashMap<String, Vec<SectionGrades>>> {
-        let with = self.with();
+    async fn sections(
+        self,
+        db: &Database,
+        id: &str,
+    ) -> Result<HashMap<String, Vec<SectionGrades>>> {
         let mut instructors: HashMap<(String, String), Vec<String>> = HashMap::new();
-        for (offering, section, instructor) in rows(
-            conn,
-            &format!(
-                "{with} SELECT DISTINCT s.course_offering_id, s.section, t.instructor_id \
-                 FROM scope s {TEACHINGS} WHERE s.course_offering_id IS NOT NULL ORDER BY 1, 2, 3"
-            ),
-            [id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )? {
+        for (offering, section, instructor) in in_scope!(self, section_instructors(id, db))? {
             instructors
                 .entry((offering, section))
                 .or_default()
                 .push(instructor);
         }
-
         let mut sections: HashMap<String, Vec<SectionGrades>> = HashMap::new();
-        for (offering, section) in rows(
-            conn,
-            &format!(
-                "{with} SELECT course_offering_id, coalesce(section, ''), count(a_count) = 0, \
-                 {SUMS} FROM scope WHERE course_offering_id IS NOT NULL \
-                 GROUP BY 1, 2 ORDER BY 1, 2"
-            ),
-            [id],
-            |row| {
-                let offering: String = row.get(0)?;
-                let section = SectionGrades {
-                    section: row.get(1)?,
-                    instructors: Vec::new(),
-                    redacted: row.get(2)?,
-                    distribution: Distribution::from_row(row, 3)?,
-                };
-                Ok((offering, section))
-            },
-        )? {
+        for (offering, section) in in_scope!(self, sections(id, db))? {
             let key = (offering, section.section.clone());
             let section = SectionGrades {
                 instructors: instructors.remove(&key).unwrap_or_default(),
@@ -263,26 +386,9 @@ impl Scope {
         Ok(sections)
     }
 
-    fn offerings(&self, conn: &Connection, id: &str) -> Result<Vec<OfferingGrades>> {
-        let mut sections = self.sections(conn, id)?;
-        let offerings = rows(
-            conn,
-            &format!(
-                "{} SELECT co.course_offering_id, co.course_id, co.term_code, {SUMS} FROM scope \
-                 JOIN course_offerings co USING (course_offering_id) GROUP BY 1 ORDER BY 3, 1",
-                self.with()
-            ),
-            [id],
-            |row| {
-                Ok(OfferingGrades {
-                    course_offering_id: row.get(0)?,
-                    course_id: row.get(1)?,
-                    term_code: row.get(2)?,
-                    distribution: Distribution::from_row(row, 3)?,
-                    sections: Vec::new(),
-                })
-            },
-        )?;
+    async fn offerings(self, db: &Database, id: &str) -> Result<Vec<OfferingGrades>> {
+        let mut sections = self.sections(db, id).await?;
+        let offerings = in_scope!(self, offerings(id, db))?;
         Ok(offerings
             .into_iter()
             .map(|offering| OfferingGrades {
@@ -294,23 +400,8 @@ impl Scope {
             .collect())
     }
 
-    fn instructors(&self, conn: &Connection, id: &str) -> Result<Vec<InstructorGrades>> {
-        rows(
-            conn,
-            &format!(
-                "{}, credited AS (SELECT DISTINCT s.grade_row, t.instructor_id FROM scope s \
-                 {TEACHINGS}) SELECT c.instructor_id, {SUMS} FROM credited c \
-                 JOIN scope USING (grade_row) GROUP BY 1 ORDER BY 1",
-                self.with()
-            ),
-            [id],
-            |row| {
-                Ok(InstructorGrades {
-                    instructor_id: row.get(0)?,
-                    distribution: Distribution::from_row(row, 1)?,
-                })
-            },
-        )
+    async fn instructors(self, db: &Database, id: &str) -> Result<Vec<InstructorGrades>> {
+        Ok(in_scope!(self, instructors(id, db))?)
     }
 }
 
@@ -319,12 +410,12 @@ impl Scope {
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such course.
-pub fn course(conn: &Connection, course: &str) -> Result<CourseGrades> {
-    let id = courses::resolve(conn, course)?;
+pub async fn course(db: &Database, course: &str) -> Result<CourseGrades> {
+    let id = courses::resolve(db, course).await?;
     Ok(CourseGrades {
-        distribution: COURSE.total(conn, &id)?,
-        course_offerings: COURSE.offerings(conn, &id)?,
-        instructors: COURSE.instructors(conn, &id)?,
+        distribution: Scope::Course.total(db, &id).await?,
+        course_offerings: Scope::Course.offerings(db, &id).await?,
+        instructors: Scope::Course.instructors(db, &id).await?,
     })
 }
 
@@ -334,15 +425,16 @@ pub fn course(conn: &Connection, course: &str) -> Result<CourseGrades> {
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such offering of the course.
-pub fn offering(conn: &Connection, course: &str, offering: &str) -> Result<CourseOfferingGrades> {
-    let (_, id) = offerings::resolve(conn, course, offering)?;
+pub async fn offering(db: &Database, course: &str, offering: &str) -> Result<CourseOfferingGrades> {
+    let (_, id) = offerings::resolve(db, course, offering).await?;
     Ok(CourseOfferingGrades {
-        distribution: OFFERING.total(conn, &id)?,
-        sections: OFFERING
-            .sections(conn, &id)?
+        distribution: Scope::Offering.total(db, &id).await?,
+        sections: Scope::Offering
+            .sections(db, &id)
+            .await?
             .remove(&id)
             .unwrap_or_default(),
-        instructors: OFFERING.instructors(conn, &id)?,
+        instructors: Scope::Offering.instructors(db, &id).await?,
     })
 }
 
@@ -351,17 +443,17 @@ pub fn offering(conn: &Connection, course: &str, offering: &str) -> Result<Cours
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such instructor.
-pub fn instructor(conn: &Connection, id: &str) -> Result<InstructorGradesTotal> {
-    row(
-        conn,
-        "SELECT 1 FROM instructors WHERE instructor_id = ?1",
-        [id],
-        |_| Ok(()),
-    )?
+pub async fn instructor(db: &Database, id: &str) -> Result<InstructorGradesTotal> {
+    sqlx::query_scalar!(
+        "SELECT 1 AS x FROM instructors WHERE instructor_id = ?1",
+        id
+    )
+    .fetch_optional(db.pool())
+    .await?
     .ok_or_else(|| Error::NotFound(format!("instructors/{id} doesn't exist.")))?;
     Ok(InstructorGradesTotal {
-        distribution: INSTRUCTOR.total(conn, id)?,
-        course_offerings: INSTRUCTOR.offerings(conn, id)?,
+        distribution: Scope::Instructor.total(db, id).await?,
+        course_offerings: Scope::Instructor.offerings(db, id).await?,
     })
 }
 
@@ -378,12 +470,11 @@ mod tests {
         distributions.map(Distribution::graded).sum()
     }
 
-    #[test]
-    fn totals_a_courses_grades_like_course_db() {
-        let db = database();
-        let (grades, course) = db
-            .read_blocking(|r| Ok((course(r, CS_252)?, queries::courses::get(r, CS_252)?)))
-            .unwrap();
+    #[tokio::test]
+    async fn totals_a_courses_grades_like_course_db() {
+        let db = database().await;
+        let grades = course(&db, CS_252).await.unwrap();
+        let course = queries::courses::get(&db, CS_252).await.unwrap();
         let total = &grades.distribution;
         assert_eq!(total.graded(), course.grades.graded);
         assert_eq!(total.grade_reports, course.grades.grade_reports);
@@ -408,24 +499,23 @@ mod tests {
             .course_offerings
             .iter()
             .flat_map(|o| &o.sections)
-            .map(|s| &s.distribution);
+            .filter_map(|s| s.distribution.as_ref());
         assert_eq!(graded(sections), total.graded());
         assert_ne!(grades.instructors.len(), 0);
     }
 
-    #[test]
-    fn merges_an_offerings_listings_by_section() {
-        let db = database();
-        let grades = db
-            .read_blocking(|r| offering(r, CS_252, CS_252_1252))
-            .unwrap();
+    #[tokio::test]
+    async fn merges_an_offerings_listings_by_section() {
+        let db = database().await;
+        let grades = offering(&db, CS_252, CS_252_1252).await.unwrap();
         // Five grade reports, from two listings' sections.
         assert_eq!(grades.distribution.grade_reports, 5);
         assert_eq!(grades.distribution.a, 285);
         let reports: i64 = grades
             .sections
             .iter()
-            .map(|s| s.distribution.grade_reports)
+            .filter_map(|s| s.distribution.as_ref())
+            .map(|d| d.grade_reports)
             .sum();
         assert_eq!(reports, 5);
         let mut numbers: Vec<_> = grades.sections.iter().map(|s| &s.section).collect();
@@ -433,39 +523,32 @@ mod tests {
         assert_eq!(numbers.len(), grades.sections.len());
         let first = &grades.sections[0];
         assert_eq!(first.instructors, ["0005886956"]);
-        assert!(!first.redacted);
+        assert!(first.distribution.is_some());
     }
 
-    #[test]
-    fn marks_redacted_sections() {
-        let db = database();
-        let grades = db.read_blocking(|r| course(r, MATH_221_LEGACY)).unwrap();
+    #[tokio::test]
+    async fn leaves_redacted_sections_without_grades() {
+        let db = database().await;
+        let grades = course(&db, MATH_221_LEGACY).await.unwrap();
         assert_eq!(grades.distribution.graded(), 1841);
         let sections: Vec<_> = grades
             .course_offerings
             .iter()
             .flat_map(|o| &o.sections)
             .collect();
+        // A section has grades exactly when a report for it has counts.
         for section in &sections {
-            assert_eq!(
-                section.redacted,
-                section.distribution == Distribution::default(),
-                "{section:?}"
-            );
+            if let Some(distribution) = &section.distribution {
+                assert!(distribution.grade_reports > 0, "{section:?}");
+            }
         }
     }
 
-    #[test]
-    fn credits_instructors() {
-        let db = database();
-        let (grades, instructor) = db
-            .read_blocking(|r| {
-                Ok((
-                    super::instructor(r, "0003467904")?,
-                    queries::instructors::get(r, "0003467904")?,
-                ))
-            })
-            .unwrap();
+    #[tokio::test]
+    async fn credits_instructors() {
+        let db = database().await;
+        let grades = super::instructor(&db, "0003467904").await.unwrap();
+        let instructor = queries::instructors::get(&db, "0003467904").await.unwrap();
         assert_eq!(grades.distribution.graded(), instructor.grades.graded);
         let offerings = grades.course_offerings.iter().map(|o| &o.distribution);
         assert_eq!(graded(offerings), instructor.grades.graded);
@@ -478,11 +561,10 @@ mod tests {
         );
 
         let offering = &grades.course_offerings[0];
-        let offering_grades = db
-            .read_blocking(|r| {
-                super::offering(r, &offering.course_id, &offering.course_offering_id)
-            })
-            .unwrap();
+        let offering_grades =
+            super::offering(&db, &offering.course_id, &offering.course_offering_id)
+                .await
+                .unwrap();
         let own = offering_grades
             .instructors
             .iter()
@@ -491,19 +573,16 @@ mod tests {
         assert_eq!(own.distribution, offering.distribution);
     }
 
-    #[test]
-    fn doesnt_find_missing_resources() {
-        let db = database();
+    #[tokio::test]
+    async fn doesnt_find_missing_resources() {
+        let db = database().await;
+        assert!(matches!(course(&db, "nope").await, Err(Error::NotFound(_))));
         assert!(matches!(
-            db.read_blocking(|r| course(r, "nope")),
+            offering(&db, CS_252, "nope").await,
             Err(Error::NotFound(_))
         ));
         assert!(matches!(
-            db.read_blocking(|r| offering(r, CS_252, "nope")),
-            Err(Error::NotFound(_))
-        ));
-        assert!(matches!(
-            db.read_blocking(|r| instructor(r, "nope")),
+            instructor(&db, "nope").await,
             Err(Error::NotFound(_))
         ));
     }

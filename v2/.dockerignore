@@ -1,4 +1,6 @@
 *
+!/.cargo/
+!/.sqlx/
 !/Cargo.lock
 !/Cargo.toml
 !/build.rs
@@ -6,3 +8,4 @@
 !/src/
 !/migrations/
 !/templates/
+!/xtask/

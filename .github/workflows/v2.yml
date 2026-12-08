@@ -20,6 +20,7 @@ env:
   BUF_VERSION: 1.76.0
   API_LINTER_VERSION: 2.4.1
   CARGO_LLVM_COV_VERSION: 0.9.4
+  SQLX_CLI_VERSION: 0.9.1
 jobs:
   rust:
     name: Rust
@@ -40,10 +41,17 @@ jobs:
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }}
+      - name: Install sqlx-cli
+        run: |
+          if [ "$(cargo sqlx --version 2>/dev/null)" != "sqlx-cli-sqlx $SQLX_CLI_VERSION" ]; then
+            cargo install sqlx-cli@"$SQLX_CLI_VERSION" --locked --no-default-features --features sqlite,rustls
+          fi
       - name: Check formatting
-        run: cargo fmt --check
+        run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Check the sqlx query cache
+        run: cargo xtask prepare --check
       - name: Test with coverage
         run: cargo llvm-cov --locked --fail-under-lines 90
 

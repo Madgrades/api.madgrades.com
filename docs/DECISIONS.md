@@ -31,6 +31,25 @@ a new entry, not an edit.
   owner's rule is textproto for configuration; v2 reads a handful of
   variables today; moving to a textproto file is #126.
 
+- **Queries checked against one dev database with both schemas**
+  (2026-12-07). sqlx's macros check a query against one `DATABASE_URL`, and
+  the server reads two databases, so `cargo xtask dev-db` makes one with
+  `api.sqlite`'s migrations and the course-db fixture's tables, whose names
+  don't collide. CI checks the committed `.sqlx/` cache against it. Source:
+  [sqlx's query macros](https://docs.rs/sqlx/0.9.1/sqlx/macro.query.html).
+  #123.
+- **`VACUUM INTO` for backups, and SQLite's math functions compiled in**
+  (2026-12-07). sqlx has no online backup API; `VACUUM INTO` writes a
+  consistent copy from a live connection. Search ranks with `ln`, which the
+  bundled SQLite has only with `SQLITE_ENABLE_MATH_FUNCTIONS`, set through
+  `LIBSQLITE3_FLAGS` in `v2/.cargo/config.toml`. Sources:
+  [VACUUM INTO](https://sqlite.org/lang_vacuum.html#vacuuminto),
+  [math functions](https://sqlite.org/lang_mathfunc.html). #123.
+- **Account kinds as their own tables** (2026-12-07). `accounts` holds what
+  every account has, and `personal_accounts` and `site_accounts` each refer
+  to it by `(id, kind)`, so a column that applies to one kind can't sit empty
+  on the other; tokens are their own table. #124.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's

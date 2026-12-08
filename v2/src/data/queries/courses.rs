@@ -1,13 +1,12 @@
 //! `courses/{course}`: a course across terms.
 
-use rusqlite::{Connection, Row};
+use sqlx::FromRow;
 
 use super::{
     GradeTotals, Kind, current_id, legacy_ids,
     list::{FilterField, ListRequest, Op, Page, Plan, subject, text},
-    row, rows,
 };
-use crate::data::{Error, Result};
+use crate::data::{Database, Error, Result};
 
 /// A course: its offerings across terms.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,16 +27,21 @@ pub struct Course {
     pub grades: GradeTotals,
 }
 
-const SELECT: &str = "SELECT c.course_id, c.course_number, coalesce(c.title, ''), \
-    coalesce(g.graded, 0), coalesce(g.grade_reports, 0), g.gpa \
+/// A row of [`SELECT`].
+#[derive(FromRow)]
+struct Row {
+    id: String,
+    number: String,
+    title: String,
+    graded: i64,
+    grade_reports: i64,
+    gpa: Option<f64>,
+}
+
+const SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
+    coalesce(c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
+    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa \
     FROM courses c LEFT JOIN course_grades g USING (course_id)";
-
-const SUBJECTS: &str = "SELECT s.subject_code FROM course_offerings co \
-    JOIN offerings o USING (course_offering_id) JOIN subjects s USING (subject_code) \
-    WHERE co.course_id = ?1 GROUP BY s.subject_code ORDER BY s.abbreviation";
-
-const TITLES: &str = "SELECT title FROM course_offerings WHERE course_id = ?1 AND title != '' \
-    GROUP BY title ORDER BY max(term_code) DESC, title";
 
 const ORDER: &[(&str, &str)] = &[
     ("name", "c.course_id"),
@@ -61,24 +65,37 @@ const FILTERS: &[FilterField] = &[
     },
 ];
 
-fn course(row: &Row<'_>) -> rusqlite::Result<Course> {
+/// The course in `row`, with what it has several of from their own tables.
+async fn with_details(db: &Database, row: Row) -> Result<Course> {
+    let subjects = sqlx::query_scalar!(
+        r#"SELECT s.subject_code AS "subject_code!" FROM course_offerings co
+           JOIN offerings o USING (course_offering_id) JOIN subjects s USING (subject_code)
+           WHERE co.course_id = ?1 GROUP BY s.subject_code ORDER BY s.abbreviation"#,
+        row.id
+    )
+    .fetch_all(db.pool())
+    .await?;
+    let titles = sqlx::query_scalar!(
+        r#"SELECT title AS "title!" FROM course_offerings WHERE course_id = ?1 AND title != ''
+           GROUP BY title ORDER BY max(term_code) DESC, title"#,
+        row.id
+    )
+    .fetch_all(db.pool())
+    .await?;
+    let legacy_ids = legacy_ids(db, Kind::Course, &row.id).await?;
     Ok(Course {
-        id: row.get(0)?,
-        number: row.get(1)?,
-        subjects: Vec::new(),
-        title: row.get(2)?,
-        titles: Vec::new(),
-        legacy_ids: Vec::new(),
-        grades: GradeTotals::from_row(row, 3)?,
+        id: row.id,
+        number: row.number,
+        subjects,
+        title: row.title,
+        titles,
+        legacy_ids,
+        grades: GradeTotals {
+            graded: row.graded,
+            grade_reports: row.grade_reports,
+            gpa: row.gpa,
+        },
     })
-}
-
-/// Adds what a course has several of, from their own tables.
-fn with_details(conn: &Connection, mut course: Course) -> Result<Course> {
-    course.subjects = rows(conn, SUBJECTS, [&course.id], |row| row.get(0))?;
-    course.titles = rows(conn, TITLES, [&course.id], |row| row.get(0))?;
-    course.legacy_ids = legacy_ids(conn, Kind::Course, &course.id)?;
-    Ok(course)
 }
 
 /// The current ID of the course with `id`, which may be a legacy ID.
@@ -86,16 +103,14 @@ fn with_details(conn: &Connection, mut course: Course) -> Result<Course> {
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such course.
-pub(crate) fn resolve(conn: &Connection, id: &str) -> Result<String> {
-    let current = current_id(conn, Kind::Course, id)?;
-    row(
-        conn,
-        "SELECT 1 FROM courses WHERE course_id = ?1",
-        [&current],
-        |_| Ok(()),
-    )?
-    .map(|()| current)
-    .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
+pub(crate) async fn resolve(db: &Database, id: &str) -> Result<String> {
+    let current = current_id(db, Kind::Course, id).await?;
+    let found = sqlx::query_scalar!("SELECT 1 AS x FROM courses WHERE course_id = ?1", current)
+        .fetch_optional(db.pool())
+        .await?;
+    found
+        .map(|_| current)
+        .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
 }
 
 /// Gets the course with `id`, which may be a legacy ID.
@@ -103,16 +118,22 @@ pub(crate) fn resolve(conn: &Connection, id: &str) -> Result<String> {
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such course.
-pub fn get(conn: &Connection, id: &str) -> Result<Course> {
-    let current = resolve(conn, id)?;
-    let course = row(
-        conn,
-        &format!("{SELECT} WHERE c.course_id = ?1"),
-        [&current],
-        course,
-    )?
+pub async fn get(db: &Database, id: &str) -> Result<Course> {
+    let current = resolve(db, id).await?;
+    // [`SELECT`] with the macros' type overrides.
+    let row = sqlx::query_as!(
+        Row,
+        r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
+               coalesce(c.title, '') AS "title!: String", coalesce(g.graded, 0) AS "graded!: i64",
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+           FROM courses c LEFT JOIN course_grades g USING (course_id)
+           WHERE c.course_id = ?1"#,
+        current
+    )
+    .fetch_optional(db.pool())
+    .await?
     .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))?;
-    with_details(conn, course)
+    with_details(db, row).await
 }
 
 /// Lists courses, by ID unless `request` sorts them by `name` (their ID),
@@ -122,15 +143,18 @@ pub fn get(conn: &Connection, id: &str) -> Result<Course> {
 /// # Errors
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
-pub fn list(conn: &Connection, request: &ListRequest) -> Result<Page<Course>> {
-    let page = Plan::new(request, ORDER, FILTERS, "", "c.course_id")?.page(conn, SELECT, course)?;
+pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Course>> {
+    let page = Plan::new(request, ORDER, FILTERS, "", "c.course_id")?
+        .page::<Row>(db, SELECT)
+        .await?;
+    let mut items = Vec::with_capacity(page.items.len());
+    for row in page.items {
+        items.push(with_details(db, row).await?);
+    }
     Ok(Page {
-        items: page
-            .items
-            .into_iter()
-            .map(|course| with_details(conn, course))
-            .collect::<Result<_>>()?,
-        ..page
+        items,
+        next_page_token: page.next_page_token,
+        total_size: page.total_size,
     })
 }
 
@@ -143,10 +167,10 @@ mod tests {
     const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
     const MATH_221_LEGACY: &str = "ba5e501e-ce8d-30f5-afc5-974a94abb3b4";
 
-    #[test]
-    fn gets_a_course() {
-        let db = database();
-        let course = db.read_blocking(|r| get(r, CS_252)).unwrap();
+    #[tokio::test]
+    async fn gets_a_course() {
+        let db = database().await;
+        let course = get(&db, CS_252).await.unwrap();
         assert_eq!(course.number, "252");
         assert_eq!(course.title, "Intro to Computer Engineering");
         assert_eq!(course.titles, ["Intro to Computer Engineering"]);
@@ -155,43 +179,43 @@ mod tests {
         assert_eq!(course.grades.graded, 1383);
     }
 
-    #[test]
-    fn gets_a_course_by_a_legacy_id() {
-        let db = database();
-        let course = db.read_blocking(|r| get(r, MATH_221_LEGACY)).unwrap();
+    #[tokio::test]
+    async fn gets_a_course_by_a_legacy_id() {
+        let db = database().await;
+        let course = get(&db, MATH_221_LEGACY).await.unwrap();
         assert_eq!(course.id, MATH_221);
         assert_eq!(course.legacy_ids, [MATH_221_LEGACY]);
     }
 
-    #[test]
-    fn doesnt_get_a_missing_course() {
-        let db = database();
-        let error = db.read_blocking(|r| get(r, "nope")).unwrap_err();
+    #[tokio::test]
+    async fn doesnt_get_a_missing_course() {
+        let db = database().await;
+        let error = get(&db, "nope").await.unwrap_err();
         assert!(matches!(error, Error::NotFound(m) if m == "courses/nope doesn't exist."));
     }
 
-    fn numbers(request: &ListRequest) -> Vec<String> {
-        let db = database();
-        let page = db.read_blocking(|r| list(r, request)).unwrap();
+    async fn numbers(request: &ListRequest) -> Vec<String> {
+        let db = database().await;
+        let page = list(&db, request).await.unwrap();
         page.items.into_iter().map(|c| c.number).collect()
     }
 
-    #[test]
-    fn lists_courses() {
+    #[tokio::test]
+    async fn lists_courses() {
         let all = ListRequest::default();
-        assert_eq!(numbers(&all).len(), 10);
+        assert_eq!(numbers(&all).await.len(), 10);
         let math = ListRequest {
             filter: r#"subjects:"subjects/600""#.into(),
             order_by: "gpa desc".into(),
             ..ListRequest::default()
         };
-        assert_eq!(numbers(&math), ["340", "221", "222"]);
+        assert_eq!(numbers(&math).await, ["340", "221", "222"]);
         let cross_listed = ListRequest {
             filter: r#"subjects:"subjects/320" AND number = "252""#.into(),
             ..ListRequest::default()
         };
-        let db = database();
-        let page = db.read_blocking(|r| list(r, &cross_listed)).unwrap();
+        let db = database().await;
+        let page = list(&db, &cross_listed).await.unwrap();
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].subjects, ["266", "320"]);
         assert_eq!(page.total_size, Some(1));

@@ -9,7 +9,7 @@ use std::{
 };
 
 use madgrades_api::accounts::token;
-use rusqlite::Connection;
+use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
 use tempfile::TempDir;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_madgrades-api");
@@ -33,8 +33,8 @@ fn stderr(output: &Output) -> String {
     String::from_utf8(output.stderr.clone()).unwrap()
 }
 
-#[test]
-fn makes_the_site_key_and_shows_it_once() {
+#[tokio::test]
+async fn makes_the_site_key_and_shows_it_once() {
     let dir = TempDir::new().unwrap();
     let output = run(
         dir.path(),
@@ -50,14 +50,20 @@ fn makes_the_site_key_and_shows_it_once() {
         stderr(&output)
     );
 
-    let db = Connection::open(dir.path().join("api.sqlite")).unwrap();
-    let (kind, origin, hash): (String, String, Vec<u8>) = db
-        .query_row(
-            "SELECT kind, allowed_origin, token_hash FROM accounts",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
+    let db = SqlitePool::connect_with(
+        SqliteConnectOptions::new().filename(dir.path().join("api.sqlite")),
+    )
+    .await
+    .unwrap();
+    let row = sqlx::query!(
+        "SELECT a.kind, s.allowed_origin, t.hash, t.source FROM accounts a
+         JOIN site_accounts s ON s.account_id = a.id JOIN tokens t ON t.account_id = a.id"
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    let (kind, origin, hash) = (row.kind, row.allowed_origin, row.hash);
+    assert_eq!(row.source, "v2");
     assert_eq!(kind, "site");
     assert_eq!(origin, "https://madgrades.com");
     assert_eq!(hash, token::hash(key));

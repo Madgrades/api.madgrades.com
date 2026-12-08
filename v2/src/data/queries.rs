@@ -1,22 +1,26 @@
 //! The API's resources, read from course-db's database as plain Rust types.
 //!
 //! Each resource's module has its SQL and its Get and List functions, which
-//! take a connection, so a handler runs them in [`Database::read`]:
+//! read from a [`Database`]:
 //!
 //! ```no_run
 //! # async fn example(db: std::sync::Arc<madgrades_api::data::Database>) -> madgrades_api::data::Result<()> {
 //! use madgrades_api::data::queries::courses;
 //!
-//! let course = db.read(|r| courses::get(r, "07eabcce-fdab-3781-99ca-7dc2dc3544ae")).await?;
+//! let course = courses::get(&db, "07eabcce-fdab-3781-99ca-7dc2dc3544ae").await?;
 //! # Ok(())
 //! # }
 //! ```
 //!
+//! Static queries are checked against the schema when they're compiled, with
+//! sqlx's macros. A List's query depends on its request, so [`list`] builds
+//! it from fixed SQL and the request's values as bound parameters. Each
+//! resource reads its rows into a struct shaped like them, which becomes the
+//! resource in one place.
+//!
 //! Gets of courses and offerings accept legacy IDs, and return the current
 //! resource. Resources refer to others by ID, such as a course's subjects by
 //! their codes, which the API makes resource names.
-//!
-//! [`Database::read`]: super::Database::read
 
 pub mod courses;
 pub mod grades;
@@ -26,10 +30,8 @@ pub mod offerings;
 pub mod subjects;
 pub mod terms;
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
-
 pub use self::list::{ListRequest, Page};
-use super::Result;
+use super::{Database, Result};
 
 /// The totals the explore pages sort by: how many A to F grades were given,
 /// from how many grade reports, and their GPA.
@@ -42,18 +44,6 @@ pub struct GradeTotals {
     /// The average of the A to F grades on UW's 4-point scale, or `None`
     /// without any.
     pub gpa: Option<f64>,
-}
-
-impl GradeTotals {
-    /// Reads the totals from `coalesce(g.graded, 0), coalesce(g.grade_reports,
-    /// 0), g.gpa` starting at column `start`.
-    fn from_row(row: &Row<'_>, start: usize) -> rusqlite::Result<Self> {
-        Ok(Self {
-            graded: row.get(start)?,
-            grade_reports: row.get(start + 1)?,
-            gpa: row.get(start + 2)?,
-        })
-    }
 }
 
 /// The kinds of IDs that can be replaced by others, as `legacy_ids` has them.
@@ -73,47 +63,27 @@ impl Kind {
 }
 
 /// The current ID for `id`, which may be a legacy ID.
-fn current_id(conn: &Connection, kind: Kind, id: &str) -> Result<String> {
-    let current = conn
-        .prepare_cached("SELECT id FROM legacy_ids WHERE legacy_id = ?1 AND kind = ?2")?
-        .query_row(params![id, kind.as_str()], |row| row.get(0))
-        .optional()?;
+async fn current_id(db: &Database, kind: Kind, id: &str) -> Result<String> {
+    let kind = kind.as_str();
+    let current = sqlx::query_scalar!(
+        r#"SELECT id AS "id!" FROM legacy_ids WHERE legacy_id = ?1 AND kind = ?2"#,
+        id,
+        kind
+    )
+    .fetch_optional(db.pool())
+    .await?;
     Ok(current.unwrap_or_else(|| id.to_owned()))
 }
 
 /// The legacy IDs that `id` replaced.
-fn legacy_ids(conn: &Connection, kind: Kind, id: &str) -> Result<Vec<String>> {
-    let ids = conn
-        .prepare_cached("SELECT legacy_id FROM legacy_ids WHERE id = ?1 AND kind = ?2 ORDER BY 1")?
-        .query_map(params![id, kind.as_str()], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(ids)
-}
-
-/// Reads every row of `sql` with `params` using `item`.
-fn rows<T>(
-    conn: &Connection,
-    sql: &str,
-    params: impl rusqlite::Params,
-    item: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
-) -> Result<Vec<T>> {
-    let items = conn
-        .prepare_cached(sql)?
-        .query_map(params, item)?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(items)
-}
-
-/// Reads the one row of `sql` with `params` using `item`, or `None` if it
-/// has none.
-fn row<T>(
-    conn: &Connection,
-    sql: &str,
-    params: impl rusqlite::Params,
-    item: impl FnOnce(&Row<'_>) -> rusqlite::Result<T>,
-) -> Result<Option<T>> {
-    Ok(conn
-        .prepare_cached(sql)?
-        .query_row(params, item)
-        .optional()?)
+async fn legacy_ids(db: &Database, kind: Kind, id: &str) -> Result<Vec<String>> {
+    let kind = kind.as_str();
+    Ok(sqlx::query_scalar!(
+        r#"SELECT legacy_id AS "legacy_id!" FROM legacy_ids WHERE id = ?1 AND kind = ?2
+           ORDER BY 1"#,
+        id,
+        kind
+    )
+    .fetch_all(db.pool())
+    .await?)
 }

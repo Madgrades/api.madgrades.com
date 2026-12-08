@@ -12,7 +12,7 @@ async fn get(uri: &str) -> (StatusCode, String, String) {
         api_db: ":memory:".into(),
         ..Config::from_vars(|_| None).unwrap()
     };
-    let state = AppState::new(&config).unwrap();
+    let state = AppState::new(&config).await.unwrap();
     let request = Request::get(uri).body(Body::empty()).unwrap();
     let response = madgrades_api::app(state).oneshot(request).await.unwrap();
     let status = response.status();

@@ -2,7 +2,7 @@
 
 ## Setup
 
-The dev container in `.devcontainer/v2/` has everything the server needs: Rust, [buf](https://buf.build), Google's [api-linter](https://linter.aip.dev) and [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov). Outside it, install those yourself; `rust-toolchain.toml` pins the Rust version, and rustup installs it on the first `cargo` command.
+The dev container in `.devcontainer/v2/` has everything the server needs: Rust, [buf](https://buf.build), Google's [api-linter](https://linter.aip.dev), [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and [sqlx-cli](https://github.com/launchbadge/sqlx/tree/main/sqlx-cli), at the versions `.github/workflows/v2.yml` pins. Outside it, install those yourself; `rust-toolchain.toml` pins the Rust version, and rustup installs it on the first `cargo` command.
 
 ## Running
 
@@ -26,7 +26,7 @@ The server keeps accounts in `api.sqlite`, which it creates in the current direc
 - `MADGRADES_TRUSTED_PROXY`: `true` when the server is behind a reverse proxy that appends the client's address to `X-Forwarded-For`, `false` by default. The site key's rate limit is per client address, which is then the header's last entry rather than the connection's. Leave it off when clients reach the server directly, or they can pick their own address.
 - `MADGRADES_V1_URL`: the URL of the v1 server, such as `http://api-v1:80`. The server forwards `/v1` and `/assets` to it. Without it, the server doesn't serve `/v1`.
 
-The rate limits log a summary of calls every ten minutes: the busiest callers at `info` and the rest at `debug`, which `RUST_LOG=madgrades_api::limits=debug` shows. A personal token's limit is stored with its account, 1,000 calls refilling at 20 a second by default. To raise one, change `rate_burst` and `rate_per_second` in `api.sqlite`; the server picks it up on the account's next call.
+The rate limits log a summary of calls every ten minutes: the busiest callers at `info` and the rest at `debug`, which `RUST_LOG=madgrades_api::limits=debug` shows. A personal token's limit is stored with its account, 1,000 calls refilling at 20 a second by default. To raise one, change its row's `rate_burst` and `rate_per_second` in `api.sqlite`'s `accounts`, each a whole number from 1 to 4,294,967,295; the server picks it up on the account's next call.
 
 ### Signing in locally
 
@@ -102,8 +102,9 @@ The exports have v1's tokens and people's emails in plain text, so delete them a
 CI runs these on every pull request that changes `v2/`, and you can run them from `v2/` before pushing:
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo xtask prepare --check
 cargo llvm-cov --fail-under-lines 90
 ```
 
@@ -111,7 +112,17 @@ The tests in `tests/` send requests to the router from `madgrades_api::app` with
 
 Calls to the gRPC services under `/madgrades.v2.*` need an API token unless `PUBLIC_PREFIXES` in `src/accounts/auth.rs` lists them. Tests make one with `state.accounts().create_test_token()` on an `AppState` whose `api_db` is `:memory:`. The sign-in tests in `tests/accounts.rs` run against a local stand-in for GitHub's OAuth and REST endpoints, which `config::GitHub`'s URLs point to.
 
-To add a table or change one in `api.sqlite`, add the next numbered file to `migrations/` and list it in `MIGRATIONS` in `src/api_db.rs`. Never change a migration that's been merged, since servers that have applied it won't apply it again.
+To add a table or change one in `api.sqlite`, add the next numbered file to `migrations/`, such as `0002_<what>.sql`; `sqlx::migrate!` embeds them all in the binary. Never change a migration that's been merged: servers that have applied it won't apply it again, and sqlx refuses to start when an applied migration's checksum changes. Tables are `STRICT`, and a column that only applies to some rows belongs in its own table, as each kind of account's details do.
+
+### SQL
+
+Queries go through [sqlx](https://github.com/launchbadge/sqlx). A static query uses its macros, `query!`, `query_as!` and `query_scalar!`, which check it against the schema when it's compiled; SQL that depends on a request, such as a List's filters and order, is built with `QueryBuilder` from fixed strings, with every value from the request bound as a parameter. The macros read the offline cache in `.sqlx/`, so building needs no database. When you add or change a query, make a dev database with both of the server's schemas, `api.sqlite`'s migrations and the course-db fixture's tables, and rewrite the cache from it:
+
+```sh
+cargo xtask prepare
+```
+
+It makes the database at `target/sqlx/dev.sqlite` and runs `cargo sqlx prepare -- --all-targets` against it; commit the changed `.sqlx/` files with the query. CI runs `cargo xtask prepare --check`, which fails if the cache is out of date. To build against the dev database directly while writing a query, run `cargo xtask dev-db` and export the `DATABASE_URL` it prints.
 
 ## Changing the API
 

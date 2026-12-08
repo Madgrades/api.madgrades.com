@@ -3,9 +3,9 @@
 //! subset of [AIP-160](https://aip.dev/160): restrictions joined by `AND`, each
 //! a field, `=` or `:` (has), and a value.
 
-use rusqlite::{Connection, Row, params_from_iter, types::Value};
+use sqlx::{FromRow, QueryBuilder, Sqlite, sqlite::SqliteRow};
 
-use crate::data::{Error, Result};
+use crate::data::{Database, Error, Result};
 
 /// The page size of a List method when a request doesn't give one.
 pub const DEFAULT_PAGE_SIZE: usize = 50;
@@ -37,6 +37,17 @@ pub struct Page<T> {
     pub total_size: Option<i64>,
 }
 
+impl<T> Page<T> {
+    /// The page with each item made a `U`.
+    pub fn map<U>(self, item: impl FnMut(T) -> U) -> Page<U> {
+        Page {
+            items: self.items.into_iter().map(item).collect(),
+            next_page_token: self.next_page_token,
+            total_size: self.total_size,
+        }
+    }
+}
+
 /// A filter's operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Op {
@@ -55,13 +66,34 @@ impl Op {
     }
 }
 
+/// A filter's value, as it's bound to its condition's parameter.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Value {
+    /// A text value.
+    Text(String),
+    /// An integer value.
+    Integer(i64),
+}
+
+impl From<String> for Value {
+    fn from(value: String) -> Self {
+        Self::Text(value)
+    }
+}
+
+impl From<i64> for Value {
+    fn from(value: i64) -> Self {
+        Self::Integer(value)
+    }
+}
+
 /// A field a list can be filtered by.
 pub(crate) struct FilterField {
     /// The field's name in the filter.
     pub name: &'static str,
     /// The operator the field takes.
     pub op: Op,
-    /// An SQL condition with one `?` for the value.
+    /// An SQL condition with one `?` where the value is bound.
     pub condition: &'static str,
     /// Parses the filter's value into the SQL value, or `None` if it isn't
     /// valid.
@@ -135,11 +167,10 @@ impl Paging {
     }
 }
 
-/// A list's query: its `WHERE` and `ORDER BY` clauses, their parameters, and
-/// the page it asks for.
+/// A list's query: its `WHERE` conditions with their values, its `ORDER BY`
+/// clause, and the page it asks for.
 pub(crate) struct Plan {
-    conditions: Vec<String>,
-    params: Vec<Value>,
+    conditions: Vec<(&'static str, Value)>,
     order: String,
     paging: Paging,
 }
@@ -163,7 +194,6 @@ impl Plan {
         };
         let mut plan = Self {
             conditions: Vec::new(),
-            params: Vec::new(),
             order: order_sql(order_by, order, id)?,
             paging: Paging::new(request.page_size, &request.page_token, DEFAULT_PAGE_SIZE)?,
         };
@@ -188,48 +218,57 @@ impl Plan {
         Ok(plan)
     }
 
-    /// Adds a condition with one `?` for `value`.
-    pub fn and(mut self, condition: &str, value: impl Into<Value>) -> Self {
-        self.conditions.push(condition.to_owned());
-        self.params.push(value.into());
+    /// Adds a condition with one `?` where `value` is bound.
+    pub fn and(mut self, condition: &'static str, value: impl Into<Value>) -> Self {
+        self.conditions.push((condition, value.into()));
         self
     }
 
     /// Runs `select`, a query to which the plan adds its `WHERE`, `ORDER BY`,
-    /// `LIMIT` and `OFFSET`, reading each row with `item`, and counts the rows
-    /// that match.
-    pub fn page<T>(
-        self,
-        conn: &Connection,
-        select: &str,
-        item: impl FnMut(&Row<'_>) -> rusqlite::Result<T>,
-    ) -> Result<Page<T>> {
-        let condition = if self.conditions.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", self.conditions.join(" AND "))
-        };
-        let total_size: i64 = conn
-            .prepare_cached(&format!("SELECT count(*) FROM ({select}{condition})"))?
-            .query_row(params_from_iter(&self.params), |row| row.get(0))?;
+    /// `LIMIT` and `OFFSET`, reading each row as a `T`, and counts the rows
+    /// that match. The SQL is `select`, the plan's conditions and its order,
+    /// all fixed strings; every value from the request is a bound parameter.
+    pub async fn page<T>(self, db: &Database, select: &'static str) -> Result<Page<T>>
+    where
+        T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
+    {
+        let mut count = QueryBuilder::<Sqlite>::new("SELECT count(*) FROM (");
+        count.push(select);
+        self.push_where(&mut count);
+        count.push(")");
+        let total_size: i64 = count.build_query_scalar().fetch_one(db.pool()).await?;
 
         let Paging { limit, offset } = self.paging;
-        let mut params = self.params;
+        let mut query = QueryBuilder::<Sqlite>::new(select);
+        self.push_where(&mut query);
         // One more than the page shows whether there's a next page.
-        params.push(Value::Integer(to_i64(limit + 1)));
-        params.push(Value::Integer(to_i64(offset)));
-        let sql = format!(
-            "{select}{condition} ORDER BY {} LIMIT ? OFFSET ?",
-            self.order
-        );
-        let items = conn
-            .prepare_cached(&sql)?
-            .query_map(params_from_iter(params), item)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
+        query
+            .push(" ORDER BY ")
+            .push(&self.order)
+            .push(" LIMIT ")
+            .push_bind(to_i64(limit + 1))
+            .push(" OFFSET ")
+            .push_bind(to_i64(offset));
+        let items = query.build_query_as::<T>().fetch_all(db.pool()).await?;
         Ok(Page {
             total_size: Some(total_size),
             ..self.paging.page(items)
         })
+    }
+
+    /// Adds the conditions to `query` as a `WHERE` clause, binding each
+    /// value where its condition has `?`.
+    fn push_where(&self, query: &mut QueryBuilder<Sqlite>) {
+        for (i, (condition, value)) in self.conditions.iter().enumerate() {
+            query.push(if i == 0 { " WHERE " } else { " AND " });
+            let (before, after) = condition.split_once('?').unwrap_or((condition, ""));
+            query.push(before);
+            match value {
+                Value::Text(text) => query.push_bind(text.clone()),
+                Value::Integer(integer) => query.push_bind(*integer),
+            };
+            query.push(after);
+        }
     }
 }
 
@@ -401,7 +440,7 @@ mod tests {
             }
         );
         assert_eq!(plan.order, "t.name DESC NULLS LAST, t.id");
-        assert_eq!(plan.conditions.len(), 0);
+        assert_eq!(plan.conditions, []);
     }
 
     #[test]
@@ -462,14 +501,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             plan.conditions,
-            ["t.subject = ?", "t.number = ?", "t.term = ?"]
-        );
-        assert_eq!(
-            plan.params,
             [
-                Value::Text("266".into()),
-                Value::Text("300".into()),
-                Value::Integer(1252)
+                ("t.subject = ?", Value::Text("266".into())),
+                ("t.number = ?", Value::Text("300".into())),
+                ("t.term = ?", Value::Integer(1252)),
             ]
         );
     }
@@ -543,35 +578,43 @@ mod tests {
         assert_eq!(resource_id("terms", "1252"), None);
     }
 
-    #[test]
-    fn pages_rows() {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(
+    #[derive(FromRow)]
+    struct Id {
+        id: i64,
+    }
+
+    async fn ids(db: &Database, plan: Plan) -> Page<i64> {
+        let page = plan.page::<Id>(db, "SELECT id FROM t").await.unwrap();
+        page.map(|row| row.id)
+    }
+
+    #[tokio::test]
+    async fn pages_rows() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::raw_sql(
             "CREATE TABLE t (id INTEGER, name TEXT, gpa REAL, number TEXT, subject TEXT, term INT);
              INSERT INTO t VALUES (1, 'a', 3.0, '1', '266', 1), (2, 'b', NULL, '2', '266', 1),
                (3, 'c', 4.0, '3', '600', 1);",
         )
+        .execute(&pool)
+        .await
         .unwrap();
-        let select = "SELECT id FROM t";
-        let first = plan(&request(2, "", "gpa desc", ""))
-            .unwrap()
-            .page(&conn, select, |row| row.get::<_, i64>(0))
-            .unwrap();
+        let db = Database::with_pool("t.sqlite".into(), "v", pool);
+        let first = ids(&db, plan(&request(2, "", "gpa desc", "")).unwrap()).await;
         assert_eq!(first.items, [3, 1]);
         assert_eq!(first.next_page_token.as_deref(), Some("2"));
         assert_eq!(first.total_size, Some(3));
-        let second = plan(&request(2, "2", "gpa desc", ""))
-            .unwrap()
-            .page(&conn, select, |row| row.get::<_, i64>(0))
-            .unwrap();
+        let second = ids(&db, plan(&request(2, "2", "gpa desc", "")).unwrap()).await;
         assert_eq!(second.items, [2]);
         assert_eq!(second.next_page_token, None);
         let filtered = plan(&request(0, "", "", r#"subjects:"subjects/266""#))
             .unwrap()
-            .and("t.id > ?", 1)
-            .page(&conn, select, |row| row.get::<_, i64>(0))
-            .unwrap();
+            .and("t.id > ?", 1);
+        let filtered = ids(&db, filtered).await;
         assert_eq!(filtered.items, [2]);
         assert_eq!(filtered.total_size, Some(1));
+        // A value is bound, never spliced into the SQL.
+        let quoted = plan(&request(0, "", "", r#"number = "1' OR '1' = '1""#)).unwrap();
+        assert_eq!(ids(&db, quoted).await.items, Vec::<i64>::new());
     }
 }

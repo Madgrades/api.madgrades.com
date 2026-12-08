@@ -7,14 +7,13 @@
 
 use std::collections::HashMap;
 
-use rusqlite::{Connection, Row};
+use sqlx::FromRow;
 
 use super::{
     Kind, courses, current_id, legacy_ids,
     list::{FilterField, ListRequest, Op, Page, Plan, subject, term, text},
-    row, rows,
 };
-use crate::data::{Error, Result};
+use crate::data::{Database, Error, Result};
 
 /// The parent that lists every course's offerings.
 pub const ALL_COURSES: &str = "-";
@@ -62,14 +61,31 @@ pub struct Section {
 /// A time and place a section meets every week.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Meeting {
-    /// The time the meeting starts, if it has one.
-    pub start_time: Option<TimeOfDay>,
-    /// The time the meeting ends, if it has one.
-    pub end_time: Option<TimeOfDay>,
+    /// When the meeting starts and ends, if it has set times.
+    pub times: Option<Times>,
     /// The days of the week it's on, Monday first.
     pub days: Vec<Day>,
     /// The building and room it's in, such as `0060 1220`, or empty.
     pub facility: String,
+}
+
+/// When a meeting starts and ends, which it has both of or neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Times {
+    /// When it starts.
+    pub start: TimeOfDay,
+    /// When it ends.
+    pub end: TimeOfDay,
+}
+
+impl Times {
+    /// Parses course-data's start and end times, which must both be there.
+    fn parse(start: Option<&str>, end: Option<&str>) -> Option<Self> {
+        Some(Self {
+            start: TimeOfDay::parse(start?)?,
+            end: TimeOfDay::parse(end?)?,
+        })
+    }
 }
 
 /// A time of day in Madison, such as 14:30.
@@ -116,28 +132,19 @@ impl Day {
     ];
 }
 
-const SELECT: &str = "SELECT co.course_offering_id, co.course_id, co.term_code, \
-    co.course_number, coalesce(co.title, '') FROM course_offerings co";
-
-const SUBJECTS: &str = "SELECT s.subject_code FROM offerings o JOIN subjects s \
-    USING (subject_code) WHERE o.course_offering_id = ?1 ORDER BY s.abbreviation";
-
-/// Joins a course-data table `x` to an offering's listings `o`, and then
-/// `join` if there is one.
-macro_rules! listings {
-    ($table:literal) => {
-        concat!(
-            "FROM offerings o JOIN ",
-            $table,
-            " x ON x.term_code = o.term_code AND x.subject_code = o.subject_code \
-             AND x.course_number = o.course_number AND x.offer IS o.offer \
-             WHERE o.course_offering_id = ?1"
-        )
-    };
+/// A row of [`SELECT`].
+#[derive(FromRow)]
+struct Row {
+    id: String,
+    course_id: String,
+    term_code: i64,
+    number: String,
+    title: String,
 }
 
-/// A section's key across listings: its number, component and session.
-const KEY: &str = "coalesce(x.section, ''), coalesce(x.component, ''), coalesce(x.session, '')";
+const SELECT: &str = "SELECT co.course_offering_id AS id, co.course_id AS course_id, \
+    co.term_code AS term_code, co.course_number AS number, coalesce(co.title, '') AS title \
+    FROM course_offerings co";
 
 const ORDER: &[(&str, &str)] = &[("term", "co.term_code"), ("name", "co.course_offering_id")];
 
@@ -163,50 +170,64 @@ const FILTERS: &[FilterField] = &[
     },
 ];
 
-fn offering(row: &Row<'_>) -> rusqlite::Result<Offering> {
+/// A section's key across listings: its number, component and session.
+type SectionKey = (String, String, String);
+
+// The queries below join a course-data table `x` to an offering's listings
+// `o` by their term, subject, number and offer, and key sections by
+// `coalesce`d number, component and session.
+
+/// The offering in `row`, with its subjects, sections and legacy IDs.
+async fn with_details(db: &Database, row: Row) -> Result<Offering> {
+    let id = &row.id;
+    let subjects = sqlx::query_scalar!(
+        r#"SELECT s.subject_code AS "subject_code!" FROM offerings o JOIN subjects s
+           USING (subject_code) WHERE o.course_offering_id = ?1 ORDER BY s.abbreviation"#,
+        id
+    )
+    .fetch_all(db.pool())
+    .await?;
+    let legacy_ids = legacy_ids(db, Kind::CourseOffering, id).await?;
+    let sections = sections(db, id).await?;
     Ok(Offering {
-        id: row.get(0)?,
-        course_id: row.get(1)?,
-        term_code: row.get(2)?,
-        number: row.get(3)?,
-        subjects: Vec::new(),
-        title: row.get(4)?,
-        sections: Vec::new(),
-        legacy_ids: Vec::new(),
+        id: row.id,
+        course_id: row.course_id,
+        term_code: row.term_code,
+        number: row.number,
+        subjects,
+        title: row.title,
+        sections,
+        legacy_ids,
     })
 }
 
-type SectionKey = (String, String, String);
-
-fn key(row: &Row<'_>) -> rusqlite::Result<SectionKey> {
-    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-}
-
-/// Adds an offering's subjects, sections and legacy IDs.
-fn with_details(conn: &Connection, mut offering: Offering) -> Result<Offering> {
-    let id = [&offering.id];
-    offering.subjects = rows(conn, SUBJECTS, id, |row| row.get(0))?;
-    offering.legacy_ids = legacy_ids(conn, Kind::CourseOffering, &offering.id)?;
-
-    let mut sections = rows(
-        conn,
-        &format!(
-            "SELECT {KEY}, max(x.combined_enrollment) {} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
-            listings!("sections")
-        ),
-        id,
-        |row| {
-            let (number, component, session) = key(row)?;
-            Ok(Section {
-                component,
-                number,
-                session,
-                enrollment: row.get(3)?,
-                meetings: Vec::new(),
-                instructors: Vec::new(),
-            })
-        },
-    )?;
+/// The sections of the offering with `id`, merged across its listings, with
+/// their meetings and instructors.
+async fn sections(db: &Database, id: &str) -> Result<Vec<Section>> {
+    let mut sections: Vec<Section> = sqlx::query!(
+        r#"SELECT coalesce(x.section, '') AS "number!: String",
+               coalesce(x.component, '') AS "component!: String",
+               coalesce(x.session, '') AS "session!: String",
+               max(x.combined_enrollment) AS "enrollment?: i64"
+           FROM offerings o JOIN sections x ON x.term_code = o.term_code
+               AND x.subject_code = o.subject_code AND x.course_number = o.course_number
+               AND x.offer IS o.offer
+           WHERE o.course_offering_id = ?1
+           GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"#,
+        id
+    )
+    .fetch_all(db.pool())
+    .await?
+    .into_iter()
+    .map(|row| Section {
+        component: row.component,
+        number: row.number,
+        session: row.session,
+        enrollment: row.enrollment,
+        meetings: Vec::new(),
+        instructors: Vec::new(),
+    })
+    .collect();
     let index: HashMap<SectionKey, usize> = sections
         .iter()
         .enumerate()
@@ -216,58 +237,72 @@ fn with_details(conn: &Connection, mut offering: Offering) -> Result<Offering> {
         })
         .collect();
 
-    let meetings = rows(
-        conn,
-        &format!(
-            "SELECT DISTINCT {KEY}, x.start_time, x.end_time, x.mon, x.tue, x.wed, x.thu, x.fri, \
-             x.sat, x.sun, coalesce(x.facility, '') {} \
-             ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13",
-            listings!("meetings")
-        ),
-        id,
-        |row| {
-            let mut days = Vec::new();
-            for (i, day) in Day::ALL.into_iter().enumerate() {
-                if row.get::<_, Option<i64>>(5 + i)?.unwrap_or(0) != 0 {
-                    days.push(day);
-                }
-            }
-            let time = |i| {
-                row.get::<_, Option<String>>(i)
-                    .map(|text| text.as_deref().and_then(TimeOfDay::parse))
-            };
-            let meeting = Meeting {
-                start_time: time(3)?,
-                end_time: time(4)?,
-                days,
-                facility: row.get(12)?,
-            };
-            Ok((key(row)?, meeting))
-        },
-    )?;
-    for (key, meeting) in meetings {
+    for (key, meeting) in meetings(db, id).await? {
         if let Some(&i) = index.get(&key) {
             sections[i].meetings.push(meeting);
         }
     }
 
-    let instructors = rows(
-        conn,
-        &format!(
-            "SELECT DISTINCT {KEY}, x.instructor_id {} ORDER BY 1, 2, 3, 4",
-            listings!("teachings")
-        ),
-        id,
-        |row| Ok((key(row)?, row.get::<_, String>(3)?)),
-    )?;
-    for (key, instructor) in instructors {
-        if let Some(&i) = index.get(&key) {
-            sections[i].instructors.push(instructor);
+    let teachings = sqlx::query!(
+        r#"SELECT DISTINCT coalesce(x.section, '') AS "number!: String",
+               coalesce(x.component, '') AS "component!: String",
+               coalesce(x.session, '') AS "session!: String",
+               x.instructor_id AS "instructor_id!"
+           FROM offerings o JOIN teachings x ON x.term_code = o.term_code
+               AND x.subject_code = o.subject_code AND x.course_number = o.course_number
+               AND x.offer IS o.offer
+           WHERE o.course_offering_id = ?1
+           ORDER BY 1, 2, 3, 4"#,
+        id
+    )
+    .fetch_all(db.pool())
+    .await?;
+    for row in teachings {
+        if let Some(&i) = index.get(&(row.number, row.component, row.session)) {
+            sections[i].instructors.push(row.instructor_id);
         }
     }
+    Ok(sections)
+}
 
-    offering.sections = sections;
-    Ok(offering)
+/// The meetings of the offering with `id`'s sections, by section.
+async fn meetings(db: &Database, id: &str) -> Result<Vec<(SectionKey, Meeting)>> {
+    let rows = sqlx::query!(
+        r#"SELECT DISTINCT coalesce(x.section, '') AS "number!: String",
+               coalesce(x.component, '') AS "component!: String",
+               coalesce(x.session, '') AS "session!: String",
+               x.start_time AS "start_time?: String", x.end_time AS "end_time?: String",
+               x.mon AS "mon?: i64", x.tue AS "tue?: i64", x.wed AS "wed?: i64",
+               x.thu AS "thu?: i64", x.fri AS "fri?: i64", x.sat AS "sat?: i64",
+               x.sun AS "sun?: i64", coalesce(x.facility, '') AS "facility!: String"
+           FROM offerings o JOIN meetings x ON x.term_code = o.term_code
+               AND x.subject_code = o.subject_code AND x.course_number = o.course_number
+               AND x.offer IS o.offer
+           WHERE o.course_offering_id = ?1
+           ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13"#,
+        id
+    )
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let on = [
+                row.mon, row.tue, row.wed, row.thu, row.fri, row.sat, row.sun,
+            ];
+            let meeting = Meeting {
+                times: Times::parse(row.start_time.as_deref(), row.end_time.as_deref()),
+                days: Day::ALL
+                    .into_iter()
+                    .zip(on)
+                    .filter(|(_, on)| on.unwrap_or(0) != 0)
+                    .map(|(day, _)| day)
+                    .collect(),
+                facility: row.facility,
+            };
+            ((row.number, row.component, row.session), meeting)
+        })
+        .collect())
 }
 
 /// The current IDs of the course with `course` and its offering with `id`,
@@ -276,17 +311,19 @@ fn with_details(conn: &Connection, mut offering: Offering) -> Result<Offering> {
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such offering of the course.
-pub(crate) fn resolve(conn: &Connection, course: &str, id: &str) -> Result<(String, String)> {
-    let course_id = courses::resolve(conn, course)?;
-    let current = current_id(conn, Kind::CourseOffering, id)?;
-    row(
-        conn,
-        "SELECT 1 FROM course_offerings WHERE course_offering_id = ?1 AND course_id = ?2",
-        [&current, &course_id],
-        |_| Ok(()),
-    )?
-    .map(|()| (course_id, current))
-    .ok_or_else(|| Error::NotFound(format!("courses/{course}/offerings/{id} doesn't exist.")))
+pub(crate) async fn resolve(db: &Database, course: &str, id: &str) -> Result<(String, String)> {
+    let course_id = courses::resolve(db, course).await?;
+    let current = current_id(db, Kind::CourseOffering, id).await?;
+    let found = sqlx::query_scalar!(
+        "SELECT 1 AS x FROM course_offerings WHERE course_offering_id = ?1 AND course_id = ?2",
+        current,
+        course_id
+    )
+    .fetch_optional(db.pool())
+    .await?;
+    found
+        .map(|_| (course_id, current))
+        .ok_or_else(|| Error::NotFound(format!("courses/{course}/offerings/{id} doesn't exist.")))
 }
 
 /// Gets the offering with `id` of the course with `course`, either of which
@@ -295,16 +332,21 @@ pub(crate) fn resolve(conn: &Connection, course: &str, id: &str) -> Result<(Stri
 /// # Errors
 ///
 /// Returns [`Error::NotFound`] if there's no such offering of the course.
-pub fn get(conn: &Connection, course: &str, id: &str) -> Result<Offering> {
-    let (_, current) = resolve(conn, course, id)?;
-    let offering = row(
-        conn,
-        &format!("{SELECT} WHERE co.course_offering_id = ?1"),
-        [&current],
-        offering,
-    )?
+pub async fn get(db: &Database, course: &str, id: &str) -> Result<Offering> {
+    let (_, current) = resolve(db, course, id).await?;
+    // [`SELECT`] with the macros' type overrides.
+    let row = sqlx::query_as!(
+        Row,
+        r#"SELECT co.course_offering_id AS "id!", co.course_id AS "course_id!",
+               co.term_code AS "term_code!", co.course_number AS "number!",
+               coalesce(co.title, '') AS "title!: String"
+           FROM course_offerings co WHERE co.course_offering_id = ?1"#,
+        current
+    )
+    .fetch_optional(db.pool())
+    .await?
     .ok_or_else(|| Error::NotFound(format!("courses/{course}/offerings/{id} doesn't exist.")))?;
-    with_details(conn, offering)
+    with_details(db, row).await
 }
 
 /// Lists the offerings of the course with `course`, which may be a legacy
@@ -317,7 +359,7 @@ pub fn get(conn: &Connection, course: &str, id: &str) -> Result<Offering> {
 ///
 /// Returns [`Error::NotFound`] if there's no such course, or
 /// [`Error::InvalidArgument`] if `request` isn't valid.
-pub fn list(conn: &Connection, course: &str, request: &ListRequest) -> Result<Page<Offering>> {
+pub async fn list(db: &Database, course: &str, request: &ListRequest) -> Result<Page<Offering>> {
     let mut plan = Plan::new(
         request,
         ORDER,
@@ -326,16 +368,17 @@ pub fn list(conn: &Connection, course: &str, request: &ListRequest) -> Result<Pa
         "co.course_offering_id",
     )?;
     if course != ALL_COURSES {
-        plan = plan.and("co.course_id = ?", courses::resolve(conn, course)?);
+        plan = plan.and("co.course_id = ?", courses::resolve(db, course).await?);
     }
-    let page = plan.page(conn, SELECT, offering)?;
+    let page = plan.page::<Row>(db, SELECT).await?;
+    let mut items = Vec::with_capacity(page.items.len());
+    for row in page.items {
+        items.push(with_details(db, row).await?);
+    }
     Ok(Page {
-        items: page
-            .items
-            .into_iter()
-            .map(|offering| with_details(conn, offering))
-            .collect::<Result<_>>()?,
-        ..page
+        items,
+        next_page_token: page.next_page_token,
+        total_size: page.total_size,
     })
 }
 
@@ -351,10 +394,10 @@ mod tests {
     const INTL_BUS_365_1244: &str = "30242efe-5ebb-3146-9ff4-639dc4abb834";
     const INTL_BUS_365_1244_LEGACY: &str = "0d65f057-1308-3316-89cc-a2229fc5c139";
 
-    #[test]
-    fn gets_a_cross_listed_offering() {
-        let db = database();
-        let offering = db.read_blocking(|r| get(r, CS_252, CS_252_1252)).unwrap();
+    #[tokio::test]
+    async fn gets_a_cross_listed_offering() {
+        let db = database().await;
+        let offering = get(&db, CS_252, CS_252_1252).await.unwrap();
         assert_eq!(offering.course_id, CS_252);
         assert_eq!(offering.term_code, 1252);
         assert_eq!(offering.number, "252");
@@ -375,7 +418,7 @@ mod tests {
         // Its listings meet at different times in the data, so it has both.
         assert_eq!(first.meetings.len(), 2);
         assert_eq!(
-            first.meetings[0].start_time,
+            first.meetings[0].times.map(|times| times.start),
             Some(TimeOfDay {
                 hours: 14,
                 minutes: 25
@@ -404,44 +447,46 @@ mod tests {
         for invalid in ["", "9", "24:00", "12:60", "ab:cd"] {
             assert_eq!(TimeOfDay::parse(invalid), None, "{invalid}");
         }
+        // A meeting has both times or neither.
+        assert!(Times::parse(Some("09:05"), Some("09:55")).is_some());
+        assert_eq!(Times::parse(Some("09:05"), None), None);
+        assert_eq!(Times::parse(None, Some("09:55")), None);
+        assert_eq!(Times::parse(Some("09:05"), Some("9")), None);
     }
 
-    #[test]
-    fn gets_an_offering_by_legacy_ids() {
-        let db = database();
-        let offering = db
-            .read_blocking(|r| get(r, INTL_BUS_365_LEGACY, INTL_BUS_365_1244_LEGACY))
+    #[tokio::test]
+    async fn gets_an_offering_by_legacy_ids() {
+        let db = database().await;
+        let offering = get(&db, INTL_BUS_365_LEGACY, INTL_BUS_365_1244_LEGACY)
+            .await
             .unwrap();
         assert_eq!(offering.id, INTL_BUS_365_1244);
         assert_eq!(offering.course_id, INTL_BUS_365);
         assert_eq!(offering.legacy_ids, [INTL_BUS_365_1244_LEGACY]);
     }
 
-    #[test]
-    fn doesnt_get_another_courses_offering() {
-        let db = database();
-        let error = db
-            .read_blocking(|r| get(r, INTL_BUS_365, CS_252_1252))
-            .unwrap_err();
+    #[tokio::test]
+    async fn doesnt_get_another_courses_offering() {
+        let db = database().await;
+        let error = get(&db, INTL_BUS_365, CS_252_1252).await.unwrap_err();
         assert!(matches!(error, Error::NotFound(m) if m.contains("/offerings/42d22794")));
-        let error = db
-            .read_blocking(|r| get(r, "nope", CS_252_1252))
-            .unwrap_err();
+        let error = get(&db, "nope", CS_252_1252).await.unwrap_err();
         assert!(matches!(error, Error::NotFound(m) if m == "courses/nope doesn't exist."));
     }
 
-    fn list_ids(course: &str, request: &ListRequest) -> Vec<(i64, String)> {
-        let db = database();
-        let page = db.read_blocking(|r| list(r, course, request)).unwrap();
+    async fn list_ids(course: &str, request: &ListRequest) -> Vec<(i64, String)> {
+        let db = database().await;
+        let page = list(&db, course, request).await.unwrap();
         page.items
             .into_iter()
             .map(|o| (o.term_code, o.id))
             .collect()
     }
 
-    #[test]
-    fn lists_a_courses_offerings() {
+    #[tokio::test]
+    async fn lists_a_courses_offerings() {
         let terms: Vec<_> = list_ids(INTL_BUS_365, &ListRequest::default())
+            .await
             .into_iter()
             .map(|(term, _)| term)
             .collect();
@@ -451,23 +496,26 @@ mod tests {
             filter: "term = terms/1252".into(),
             ..ListRequest::default()
         };
-        assert_eq!(list_ids(CS_252, &request), [(1252, CS_252_1252.to_owned())]);
+        assert_eq!(
+            list_ids(CS_252, &request).await,
+            [(1252, CS_252_1252.to_owned())]
+        );
 
-        let db = database();
-        let error = db
-            .read_blocking(|r| list(r, "nope", &ListRequest::default()))
+        let db = database().await;
+        let error = list(&db, "nope", &ListRequest::default())
+            .await
             .unwrap_err();
         assert!(matches!(error, Error::NotFound(_)));
     }
 
-    #[test]
-    fn lists_every_courses_offerings() {
+    #[tokio::test]
+    async fn lists_every_courses_offerings() {
         let request = ListRequest {
             filter: r#"term = "terms/1252" AND subjects:"subjects/320""#.into(),
             ..ListRequest::default()
         };
         assert_eq!(
-            list_ids(ALL_COURSES, &request),
+            list_ids(ALL_COURSES, &request).await,
             [(1252, CS_252_1252.to_owned())]
         );
         let request = ListRequest {
@@ -476,6 +524,7 @@ mod tests {
             ..ListRequest::default()
         };
         let terms: Vec<_> = list_ids(ALL_COURSES, &request)
+            .await
             .into_iter()
             .map(|(term, _)| term)
             .collect();

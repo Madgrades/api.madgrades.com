@@ -47,8 +47,8 @@ impl AppState {
     /// # Errors
     ///
     /// Returns an error if `api.sqlite` can't be opened.
-    pub fn new(config: &Config) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        Self::with_accounts(config, Accounts::new(config)?)
+    pub async fn new(config: &Config) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        Self::with_accounts(config, Accounts::new(config).await?)
     }
 
     /// Creates the state for a server with the given configuration and

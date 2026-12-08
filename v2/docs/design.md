@@ -7,7 +7,7 @@ The Madgrades API's second version: a Rust server that serves [madgrades-course-
 The server reads two SQLite files, kept apart because they have different owners and lifecycles:
 
 - **`course-db.sqlite`**, the course data, from course-db's latest release. It's public and reproducible, so it's never backed up, and the server opens it read-only and never writes to it.
-- **`api.sqlite`**, the API's own state: accounts and their tokens today, and anything else the API writes later. It's private, written by the server, backed up with SQLite's online backup when the server starts and every day after, and changed only through numbered migrations the server applies at startup.
+- **`api.sqlite`**, the API's own state: accounts and their tokens today, and anything else the API writes later. It's private, written by the server, backed up with `VACUUM INTO` a temporary file that's then renamed, when the server starts and every day after, and changed only through numbered migrations the server applies at startup. Its tables are `STRICT`, with foreign keys on: `accounts` has what every account has, its kind and rate limit, and each kind's details are in its own table, `personal_accounts` or `site_accounts`, which can only refer to an account of that kind. An account's token is a row of `tokens`.
 
 No query joins the two. A request checks its token against `api.sqlite`, then reads from `course-db.sqlite`.
 
@@ -98,7 +98,7 @@ The server owns api.madgrades.com's port, and takes HTTP/1.1 and HTTP/2 on it, i
 Rust, in `v2/`:
 
 - [tonic](https://github.com/hyperium/tonic) for gRPC, with `tonic-web` for gRPC-Web and `tonic-reflection`, mounted in an [axum](https://github.com/tokio-rs/axum) router that also serves the pages, and [askama](https://github.com/askama-rs/askama) for the pages, checked at compile time.
-- [rusqlite](https://github.com/rusqlite/rusqlite) with its bundled SQLite, which has FTS5: a small pool of read-only connections for `course-db.sqlite`, and one read-write connection for `api.sqlite`, whose queries are small.
+- [sqlx](https://github.com/launchbadge/sqlx) with its bundled SQLite, which has FTS5, and its math functions compiled in for search's ranking: a small pool of read-only connections for each `course-db.sqlite` release, and one read-write connection for `api.sqlite`, whose queries are small. Static queries are checked against both schemas when they're compiled, with the offline cache in `.sqlx/`; a List's filters and order, and search, build their SQL from fixed strings with the request's values as bound parameters.
 - [prost](https://github.com/tokio-rs/prost) generates the API's messages from the `.proto` files, and tonic's build step their services.
 - [oauth2](https://github.com/ramosbugs/oauth2-rs) for GitHub sign-in, with [reqwest](https://github.com/seanmonstar/reqwest) on rustls to call GitHub, and axum-extra's signed and encrypted cookies.
 - [governor](https://github.com/boinkor-net/governor) for the rate limits' token buckets, [clap](https://github.com/clap-rs/clap) for the binary's commands, and [csv](https://github.com/BurntSushi/rust-csv) to read v1's exports.

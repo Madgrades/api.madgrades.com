@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO site_accounts (account_id, kind, allowed_origin) VALUES (?1, 'site', ?2)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "70cd72b94eb26f367669b7996e78b83f1b59f22e92115f6f14afc5c3d79188dc"
+}

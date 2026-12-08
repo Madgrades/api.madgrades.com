@@ -8,6 +8,11 @@
 use std::{error::Error, fmt};
 
 use oauth2::url::Url;
+use sqlx::{
+    Decode, Sqlite,
+    error::BoxDynError,
+    sqlite::{SqliteTypeInfo, SqliteValueRef},
+};
 
 use super::{Token, store};
 use crate::api_db::ApiDb;
@@ -46,6 +51,27 @@ impl Origin {
     }
 }
 
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+// Stored as text, and parsed again when it's read, so a stored origin is as
+// valid as one from the command line.
+impl sqlx::Type<Sqlite> for Origin {
+    fn type_info() -> SqliteTypeInfo {
+        <str as sqlx::Type<Sqlite>>::type_info()
+    }
+}
+
+impl<'r> Decode<'r, Sqlite> for Origin {
+    fn decode(value: SqliteValueRef<'r>) -> Result<Self, BoxDynError> {
+        let text = <&str as Decode<Sqlite>>::decode(value)?;
+        Ok(Self::parse(text)?)
+    }
+}
+
 /// A string that isn't an [`Origin`].
 #[derive(Debug, PartialEq, Eq)]
 pub struct InvalidOrigin(String);
@@ -71,10 +97,7 @@ impl Error for InvalidOrigin {}
 /// Returns an error if the random number generator or the database fails.
 pub async fn create(db: &ApiDb, origin: &Origin) -> Result<Token, Box<dyn Error + Send + Sync>> {
     let token = Token::generate()?;
-    let hash = token.hash();
-    let origin = origin.0.clone();
-    db.call(move |c| store::upsert_site(c, &origin, &hash))
-        .await?;
+    store::upsert_site(db.pool(), origin, &token.hash()).await?;
     Ok(token)
 }
 
@@ -118,25 +141,19 @@ mod tests {
 
     #[tokio::test]
     async fn creates_and_replaces_the_key() {
-        let db = ApiDb::open(Path::new(":memory:"), None).unwrap();
+        let db = ApiDb::open(Path::new(":memory:"), None).await.unwrap();
         let origin = Origin::parse("https://madgrades.com").unwrap();
         let first = create(&db, &origin).await.unwrap();
         let second = create(&db, &origin).await.unwrap();
-        let (first, second) = db
-            .call(move |c| {
-                Ok((
-                    find_by_hash(c, &first.hash())?,
-                    find_by_hash(c, &second.hash())?,
-                ))
-            })
-            .await
-            .unwrap();
-        assert_eq!(first, None);
+        let pool = db.pool();
+        assert_eq!(find_by_hash(pool, &first.hash()).await.unwrap(), None);
         assert_eq!(
-            second.unwrap().kind,
-            Kind::Site {
-                origin: "https://madgrades.com".to_owned()
-            }
+            find_by_hash(pool, &second.hash())
+                .await
+                .unwrap()
+                .unwrap()
+                .kind,
+            Kind::Site { origin }
         );
     }
 }

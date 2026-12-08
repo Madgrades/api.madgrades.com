@@ -13,3 +13,10 @@ lint:
 breaking:
   use:
     - FILE
+  # One-time exception: `SectionGrades.redacted` and `Meeting`'s separate
+  # times were removed before any client used them. Remove this once main has
+  # the change, since `buf breaking` then compares against it.
+  ignore_only:
+    FIELD_NO_DELETE:
+      - madgrades/v2/course.proto
+      - madgrades/v2/grades.proto

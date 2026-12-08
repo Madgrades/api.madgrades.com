@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT a.id, p.github_id, p.github_login AS \"github_login!\", p.name, p.email,\n               t.created_at AS \"token_created_at?\", a.created_at\n           FROM accounts a\n           JOIN personal_accounts p ON p.account_id = a.id\n           LEFT JOIN tokens t ON t.account_id = a.id\n           WHERE a.id = ?1 AND p.github_login IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "github_id",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "github_id"
+          }
+        }
+      },
+      {
+        "name": "github_login!",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "github_login"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "token_created_at?",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tokens",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "6171578bc5acb179066dfa9b968fee7705edaea102056288d5fb60d81336a6ea"
+}
