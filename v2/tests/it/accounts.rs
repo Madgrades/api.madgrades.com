@@ -132,7 +132,10 @@ async fn landing_page_explains_the_api() {
         page.body
             .contains("https://api.example.com/madgrades.v2.CourseService/SearchCourses")
     );
-    assert!(page.body.contains("buf curl --protocol grpcweb"));
+    assert!(
+        page.body
+            .contains("buf curl --schema descriptor.binpb --protocol grpcweb")
+    );
     assert!(
         page.body
             .contains(r#"href="/auth/github">Sign in with GitHub"#)
