@@ -15,6 +15,10 @@
 //! A query has at most [`MAX_QUERY_BYTES`] and [`MAX_WORDS`] distinct words,
 //! since each word adds terms to the FTS5 query, whose cost grows faster than
 //! its terms.
+//!
+//! A course search can also be filtered and sorted like a List method, in the
+//! same SQL as its FTS5 query, so a filter narrows every match and not a page
+//! of them ([`courses`]).
 
 mod typos;
 
@@ -24,15 +28,15 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use sqlx::{AssertSqlSafe, SqliteConnection, SqlitePool};
+use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 use tokio::task::spawn_blocking;
 
 use self::typos::TypoIndex;
 use super::{
     Database, Error, Result,
     queries::{
-        Page,
-        list::{Paging, page_token::RequestKey},
+        ListRequest, Page,
+        list::{FilterField, Paging, Plan, page_token::RequestKey},
     },
 };
 
@@ -81,6 +85,15 @@ const INSTRUCTORS: Index = Index {
     weights: "1.0, 0.5",
 };
 
+impl Index {
+    /// How well a row matches, lower first, for a query that joins the
+    /// index's grade totals as `g`.
+    fn rank(&self) -> String {
+        let Self { table, weights, .. } = self;
+        format!("bm25({table}, 0, {weights}) * (1 + {POPULARITY} * ln(1 + coalesce(g.graded, 0)))")
+    }
+}
+
 const INDEXES: [&Index; 3] = [&COURSES, &SUBJECTS, &INSTRUCTORS];
 
 /// A search's query, as its distinct words in the order they first appear.
@@ -117,16 +130,6 @@ impl Query {
         }
         Ok(Self(words))
     }
-}
-
-/// Courses whose number, subjects or titles match any of `query`'s words,
-/// more matches first, up to `limit` of them.
-///
-/// # Errors
-///
-/// Returns an error if SQLite fails.
-pub async fn courses(db: &Database, query: &Query, limit: usize) -> Result<Vec<String>> {
-    search(db, &COURSES, query, " OR ", limit).await
 }
 
 /// Subjects whose abbreviation or name match all of `query`'s words, up to
@@ -181,7 +184,7 @@ impl SearchRequest {
 }
 
 /// The page of results `request` asks for from `search`, such as
-/// [`courses`]: `search::page(&request, async |q, n| search::courses(&db, q, n).await)`.
+/// [`subjects`]: `search::page(&request, async |q, n| search::subjects(&db, q, n).await)`.
 ///
 /// `search` gets the query and how many results to find. That's never fewer
 /// than [`FEW`], so whether a query's typos are corrected doesn't depend on
@@ -197,6 +200,91 @@ pub async fn page(
     let paging = request.paging;
     let found = search(&request.query, paging.end().max(FEW)).await?;
     Ok(paging.page(found.into_iter().skip(paging.offset).collect()))
+}
+
+/// A request for a page of courses that match a query, filtered and sorted
+/// like a List method's, parsed from its wire fields by
+/// [`CourseSearchRequest::parse`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CourseSearchRequest {
+    query: Query,
+    list: ListRequest,
+}
+
+impl CourseSearchRequest {
+    /// Parses a course search's `query`, `page_size` and `page_token` as
+    /// [`SearchRequest::parse`] does, and its `order_by` and `filter` as
+    /// [`ListRequest::parse`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if any of them isn't valid.
+    pub fn parse(
+        query: &str,
+        page_size: i32,
+        page_token: &str,
+        order_by: &str,
+        filter: &str,
+    ) -> Result<Self> {
+        let key = RequestKey::of(&["search", query, order_by, filter]);
+        let query = Query::parse(query)?;
+        let paging = Paging::new(page_size, page_token, DEFAULT_PAGE_SIZE, key)?;
+        Ok(Self {
+            query,
+            list: ListRequest::with_paging(paging, order_by, filter)?,
+        })
+    }
+}
+
+/// The page of courses that match `request`'s query, its filter by
+/// `filters`, best match first unless it sorts them by `order`, with how
+/// many match in all. Each row is a `T` read from `select`, which must
+/// select from `course_search s` and join the course's grade totals as `g`,
+/// for the ranking.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if `request`'s order or filter isn't
+/// valid for `order` and `filters`, or an error if SQLite fails.
+pub(crate) async fn courses<T>(
+    db: &Database,
+    request: &CourseSearchRequest,
+    select: &'static str,
+    order: &[(&str, &str)],
+    filters: &[FilterField],
+) -> Result<Page<T>>
+where
+    T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
+{
+    let rank = COURSES.rank();
+    let relevance = [("relevance", rank.as_str())];
+    let plan = if request.list.is_ordered() {
+        Plan::new(&request.list, order, filters, "", "s.course_id")?
+    } else {
+        Plan::new(
+            &request.list,
+            &relevance,
+            filters,
+            "relevance",
+            "s.course_id",
+        )?
+    };
+    let plan = &plan;
+    let found = with_typos(db, &COURSES, &request.query, " OR ", |query| async move {
+        let page = plan
+            .clone()
+            .and("course_search MATCH ?", query)
+            .page::<T>(db, select)
+            .await?;
+        let count = usize::try_from(page.total_size.unwrap_or_default()).unwrap_or(usize::MAX);
+        Ok((page, count))
+    })
+    .await?;
+    Ok(found.unwrap_or(Page {
+        items: Vec::new(),
+        next_page_token: None,
+        total_size: Some(0),
+    }))
 }
 
 /// Each search table's [`TypoIndex`] of its words, built the first time a
@@ -255,19 +343,38 @@ async fn search(
     operator: &str,
     limit: usize,
 ) -> Result<Vec<String>> {
+    let found = with_typos(db, index, query, operator, |query| async move {
+        let ids = run(db.pool(), index, &query, limit).await?;
+        let count = ids.len();
+        Ok((ids, count))
+    })
+    .await?;
+    Ok(found.unwrap_or_default())
+}
+
+/// What `matches` finds with the FTS5 query of `query`'s words joined by
+/// `operator`, or, when that matches fewer than [`FEW`], with each word's
+/// typos corrected. `matches` returns what it found and how many rows
+/// matched. A query without words finds nothing, `None`.
+// `matches` is a closure returning a future, not an `AsyncFn`, whose
+// futures the compiler can't yet prove `Send` for every lifetime.
+async fn with_typos<T, F>(
+    db: &Database,
+    index: &'static Index,
+    query: &Query,
+    operator: &str,
+    matches: impl Fn(String) -> F,
+) -> Result<Option<T>>
+where
+    F: Future<Output = Result<(T, usize)>>,
+{
     let words = &query.0;
     if words.is_empty() {
-        return Ok(Vec::new());
+        return Ok(None);
     }
-    let found = run(
-        db.pool(),
-        index,
-        &join(words.iter().map(|w| term(w)), operator),
-        limit,
-    )
-    .await?;
-    if found.len() >= FEW.min(limit) {
-        return Ok(found);
+    let (found, count) = matches(join(words.iter().map(|w| term(w)), operator)).await?;
+    if count >= FEW {
+        return Ok(Some(found));
     }
     let typo_index = db.vocabularies().get(db.pool(), index.table).await?;
     let corrected = words.iter().map(|word| {
@@ -281,21 +388,17 @@ async fn search(
         };
         format!("({})", join(iter::once(term(word)).chain(typos), " OR "))
     });
-    let corrected = join(corrected, operator);
-    run(db.pool(), index, &corrected, limit).await
+    let (found, _) = matches(join(corrected, operator)).await?;
+    Ok(Some(found))
 }
 
 /// The IDs that match an FTS5 query, best first. The SQL is the index's
 /// constants; the query and limit are bound parameters.
 async fn run(pool: &SqlitePool, index: &Index, query: &str, limit: usize) -> Result<Vec<String>> {
     let Index {
-        table,
-        id,
-        grades,
-        weights,
+        table, id, grades, ..
     } = index;
-    let rank =
-        format!("bm25({table}, 0, {weights}) * (1 + {POPULARITY} * ln(1 + coalesce(g.graded, 0)))");
+    let rank = index.rank();
     let sql = format!(
         "SELECT s.{id} FROM {table} s LEFT JOIN {grades} g USING ({id}) \
          WHERE {table} MATCH ?1 ORDER BY {rank}, s.{id} LIMIT ?2"

@@ -253,6 +253,12 @@ fn initials(name: &str) -> String {
 }
 
 /// `query`, which the case's queries all are.
+/// Courses that match `query`, as the ranking tests search them: their IDs,
+/// best first.
+async fn courses(db: &Database, query: &Query, limit: usize) -> crate::data::Result<Vec<String>> {
+    search(db, &COURSES, query, " OR ", limit).await
+}
+
 fn query(query: &str) -> Query {
     Query::parse(query).unwrap()
 }
@@ -481,6 +487,28 @@ async fn searches_the_fixture() {
     assert_eq!(courses[0], "07eabcce-fdab-3781-99ca-7dc2dc3544ae");
     assert_eq!(subjects, ["600"]);
     assert_eq!(instructors.len(), 0);
+}
+
+#[gtest]
+#[tokio::test]
+async fn ranks_a_course_search_as_the_ranking_tests_do() {
+    // The site's course search runs in its own SQL, to filter and count, so
+    // it must rank as the search these tests check does.
+    let db = crate::data::testing::database().await;
+    for text in ["cs 300", "math", "intro", "calculus 2", "programing"] {
+        let request = CourseSearchRequest::parse(text, 0, "", "", "").unwrap();
+        let page = crate::data::queries::courses::search(&db, &request)
+            .await
+            .unwrap();
+        let found: Vec<String> = page.items.into_iter().map(|c| c.id).collect();
+        let ranked = courses(&db, &query(text), 20).await.unwrap();
+        expect_that!(found, eq(&ranked), "{text}");
+        expect_that!(
+            page.total_size,
+            some(eq(i64::try_from(ranked.len()).unwrap())),
+            "{text}"
+        );
+    }
 }
 
 #[tokio::test]
