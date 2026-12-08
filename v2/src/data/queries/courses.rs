@@ -23,9 +23,11 @@ pub struct Course {
     pub number: String,
     /// The codes of the subjects the course is listed under, by abbreviation.
     pub subjects: Vec<String>,
-    /// The title of the course's latest offering with one.
+    /// The course's full title from the catalog, or else the title of its
+    /// latest offering with one, as the grade reports abbreviate it.
     pub title: String,
-    /// The titles of the course's offerings, latest first.
+    /// The titles of the course's offerings, latest first, with the full
+    /// title for those titled as the course is.
     pub titles: Vec<String>,
     /// The IDs this course's ID replaced.
     pub legacy_ids: Vec<String>,
@@ -45,13 +47,13 @@ struct Row {
 }
 
 const SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
-    coalesce(c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
+    coalesce(c.full_title, c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
     coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa \
     FROM courses c LEFT JOIN course_grades g USING (course_id)";
 
 /// [`SELECT`] for a search, from its matches in `course_search`.
 const SEARCH_SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
-    coalesce(c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
+    coalesce(c.full_title, c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
     coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa \
     FROM course_search s JOIN courses c ON c.course_id = s.course_id \
     LEFT JOIN course_grades g ON g.course_id = s.course_id";
@@ -117,9 +119,12 @@ async fn with_details(db: &Database, rows: Vec<Row>) -> Result<Vec<Course>> {
     );
     let mut titles = grouped(
         sqlx::query!(
-            r#"SELECT course_id AS "course_id!", title AS "title!" FROM course_offerings
-               WHERE course_id IN (SELECT value FROM json_each(?1)) AND title != ''
-               GROUP BY course_id, title ORDER BY course_id, max(term_code) DESC, title"#,
+            r#"SELECT co.course_id AS "course_id!",
+                   coalesce(CASE WHEN co.title = c.title THEN c.full_title END, co.title)
+                   AS "title!: String"
+               FROM course_offerings co JOIN courses c USING (course_id)
+               WHERE co.course_id IN (SELECT value FROM json_each(?1)) AND co.title != ''
+               GROUP BY co.course_id, 2 ORDER BY co.course_id, max(co.term_code) DESC, 2"#,
             ids
         )
         .fetch_all(db.pool())
@@ -172,7 +177,8 @@ pub async fn get(db: &Database, id: &str) -> Result<Course> {
     let row = sqlx::query_as!(
         Row,
         r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
-               coalesce(c.title, '') AS "title!: String", coalesce(g.graded, 0) AS "graded!: i64",
+               coalesce(c.full_title, c.title, '') AS "title!: String",
+               coalesce(g.graded, 0) AS "graded!: i64",
                coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
            FROM courses c LEFT JOIN course_grades g USING (course_id)
            WHERE c.course_id = ?1"#,
@@ -238,8 +244,8 @@ mod tests {
         let db = database().await;
         let course = get(&db, CS_252).await.unwrap();
         assert_eq!(course.number, "252");
-        assert_eq!(course.title, "Intro to Computer Engineering");
-        assert_eq!(course.titles, ["Intro to Computer Engineering"]);
+        assert_eq!(course.title, "Introduction to Computer Engineering");
+        assert_eq!(course.titles, ["Introduction to Computer Engineering"]);
         assert_eq!(course.subjects, ["266", "320"]);
         assert_eq!(course.legacy_ids.len(), 0);
         assert_eq!(course.grades.graded, 1383);

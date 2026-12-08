@@ -39,7 +39,10 @@ const STEPS_PER_CHECK: i32 = 10_000;
 /// The tables and columns the server reads, which a file must have to be
 /// served.
 const SCHEMA: &[(&str, &[&str])] = &[
-    ("subjects", &["subject_code", "abbreviation", "name"]),
+    (
+        "subjects",
+        &["subject_code", "abbreviation", "name", "display_name"],
+    ),
     ("instructors", &["instructor_id", "name"]),
     (
         "offerings",
@@ -126,7 +129,10 @@ const SCHEMA: &[(&str, &[&str])] = &[
             "other_count",
         ],
     ),
-    ("courses", &["course_id", "course_number", "title"]),
+    (
+        "courses",
+        &["course_id", "course_number", "title", "full_title"],
+    ),
     (
         "course_offerings",
         &[

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT co.course_offering_id AS \"id!\", co.course_id AS \"course_id!\",\n               co.term_code AS \"term_code!\", co.course_number AS \"number!\",\n               coalesce(co.title, '') AS \"title!: String\"\n           FROM course_offerings co WHERE co.course_offering_id = ?1",
+  "query": "SELECT co.course_offering_id AS \"id!\", co.course_id AS \"course_id!\",\n               co.term_code AS \"term_code!\", co.course_number AS \"number!\",\n               coalesce(CASE WHEN co.title = c.title THEN c.full_title END, co.title, '')\n                   AS \"title!: String\"\n           FROM course_offerings co JOIN courses c USING (course_id)\n           WHERE co.course_offering_id = ?1",
   "describe": {
     "columns": [
       {
@@ -65,5 +65,5 @@
       false
     ]
   },
-  "hash": "6b85190ea582c77a668fdccaab2fdc91304dd4ecae0f4c630c52eeaf60b28a95"
+  "hash": "23326052a3ba64d5fc686583018fc32012c21ac172734962bd389a9bd7c42c39"
 }

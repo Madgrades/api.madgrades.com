@@ -26,7 +26,7 @@ service SubjectService {
   //
   // ```textproto
   // name: "subjects/266"
-  // display_name: "COMPUTER SCIENCES"
+  // display_name: "Computer Sciences"
   // abbreviation: "COMP SCI"
   // graded: 238780
   // grade_reports: 5049
@@ -50,7 +50,7 @@ service SubjectService {
   // ```textproto
   // subjects {
   //   name: "subjects/600"
-  //   display_name: "MATHEMATICS"
+  //   display_name: "Mathematics"
   //   abbreviation: "MATH"
   //   graded: 405078
   //   grade_reports: 8324
@@ -76,7 +76,7 @@ service SubjectService {
   // ```textproto
   // subjects {
   //   name: "subjects/266"
-  //   display_name: "COMPUTER SCIENCES"
+  //   display_name: "Computer Sciences"
   //   abbreviation: "COMP SCI"
   //   graded: 238780
   //   grade_reports: 5049
@@ -99,7 +99,9 @@ message Subject {
   // The subject's resource name, such as `subjects/266`.
   string name = 1 [(google.api.field_behavior) = IDENTIFIER];
 
-  // The subject's current name, such as `COMPUTER SCIENCES`.
+  // The subject's current name, such as `Computer Sciences`. A subject the
+  // catalog has no name for has its name as the grade reports print it, in
+  // capitals, such as `EAST ASIAN LANGUAGES AND LITERATURE`.
   string display_name = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // The subject's current abbreviation, such as `COMP SCI`, which course
