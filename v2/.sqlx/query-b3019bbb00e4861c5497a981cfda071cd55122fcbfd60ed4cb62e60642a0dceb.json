@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT course_id, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,\n             d_count AS d, f_count AS f, first_term_code, last_term_code\n         FROM mv_instructor_courses WHERE instructor_id = ?1 ORDER BY course_id",
+  "query": "SELECT course_id, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,\n             d_count AS d, f_count AS f, grade_reports, first_term_code, last_term_code\n         FROM mv_instructor_courses WHERE instructor_id = ?1 ORDER BY course_id",
   "describe": {
     "columns": [
       {
@@ -92,8 +92,19 @@
         }
       },
       {
-        "name": "first_term_code",
+        "name": "grade_reports",
         "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor_courses",
+            "name": "grade_reports"
+          }
+        }
+      },
+      {
+        "name": "first_term_code",
+        "ordinal": 9,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -104,7 +115,7 @@
       },
       {
         "name": "last_term_code",
-        "ordinal": 9,
+        "ordinal": 10,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -127,8 +138,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "4ebba51586562f33941c40c98be3b100354bf15a62a724fda9293c79cbbd6e8d"
+  "hash": "b3019bbb00e4861c5497a981cfda071cd55122fcbfd60ed4cb62e60642a0dceb"
 }

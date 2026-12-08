@@ -21,6 +21,8 @@ pub struct InstructorCourse {
     pub first_term_code: i64,
     /// The code of the last term they're credited in.
     pub last_term_code: i64,
+    /// How many grade rows with counts they're credited with in it.
+    pub grade_reports: i64,
 }
 
 /// An instructor's rows for their page.
@@ -60,6 +62,7 @@ struct CourseRow {
     c: i64,
     d: i64,
     f: i64,
+    grade_reports: i64,
     first_term_code: i64,
     last_term_code: i64,
 }
@@ -108,6 +111,7 @@ pub async fn read(db: &Database, id: &str) -> Result<InstructorPageRows> {
                 },
                 first_term_code: row.first_term_code,
                 last_term_code: row.last_term_code,
+                grade_reports: row.grade_reports,
             })
             .collect(),
     })
@@ -142,7 +146,7 @@ async fn course_rows(db: &Database, instructor: &str) -> Result<Vec<CourseRow>> 
     Ok(sqlx::query_as!(
         CourseRow,
         "SELECT course_id, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f, first_term_code, last_term_code
+             d_count AS d, f_count AS f, grade_reports, first_term_code, last_term_code
          FROM mv_instructor_courses WHERE instructor_id = ?1 ORDER BY course_id",
         instructor
     )

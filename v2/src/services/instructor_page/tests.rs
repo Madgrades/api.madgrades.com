@@ -78,6 +78,7 @@ async fn shows_an_instructors_grades_terms_and_courses() {
     let first = &page.courses[0];
     expect_that!(first.grades.as_ref().map(|g| g.a), some(eq(63)));
     expect_that!((first.first_year, first.last_year), eq((2024, 2024)));
+    expect_that!(first.grade_reports, eq(1));
 }
 
 #[gtest]
