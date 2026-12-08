@@ -4,7 +4,7 @@ use sqlx::FromRow;
 
 use super::{
     GradeTotals,
-    list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, text},
+    list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, subject, text},
 };
 use crate::data::{Database, Error, Result};
 
@@ -60,6 +60,15 @@ const FILTERS: &[FilterField] = &[
         condition: "i.name = ?",
         parse: text,
     },
+    // Each cross-listing has its own teachings, so a cross-listed course
+    // counts under every subject it's listed in.
+    FilterField {
+        name: "subjects",
+        op: Op::Has,
+        condition: "i.instructor_id IN (SELECT t.instructor_id FROM teachings t \
+            WHERE t.subject_code = ?)",
+        parse: subject,
+    },
     GRADED,
     AVERAGE_GRADED,
 ];
@@ -100,8 +109,9 @@ pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Ins
 }
 
 /// Lists instructors, by ID unless `request` sorts them by `name` (their ID),
-/// `gpa` or `graded`. They can be filtered by `display_name`, and by at
-/// least so many `graded` or `average_graded`.
+/// `gpa` or `graded`. They can be filtered by `display_name`, by a subject
+/// they taught a section in (`subjects`), and by at least so many `graded`
+/// or `average_graded`.
 ///
 /// # Errors
 ///
@@ -175,6 +185,30 @@ mod tests {
                 field!(Instructor.id, eq("0004437386")),
                 field!(Instructor.id, eq("0004718432"))
             ]
+        );
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn lists_the_instructors_of_a_subject() {
+        let db = database().await;
+        let page = async |filter| {
+            let request = ListRequest::parse("", 0, "", "graded desc", filter).unwrap();
+            list(&db, &request).await.unwrap()
+        };
+        let ece = page(r#"subjects:"subjects/320""#).await;
+        expect_that!(ece.total_size, some(eq(20)));
+        expect_that!(ece.items[0].id, eq("0000636841"));
+        expect_that!(
+            page(r#"subjects:"subjects/266""#).await.total_size,
+            some(eq(97))
+        );
+        let busy = page(r#"subjects:"subjects/320" AND graded >= 360"#).await;
+        expect_that!(busy.total_size, some(eq(2)));
+        let request = ListRequest::parse("", 0, "", "", r#"subjects:"courses/1""#).unwrap();
+        let error = list(&db, &request).await.unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidArgument(m) if m == r#"filter's subjects can't be "courses/1"."#)
         );
     }
 }

@@ -149,6 +149,15 @@ async fn lists_instructors() {
         some(eq(&format!("instructors/{MOST_GRADED}")))
     );
 
+    let ece = list(ListInstructorsRequest {
+        filter: r#"subjects:"subjects/320""#.to_owned(),
+        ..ListInstructorsRequest::default()
+    })
+    .await
+    .unwrap()
+    .into_inner();
+    expect_that!(ece.total_size, eq(20));
+
     let status = list(ListInstructorsRequest {
         filter: "display_name : x".to_owned(),
         ..ListInstructorsRequest::default()
