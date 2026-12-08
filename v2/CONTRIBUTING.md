@@ -6,7 +6,7 @@ The dev container in `.devcontainer/v2/` has everything the server needs: Rust, 
 
 ## Running
 
-From `v2/`, start the server with `cargo run`. It listens on `0.0.0.0:8080`, which `MADGRADES_ADDR` changes. It takes gRPC over HTTP/2 without TLS, which `buf curl` sends with `--http2-prior-knowledge` and `grpcurl` with `-plaintext`, and gRPC-Web over HTTP/1.1 or HTTP/2:
+From `v2/`, start the server with `cargo run`. It needs no setup: without a configuration file it runs with the defaults for local development, listening on `0.0.0.0:8080`. It takes gRPC over HTTP/2 without TLS, which `buf curl` sends with `--http2-prior-knowledge` and `grpcurl` with `-plaintext`, and gRPC-Web over HTTP/1.1 or HTTP/2:
 
 ```sh
 cargo run
@@ -15,36 +15,47 @@ buf curl --protocol grpc --http2-prior-knowledge \
 grpcurl -plaintext localhost:8080 list
 ```
 
-The server serves the newest course-db release in `data/course-db/`, or downloads the latest from GitHub into it when there's none, which takes a minute; until then the data's methods return `UNAVAILABLE`. To work offline, put a release there yourself as `data/course-db/<tag>.sqlite`, such as the dev database, which has the test fixture's course data, and turn the checks off with `MADGRADES_UPDATE_INTERVAL=0`:
+The server serves the newest course-db release in `data/course-db/`, or downloads the latest from GitHub into it when there's none, which takes a minute; until then the data's methods return `UNAVAILABLE`. To work offline, put a release there yourself as `data/course-db/<tag>.sqlite`, such as the dev database, which has the test fixture's course data, and turn the checks off with `no_updates` in a configuration file:
 
 ```sh
 cargo xtask dev-db
 mkdir -p data/course-db && cp target/sqlx/dev.sqlite data/course-db/dev.sqlite
-MADGRADES_UPDATE_INTERVAL=0 cargo run
+echo 'course_data { no_updates {} }' > offline.textproto
+MADGRADES_CONFIG=offline.textproto cargo run
 ```
 
-The server keeps accounts in `api.sqlite`, which it creates in the current directory and migrates when it starts. These variables configure it. Over plain HTTP, as on `localhost`, all of them are optional, but when `MADGRADES_BASE_URL` is `https`, the server refuses to start without the GitHub app and the cookie key:
-
-- `MADGRADES_DATA_DIR`: the directory the server keeps course-db's releases in, in its `course-db/` folder, `data` by default.
-- `MADGRADES_UPDATE_INTERVAL`: how many seconds apart the server checks for a new course-db release, 3600 by default. With 0, it stops checking once it has a release.
-- `MADGRADES_GITHUB_TOKEN`: a GitHub token the server checks course-db's releases with, which raises GitHub's rate limit of 60 calls an hour per address. It needs no scopes, since the releases are public. Without it, the server checks without one.
-- `MADGRADES_API_DB`: the path to `api.sqlite`, or `:memory:` for a database that's gone when the server stops.
-- `MADGRADES_BACKUP_DIR`: a directory to back `api.sqlite` up to when the server starts and every day after. Without it, there are no backups.
-- `MADGRADES_BACKUPS_KEPT`: how many backups to keep, 7 by default.
-- `MADGRADES_BASE_URL`: the URL people reach the server at, `http://localhost:8080` by default. GitHub sends people back to it after they sign in.
-- `MADGRADES_GITHUB_CLIENT_ID` and `MADGRADES_GITHUB_CLIENT_SECRET`: the GitHub OAuth app people sign in with. Without them, sign-in is off.
-- `MADGRADES_COOKIE_KEY`: the key that signs and encrypts cookies, at least 64 bytes in base64. Without it, the server makes one when it starts, so everyone is signed out when it restarts.
-- `MADGRADES_TRUSTED_PROXY`: `true` when the server is behind a reverse proxy that appends the client's address to `X-Forwarded-For`, `false` by default. The site key's rate limit is per client address, which is then the header's last entry rather than the connection's. Leave it off when clients reach the server directly, or they can pick their own address.
-- `MADGRADES_V1_URL`: the URL of the v1 server, such as `http://api-v1:80`. The server forwards `/v1` and `/assets` to it. Without it, the server doesn't serve `/v1`.
+The server keeps accounts in `api.sqlite`, which it creates in the current directory and migrates when it starts.
 
 The rate limits log a summary of calls every ten minutes: the busiest callers at `info` and the rest at `debug`, which `RUST_LOG=madgrades_api::limits=debug` shows. A personal token's limit is stored with its account, 1,000 calls refilling at 20 a second by default. To raise one, change its row's `rate_burst` and `rate_per_second` in `api.sqlite`'s `accounts`, each a whole number from 1 to 4,294,967,295; the server picks it up on the account's next call.
 
+### Configuration
+
+The server reads its configuration from the [textproto](https://protobuf.dev/reference/protobuf/textformat-spec/) file that `MADGRADES_CONFIG` names: a `madgrades.config.v1.Config` message, defined with every field's meaning and default in [`proto/madgrades/config/v1/config.proto`](proto/madgrades/config/v1/config.proto). [`config/example.textproto`](config/example.textproto) sets every field, as production would; the tests parse it, so it stays valid. Without `MADGRADES_CONFIG`, the server runs with the defaults for local development, and every field it leaves out takes its default. A field the message doesn't have, or a value that isn't valid, stops the server with an error that names the field:
+
+- `listen_address`: the address to listen on, `0.0.0.0:8080` by default.
+- `base_uri`: the URL people reach the server at, `http://localhost:8080` by default. GitHub sends people back to it after they sign in.
+- `api_db_path`: the path to `api.sqlite`, `api.sqlite` by default, or `:memory:` for a database that's gone when the server stops.
+- `backups { dir kept }`: a directory to back `api.sqlite` up to when the server starts and every day after, and how many backups to keep, 7 by default. Without it, there are no backups.
+- `github_app { client_id }`: the GitHub OAuth app people sign in with. Without it, sign-in is off.
+- `trusted_proxy`: `true` when the server is behind a reverse proxy that appends the client's address to `X-Forwarded-For`, `false` by default. The site key's rate limit is per client address, which is then the header's last entry rather than the connection's. Leave it off when clients reach the server directly, or they can pick their own address.
+- `v1_uri`: the URL of the v1 server, such as `http://api-v1:80`. The server forwards `/v1` and `/assets` to it. Without it, the server doesn't serve `/v1`.
+- `course_data { dir update_interval no_updates }`: the directory the server keeps course-db's releases in, in its `course-db/` folder, `data` by default, and how often it checks for a new release, every hour by default, such as `update_interval { seconds: 600 }`. With `no_updates {}`, it stops checking once it has a release.
+
+Secrets never go in the file. The server reads them from environment variables:
+
+- `MADGRADES_GITHUB_CLIENT_SECRET`: the GitHub OAuth app's client secret, required with `github_app`.
+- `MADGRADES_COOKIE_KEY`: the key that signs and encrypts cookies, at least 64 bytes in base64. Without it, the server makes one when it starts, so everyone is signed out when it restarts.
+- `MADGRADES_GITHUB_TOKEN`: a GitHub token the server checks course-db's releases with, which raises GitHub's rate limit of 60 calls an hour per address. It needs no scopes, since the releases are public. Without it, the server checks without one.
+
+Over plain HTTP, as on `localhost`, all of them are optional, but when `base_uri` is `https`, the server refuses to start without `github_app` and the cookie key. It also refuses to start while a variable it used to read instead of the file is set, such as `MADGRADES_BASE_URL`, and names the field that replaced it, so a deployment that hasn't moved to the file doesn't run on the defaults.
+
 ### Signing in locally
 
-To sign in on your own machine, [register a GitHub OAuth app](https://github.com/settings/applications/new) with `http://localhost:8080` as its homepage URL and `http://localhost:8080/auth/github/callback` as its callback URL. Generate a client secret on the app's page, then start the server with the app's credentials:
+To sign in on your own machine, [register a GitHub OAuth app](https://github.com/settings/applications/new) with `http://localhost:8080` as its homepage URL and `http://localhost:8080/auth/github/callback` as its callback URL. Generate a client secret on the app's page, then start the server with the app's client ID in a configuration file and its secret in the environment:
 
 ```sh
-export MADGRADES_GITHUB_CLIENT_ID=<the app's client ID>
+echo 'github_app { client_id: "<the client ID>" }' > local.textproto
+export MADGRADES_CONFIG=local.textproto
 export MADGRADES_GITHUB_CLIENT_SECRET=<the app's client secret>
 export MADGRADES_COOKIE_KEY="$(openssl rand -base64 64 | tr -d '\n')"
 cargo run
@@ -62,7 +73,7 @@ The API's docs are at [localhost:8080/docs](http://localhost:8080/docs), generat
 
 ## Commands
 
-Without a command, or with `serve`, the binary runs the server. Its other commands work on the `api.sqlite` that `MADGRADES_API_DB` names, with the same variables as the server, and can run while it's serving. `cargo run -- help` lists them.
+Without a command, or with `serve`, the binary runs the server. Its other commands work on the `api.sqlite` that `api_db_path` names, with the same configuration file and variables as the server, and can run while it's serving. `cargo run -- help` lists them.
 
 ### The site key
 
@@ -104,7 +115,7 @@ Then import them:
 cargo run -- import-v1 --users users.csv --identities identities.csv
 ```
 
-It backs `api.sqlite` up first if `MADGRADES_BACKUP_DIR` is set, imports everything in one transaction, and prints what it did. Each user with a `github` identity becomes the account for that GitHub user, and their v1 token keeps working, stored as its hash like any other. Users without a GitHub identity are skipped. Running it again updates the accounts rather than duplicating them, takes a token changed on v1 since, and never replaces a token made on v2 or the name and email of someone who has signed in to v2.
+It backs `api.sqlite` up first if the configuration has `backups`, imports everything in one transaction, and prints what it did. Each user with a `github` identity becomes the account for that GitHub user, and their v1 token keeps working, stored as its hash like any other. Users without a GitHub identity are skipped. Running it again updates the accounts rather than duplicating them, takes a token changed on v1 since, and never replaces a token made on v2 or the name and email of someone who has signed in to v2.
 
 The exports have v1's tokens and people's emails in plain text, so delete them after the import.
 
@@ -139,7 +150,7 @@ It makes the database at `target/sqlx/dev.sqlite` and runs `cargo sqlx prepare -
 
 The `.proto` files in `proto/` define the API, and their comments are its reference, so every message, field and method needs one, in Markdown, and every method's comment has an example request and response. Follow the [AIPs](https://aip.dev): resources have a `name`, methods are the standard Get and List or custom methods, and each has a `google.api.http` GET mapping. Each service has a module in `src/services/` that implements the trait tonic generates for it, and `src/services.rs` routes it. A method parses its request first, its names with `services::names` and a List's or search's fields with `ListRequest::parse` or `SearchRequest::parse`, and then answers through `services::respond`, which reads the current course data, caches the response by the data's version, and returns `UNAVAILABLE` before there's any. Errors from the data become gRPC codes in `services::status`. The services' tests call them over gRPC against the fixture with `services::testing::Server`, and the matrix in `src/services.rs` checks every method's authorization.
 
-The server's Rust types, its gRPC services and its docs pages are generated from `proto/descriptor.binpb`, a descriptor set built from the `.proto` files and their imports with their comments, so the build needs neither buf nor protoc. Reflection serves it too. After changing a `.proto` file, rebuild it from `proto/` and commit it with the change:
+The server's Rust types, its gRPC services, its configuration's types and its docs pages are generated from `proto/descriptor.binpb`, a descriptor set built from the `.proto` files and their imports with their comments, so the build needs neither buf nor protoc. Reflection serves it too, without the configuration's package, `madgrades.config.v1`, which `build.rs` leaves out of the API's copy, as the docs do. After changing a `.proto` file, rebuild it from `proto/` and commit it with the change:
 
 ```sh
 buf build -o descriptor.binpb

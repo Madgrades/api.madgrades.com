@@ -12,9 +12,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM gcr.io/distroless/cc-debian13:nonroot
 COPY --from=build /madgrades-api /usr/local/bin/madgrades-api
 COPY --from=build --chown=nonroot:nonroot /data /data
-ENV MADGRADES_ADDR=0.0.0.0:8080
-ENV MADGRADES_API_DB=/data/api.sqlite
-ENV MADGRADES_DATA_DIR=/data
+COPY config/docker.textproto /etc/madgrades/config.textproto
+ENV MADGRADES_CONFIG=/etc/madgrades/config.textproto
 VOLUME /data
 EXPOSE 8080
 USER nonroot

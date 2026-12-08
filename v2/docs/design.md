@@ -13,7 +13,7 @@ No query joins the two. A request checks its token against `api.sqlite`, then re
 
 ### Updates
 
-The server keeps course-db's releases in its data directory, `MADGRADES_DATA_DIR`, as `course-db/<tag>.sqlite`. When it starts, it serves the newest release there, or downloads the latest if there's none, and then checks course-db's releases every hour, `MADGRADES_UPDATE_INTERVAL`, with a GitHub token for a higher rate limit if `MADGRADES_GITHUB_TOKEN` is set. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned by `VersionService.GetVersion`.
+The server keeps course-db's releases in its data directory, the configuration's `course_data.dir`, as `course-db/<tag>.sqlite`. When it starts, it serves the newest release there, or downloads the latest if there's none, and then checks course-db's releases every hour, or as often as `course_data.update_interval` says, with a GitHub token for a higher rate limit if `MADGRADES_GITHUB_TOKEN` is set. When there's a new one, it downloads it, checks that it opens and has the expected tables, and swaps it in: new requests read the new file, and requests in flight finish on the old one. The release tag is the data's version, returned by `VersionService.GetVersion`.
 
 The server takes calls as soon as it starts, before it has a release, such as while a fresh server downloads its first. Until one opens, every method that reads the data, `GetVersion` included, returns `UNAVAILABLE` with a message to try again in a minute, and the server retries the download every minute. A request that doesn't parse is still `INVALID_ARGUMENT`, since that doesn't depend on the data.
 
@@ -100,6 +100,14 @@ The API's docs are generated from the `.proto` files, so they can't disagree wit
 - Comments are Markdown, as AIP-192 asks, rendered with [pulldown-cmark](https://github.com/pulldown-cmark/pulldown-cmark). An example request and response in a method's comment appears on its page as written.
 
 `api-linter` requires every message, field and method to have a comment, so nothing reaches the docs undocumented.
+
+## Configuration
+
+The server's configuration is a textproto file, a `madgrades.config.v1.Config` message from `v2/proto/madgrades/config/v1/config.proto`, which the `MADGRADES_CONFIG` environment variable names. The server parses it once, when it starts, into one typed configuration: a field the message doesn't have, or a value that isn't valid, stops it with an error that names the field and what it should be. Optional sections are messages, present or absent, such as `backups` with its directory and how many to keep, and the course data's updates are a oneof of an interval or none. Every field has a default for local development, so the server runs with no file at all.
+
+Secrets aren't in the file, so it can be committed and reviewed like code: the GitHub OAuth app's client secret, the cookie key and the GitHub token come from environment variables. Over `https`, the server is in production and refuses to start without sign-in and the cookie key. It also refuses to start while one of the variables the file replaced is set, naming the field that replaced it, rather than run on the defaults.
+
+The configuration's package isn't part of the API: `build.rs` leaves it out of the descriptor set that reflection serves and the docs read.
 
 ## Routing
 

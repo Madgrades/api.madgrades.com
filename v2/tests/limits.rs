@@ -22,7 +22,7 @@ async fn state(trusted_proxy: bool) -> AppState {
     let config = Config {
         api_db: ":memory:".into(),
         trusted_proxy,
-        ..Config::from_vars(|_| None).unwrap()
+        ..Config::default()
     };
     AppState::new(&config).await.unwrap()
 }

@@ -16,7 +16,7 @@ use tower::ServiceExt;
 async fn state() -> AppState {
     let config = Config {
         api_db: ":memory:".into(),
-        ..Config::from_vars(|_| None).unwrap()
+        ..Config::default()
     };
     AppState::new(&config).await.unwrap()
 }

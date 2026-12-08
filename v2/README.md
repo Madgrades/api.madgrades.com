@@ -47,7 +47,7 @@ grpcurl -plaintext localhost:8080 madgrades.v2.VersionService/GetVersion
 
 The other services need an API token, sent as `authorization: Bearer <token>` metadata. The API's docs, at `/docs`, have a `buf curl` example for each method.
 
-The server listens on the address in `MADGRADES_ADDR`, `0.0.0.0:8080` by default, and logs at the level in `RUST_LOG`, `info` by default.
+The image's configuration, [`config/docker.textproto`](config/docker.textproto), listens on `0.0.0.0:8080` and keeps the server's files in `/data`. To change anything else, mount a textproto configuration file, such as [`config/example.textproto`](config/example.textproto), and point `MADGRADES_CONFIG` at it; secrets such as the cookie key stay in environment variables. [CONTRIBUTING.md](CONTRIBUTING.md#configuration) lists the fields and the variables. The server logs at the level in `RUST_LOG`, `info` by default.
 
 ## Contributing
 

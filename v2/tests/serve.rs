@@ -43,7 +43,7 @@ async fn serves_until_shutdown() {
             dir: dir.path().join("backups"),
             kept: 2,
         }),
-        ..Config::from_vars(|_| None).unwrap()
+        ..Config::default()
     };
     let (shutdown, shutdown_received) = oneshot::channel::<()>();
     let server = tokio::spawn(madgrades_api::serve(

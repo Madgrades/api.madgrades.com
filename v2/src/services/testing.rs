@@ -13,7 +13,7 @@ use crate::{AppState, Config, accounts::Token, data::testing::Fixture};
 pub(crate) async fn state() -> (AppState, Fixture) {
     let config = Config {
         api_db: ":memory:".into(),
-        ..Config::from_vars(|_| None).unwrap()
+        ..Config::default()
     };
     let state = AppState::new(&config).await.unwrap();
     let fixture = Fixture::new().await;

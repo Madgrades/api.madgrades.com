@@ -20,8 +20,9 @@ use madgrades_api::{
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::EnvFilter;
 
-/// The Madgrades API's server. It's configured with `MADGRADES_*`
-/// environment variables.
+/// The Madgrades API's server. It's configured with the textproto file
+/// `MADGRADES_CONFIG` names, and secrets in `MADGRADES_*` environment
+/// variables.
 #[derive(Debug, Parser)]
 #[command(version)]
 struct Cli {

@@ -86,7 +86,7 @@ mod tests {
     async fn is_unavailable_before_the_data_is() {
         let config = crate::Config {
             api_db: ":memory:".into(),
-            ..crate::Config::from_vars(|_| None).unwrap()
+            ..crate::Config::default()
         };
         let service = VersionService {
             state: AppState::new(&config).await.unwrap(),

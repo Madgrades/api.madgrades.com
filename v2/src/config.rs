@@ -1,47 +1,35 @@
-//! The server's configuration, read from environment variables.
+//! The server's configuration: a textproto file of `madgrades.config.v1.Config`
+//! (`proto/madgrades/config/v1/config.proto`), which `MADGRADES_CONFIG` names,
+//! and the secrets, which come from environment variables and never from the
+//! file.
 
-use std::{env, error::Error, fmt, net::SocketAddr, path::PathBuf, time::Duration};
+#[cfg(test)]
+mod tests;
+
+use std::{
+    env, ffi::OsString, fmt, fs, io, net::SocketAddr, path::PathBuf, sync::LazyLock, time::Duration,
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use oauth2::url::Url;
+use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, text_format};
 
-/// The variable with the address to listen on, `0.0.0.0:8080` by default.
-pub const ADDR: &str = "MADGRADES_ADDR";
+use crate::proto::{
+    FULL_DESCRIPTOR_SET,
+    madgrades::config::v1::{self as file, course_data::Updates as FileUpdates},
+};
 
-/// The variable with the directory the server keeps course-db's releases in,
-/// in its `course-db/` folder, `data` by default.
-pub const DATA_DIR: &str = "MADGRADES_DATA_DIR";
-
-/// The variable with how many seconds apart the server checks for a new
-/// course-db release, 3600 by default. 0 turns the checks off once the server
-/// has a release.
-pub const UPDATE_INTERVAL: &str = "MADGRADES_UPDATE_INTERVAL";
+/// The variable with the path to the configuration file. Without it, the
+/// server runs with the defaults for local development.
+pub const CONFIG: &str = "MADGRADES_CONFIG";
 
 /// The variable with a GitHub token the server checks course-db's releases
 /// with, which raises GitHub's rate limit. Without it, the server checks
 /// without one.
 pub const GITHUB_TOKEN: &str = "MADGRADES_GITHUB_TOKEN";
 
-/// The variable with the path to `api.sqlite`, `api.sqlite` by default.
-pub const API_DB: &str = "MADGRADES_API_DB";
-
-/// The variable with the directory to back `api.sqlite` up to. Without it,
-/// there are no backups.
-pub const BACKUP_DIR: &str = "MADGRADES_BACKUP_DIR";
-
-/// The variable with the number of backups to keep, 7 by default.
-pub const BACKUPS_KEPT: &str = "MADGRADES_BACKUPS_KEPT";
-
-/// The variable with the URL people reach the server at,
-/// `http://localhost:8080` by default. GitHub sends people back to it after
-/// they sign in.
-pub const BASE_URL: &str = "MADGRADES_BASE_URL";
-
-/// The variable with the GitHub OAuth app's client ID. Without it and
-/// [`GITHUB_CLIENT_SECRET`], sign-in is off.
-pub const GITHUB_CLIENT_ID: &str = "MADGRADES_GITHUB_CLIENT_ID";
-
-/// The variable with the GitHub OAuth app's client secret.
+/// The variable with the GitHub OAuth app's client secret, required when the
+/// file has `github_app`.
 pub const GITHUB_CLIENT_SECRET: &str = "MADGRADES_GITHUB_CLIENT_SECRET";
 
 /// The variable with the key that signs and encrypts cookies: at least 64
@@ -49,15 +37,66 @@ pub const GITHUB_CLIENT_SECRET: &str = "MADGRADES_GITHUB_CLIENT_SECRET";
 /// sessions end when it restarts.
 pub const COOKIE_KEY: &str = "MADGRADES_COOKIE_KEY";
 
-/// The variable that says the server is behind a reverse proxy that appends
-/// the client's address to `X-Forwarded-For`: `true` or `false`, `false` by
-/// default. When it's `true`, the rate limits take a client's address from
-/// that header's last entry rather than the connection's.
-pub const TRUSTED_PROXY: &str = "MADGRADES_TRUSTED_PROXY";
-/// The variable with the URL of the v1 server, such as `http://api-v1:80`,
-/// which `/v1` and v1's assets are forwarded to. Without it, `/v1` isn't
-/// served.
-pub const V1_URL: &str = "MADGRADES_V1_URL";
+/// The variables the server read its configuration from before the file,
+/// and what replaced each. Setting one is an error.
+const RETIRED: [(&str, Replacement); 11] = [
+    ("MADGRADES_ADDR", Replacement::Field("listen_address")),
+    ("MADGRADES_BASE_URL", Replacement::Field("base_uri")),
+    ("MADGRADES_API_DB", Replacement::Field("api_db_path")),
+    ("MADGRADES_BACKUP_DIR", Replacement::Field("backups.dir")),
+    ("MADGRADES_BACKUPS_KEPT", Replacement::Field("backups.kept")),
+    (
+        "MADGRADES_GITHUB_CLIENT_ID",
+        Replacement::Field("github_app.client_id"),
+    ),
+    (
+        "MADGRADES_TRUSTED_PROXY",
+        Replacement::Field("trusted_proxy"),
+    ),
+    ("MADGRADES_V1_URL", Replacement::Field("v1_uri")),
+    ("MADGRADES_DATA_DIR", Replacement::Field("course_data.dir")),
+    (
+        "MADGRADES_UPDATE_INTERVAL",
+        Replacement::Field("course_data.update_interval or course_data.no_updates"),
+    ),
+    ("MADGRADES_DATA_VERSION", Replacement::ReleaseTag),
+];
+
+/// What replaced a removed variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replacement {
+    /// A field of the configuration file, by its path.
+    Field(&'static str),
+    /// Nothing: the data's version is the course-db release's tag.
+    ReleaseTag,
+}
+
+impl fmt::Display for Replacement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Field(field) => write!(
+                f,
+                "it moved to {field} in the configuration file {CONFIG} names, so set that and unset the variable"
+            ),
+            Self::ReleaseTag => f.write_str(
+                "the data's version is the course-db release's tag, so unset the variable",
+            ),
+        }
+    }
+}
+
+/// The address the server listens on by default.
+const DEFAULT_ADDR: SocketAddr =
+    SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED), 8080);
+
+/// The URL people reach the server at by default.
+const DEFAULT_BASE_URL: &str = "http://localhost:8080";
+
+/// How often the server checks for a new course-db release by default.
+const DEFAULT_UPDATE_INTERVAL: Duration = Duration::from_secs(3600);
+
+/// How many backups the server keeps by default.
+const DEFAULT_BACKUPS_KEPT: usize = 7;
 
 /// The server's configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,81 +207,117 @@ impl fmt::Debug for Secret {
     }
 }
 
+/// The defaults for local development: what the server runs with when there's
+/// no configuration file and none of the secrets' variables are set.
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            addr: DEFAULT_ADDR,
+            updates: Updates {
+                data_dir: "data".into(),
+                interval: Some(DEFAULT_UPDATE_INTERVAL),
+                github_token: None,
+            },
+            api_db: "api.sqlite".into(),
+            backups: None,
+            base_url: url(DEFAULT_BASE_URL),
+            github: None,
+            cookie_key: None,
+            trusted_proxy: false,
+            v1_url: None,
+        }
+    }
+}
+
+/// The `madgrades.config.v1.Config` message, read once from the embedded
+/// descriptor set.
+#[expect(
+    clippy::expect_used,
+    reason = "the descriptor set is built into the binary, and the config tests parse it"
+)]
+static CONFIG_MESSAGE: LazyLock<MessageDescriptor> = LazyLock::new(|| {
+    DescriptorPool::decode(FULL_DESCRIPTOR_SET)
+        .expect("the embedded descriptor set decodes")
+        .get_message_by_name("madgrades.config.v1.Config")
+        .expect("the embedded descriptor set has madgrades.config.v1.Config")
+});
+
 impl Config {
-    /// Reads the configuration from the process's environment variables.
+    /// Reads the configuration from the file `MADGRADES_CONFIG` names, or the
+    /// defaults without it, and the secrets from the process's environment.
     ///
     /// # Errors
     ///
-    /// Returns an error if a variable is set to a value that isn't valid.
+    /// Returns an error if the file can't be read or isn't valid, or a
+    /// variable is set to a value that isn't valid.
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_vars(|name| env::var(name).ok())
+        let textproto = if let Some(path) = env::var_os(CONFIG) {
+            read(path)?
+        } else {
+            tracing::info!("{CONFIG} isn't set, so the server runs with the local defaults");
+            String::new()
+        };
+        Self::parse(&textproto, |name| env::var(name).ok())
     }
 
-    /// Reads the configuration from `var`, which returns a variable's value by
-    /// its name, or `None` if it isn't set.
+    /// Parses the configuration from `textproto`, the configuration file's
+    /// contents, and the secrets from `var`, which returns a variable's value by
+    /// its name, or `None` if it isn't set. An empty file is the defaults.
     ///
     /// # Errors
     ///
-    /// Returns an error if a variable is set to a value that isn't valid.
-    pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
-        let addr = match var(ADDR) {
-            Some(value) => value.parse().map_err(|_| ConfigError {
-                name: ADDR,
+    /// Returns an error if `textproto` isn't a valid configuration, or a
+    /// variable is set to a value that isn't valid.
+    pub fn parse(
+        textproto: &str,
+        var: impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, ConfigError> {
+        // A deployment that still sets a removed variable would otherwise run
+        // on the defaults, such as plain HTTP without sign-in.
+        if let Some(&(name, replacement)) = RETIRED.iter().find(|(name, _)| var(name).is_some()) {
+            return Err(ConfigError::Retired { name, replacement });
+        }
+        let message = DynamicMessage::parse_text_format(CONFIG_MESSAGE.clone(), textproto)
+            .map_err(ConfigError::Syntax)?;
+        // The dynamic message was parsed against this message's descriptor, so
+        // it always decodes; an error here would be a bug in prost-reflect.
+        let file: file::Config = message.transcode_to().map_err(ConfigError::Decode)?;
+        Self::from_file(file, &var)
+    }
+
+    /// The configuration from the parsed file and the secrets from `var`.
+    fn from_file(
+        file: file::Config,
+        var: &impl Fn(&str) -> Option<String>,
+    ) -> Result<Self, ConfigError> {
+        let defaults = Self::default();
+        let addr = match file.listen_address {
+            Some(value) => value.parse().map_err(|_| ConfigError::Invalid {
+                name: "listen_address",
                 value: Value::Shown(value),
                 expected: "a socket address such as 0.0.0.0:8080",
             })?,
-            None => SocketAddr::from(([0, 0, 0, 0], 8080)),
+            None => defaults.addr,
         };
-        let updates = updates(&var)?;
-        let api_db = PathBuf::from(var(API_DB).unwrap_or_else(|| "api.sqlite".to_owned()));
-        let kept = match var(BACKUPS_KEPT) {
-            Some(value) => match value.parse() {
-                Ok(kept) if kept > 0 => kept,
-                _ => {
-                    return Err(ConfigError {
-                        name: BACKUPS_KEPT,
-                        value: Value::Shown(value),
-                        expected: "a positive number",
-                    });
-                }
-            },
-            None => 7,
-        };
-        let backups = var(BACKUP_DIR).map(|dir| Backups {
-            dir: dir.into(),
-            kept,
-        });
-        let base_url = match var(BASE_URL) {
+        let base_url = match file.base_uri {
             Some(value) => http_url(
-                BASE_URL,
+                "base_uri",
                 value,
                 "an http or https URL such as https://api.madgrades.com",
             )?,
-            None => url("http://localhost:8080"),
+            None => defaults.base_url,
         };
-        let github = match (var(GITHUB_CLIENT_ID), var(GITHUB_CLIENT_SECRET)) {
-            (Some(id), Some(secret)) => Some(GitHub::new(id, Secret::new(secret))),
-            (None, None) => None,
-            (Some(_), None) => {
-                return Err(ConfigError {
-                    name: GITHUB_CLIENT_SECRET,
-                    value: Value::Unset,
-                    expected: "set, since MADGRADES_GITHUB_CLIENT_ID is",
-                });
-            }
-            (None, Some(_)) => {
-                return Err(ConfigError {
-                    name: GITHUB_CLIENT_ID,
-                    value: Value::Unset,
-                    expected: "set, since MADGRADES_GITHUB_CLIENT_SECRET is",
-                });
-            }
+        let api_db = match file.api_db_path {
+            Some(value) => path("api_db_path", value)?,
+            None => defaults.api_db,
         };
+        let backups = file.backups.map(backups).transpose()?;
+        let github = github(file.github_app, var)?;
         let cookie_key = match var(COOKIE_KEY) {
             Some(value) => match STANDARD.decode(value.trim()) {
                 Ok(key) if key.len() >= 64 => Some(Secret::new(key)),
                 _ => {
-                    return Err(ConfigError {
+                    return Err(ConfigError::Invalid {
                         name: COOKIE_KEY,
                         value: Value::Hidden,
                         expected: "at least 64 bytes in base64, such as from `openssl rand -base64 64`",
@@ -251,28 +326,29 @@ impl Config {
             },
             None => None,
         };
-        let trusted_proxy = parse_bool(TRUSTED_PROXY, var(TRUSTED_PROXY))?;
-        let v1_url = var(V1_URL)
+        let v1_url = file
+            .v1_uri
             .map(|value| {
                 http_url(
-                    V1_URL,
+                    "v1_uri",
                     value,
                     "an http or https URL such as http://api-v1:80",
                 )
             })
             .transpose()?;
+        let updates = updates(file.course_data.unwrap_or_default(), defaults.updates, var)?;
         // Over HTTPS, the server is in production, where starting without
         // sign-in or with sessions that end on restart is a mistake.
         if base_url.scheme() == "https" {
             let required = [
-                (GITHUB_CLIENT_ID, github.is_some()),
+                ("github_app", github.is_some()),
                 (COOKIE_KEY, cookie_key.is_some()),
             ];
             if let Some((name, _)) = required.into_iter().find(|(_, set)| !set) {
-                return Err(ConfigError {
+                return Err(ConfigError::Invalid {
                     name,
                     value: Value::Unset,
-                    expected: "set, since MADGRADES_BASE_URL is https",
+                    expected: "set, since base_uri is https",
                 });
             }
         }
@@ -284,30 +360,103 @@ impl Config {
             base_url,
             github,
             cookie_key,
-            trusted_proxy,
+            trusted_proxy: file.trusted_proxy,
             v1_url,
         })
     }
 }
 
-/// How the server gets and updates the course data, from `var`.
-fn updates(var: &impl Fn(&str) -> Option<String>) -> Result<Updates, ConfigError> {
-    let interval = match var(UPDATE_INTERVAL) {
-        Some(value) => match value.parse() {
-            Ok(0) => None,
-            Ok(seconds) => Some(Duration::from_secs(seconds)),
-            Err(_) => {
-                return Err(ConfigError {
-                    name: UPDATE_INTERVAL,
-                    value: Value::Shown(value),
-                    expected: "a whole number of seconds",
+/// Reads the configuration file at `path`.
+fn read(path: OsString) -> Result<String, ConfigError> {
+    let path = PathBuf::from(path);
+    tracing::info!(path = %path.display(), "reading the configuration");
+    fs::read_to_string(&path).map_err(|source| ConfigError::Read { path, source })
+}
+
+/// The backups from the file's `backups`.
+fn backups(backups: file::Backups) -> Result<Backups, ConfigError> {
+    let kept = match backups.kept {
+        Some(kept) => match usize::try_from(kept) {
+            Ok(kept) if kept > 0 => kept,
+            _ => {
+                return Err(ConfigError::Invalid {
+                    name: "backups.kept",
+                    value: Value::Shown(kept.to_string()),
+                    expected: "a positive number",
                 });
             }
         },
-        None => Some(Duration::from_secs(3600)),
+        None => DEFAULT_BACKUPS_KEPT,
+    };
+    Ok(Backups {
+        dir: path("backups.dir", backups.dir)?,
+        kept,
+    })
+}
+
+/// The GitHub app from the file's `github_app` and its secret from `var`.
+/// Each needs the other.
+fn github(
+    app: Option<file::GitHubApp>,
+    var: &impl Fn(&str) -> Option<String>,
+) -> Result<Option<GitHub>, ConfigError> {
+    match (app, var(GITHUB_CLIENT_SECRET)) {
+        (Some(app), Some(secret)) => {
+            if app.client_id.is_empty() {
+                return Err(ConfigError::Invalid {
+                    name: "github_app.client_id",
+                    value: Value::Shown(app.client_id),
+                    expected: "the GitHub OAuth app's client ID",
+                });
+            }
+            Ok(Some(GitHub::new(app.client_id, Secret::new(secret))))
+        }
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(ConfigError::Invalid {
+            name: GITHUB_CLIENT_SECRET,
+            value: Value::Unset,
+            expected: "set, since github_app is",
+        }),
+        (None, Some(_)) => Err(ConfigError::Invalid {
+            name: "github_app",
+            value: Value::Unset,
+            expected: "set, since MADGRADES_GITHUB_CLIENT_SECRET is",
+        }),
+    }
+}
+
+/// How the server gets and updates the course data, from the file's
+/// `course_data`, with `defaults` for what it leaves out, and the GitHub token
+/// from `var`.
+fn updates(
+    course_data: file::CourseData,
+    defaults: Updates,
+    var: &impl Fn(&str) -> Option<String>,
+) -> Result<Updates, ConfigError> {
+    let data_dir = match course_data.dir {
+        Some(dir) => path("course_data.dir", dir)?,
+        None => defaults.data_dir,
+    };
+    let interval = match course_data.updates {
+        Some(FileUpdates::UpdateInterval(interval)) => match Duration::try_from(interval) {
+            Ok(interval) if !interval.is_zero() => Some(interval),
+            _ => {
+                return Err(ConfigError::Invalid {
+                    name: "course_data.update_interval",
+                    value: Value::Shown(format!(
+                        "{{ seconds: {} nanos: {} }}",
+                        interval.seconds, interval.nanos
+                    )),
+                    expected: "a positive duration such as { seconds: 3600 }, \
+                                   or no_updates {} to stop checking",
+                });
+            }
+        },
+        Some(FileUpdates::NoUpdates(())) => None,
+        None => defaults.interval,
     };
     Ok(Updates {
-        data_dir: PathBuf::from(var(DATA_DIR).unwrap_or_else(|| "data".to_owned())),
+        data_dir,
         interval,
         github_token: var(GITHUB_TOKEN)
             .filter(|token| !token.is_empty())
@@ -315,25 +464,25 @@ fn updates(var: &impl Fn(&str) -> Option<String>) -> Result<Updates, ConfigError
     })
 }
 
-/// A `true` or `false` variable's value, `false` if it isn't set.
-fn parse_bool(name: &'static str, value: Option<String>) -> Result<bool, ConfigError> {
-    match value.as_deref() {
-        None | Some("false") => Ok(false),
-        Some("true") => Ok(true),
-        Some(_) => Err(ConfigError {
+/// Parses `value`, the value of the field `name`, as a path, which can't be
+/// empty.
+fn path(name: &'static str, value: String) -> Result<PathBuf, ConfigError> {
+    if value.is_empty() {
+        return Err(ConfigError::Invalid {
             name,
-            value: Value::Shown(value.unwrap_or_default()),
-            expected: "true or false",
-        }),
+            value: Value::Shown(value),
+            expected: "a path",
+        });
     }
+    Ok(value.into())
 }
 
-/// Parses `value`, the value of the variable `name`, as an http or https URL
+/// Parses `value`, the value of the field `name`, as an http or https URL
 /// with a host, or returns an error saying it should be `expected`.
 fn http_url(name: &'static str, value: String, expected: &'static str) -> Result<Url, ConfigError> {
     match Url::parse(&value) {
         Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => Ok(url),
-        _ => Err(ConfigError {
+        _ => Err(ConfigError::Invalid {
             name,
             value: Value::Shown(value),
             expected,
@@ -341,248 +490,61 @@ fn http_url(name: &'static str, value: String, expected: &'static str) -> Result
     }
 }
 
-/// An environment variable with a value that isn't valid.
-#[derive(Debug, PartialEq, Eq)]
-pub struct ConfigError {
-    name: &'static str,
-    value: Value,
-    expected: &'static str,
+/// A configuration the server can't run with.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    /// The configuration file can't be read.
+    #[error("couldn't read the configuration file {}: {source}", path.display())]
+    Read {
+        /// The file's path, from `MADGRADES_CONFIG`.
+        path: PathBuf,
+        /// Why it can't be read.
+        source: io::Error,
+    },
+    /// The configuration file isn't textproto, or has a field
+    /// `madgrades.config.v1.Config` doesn't.
+    #[error("the configuration file isn't a valid madgrades.config.v1.Config: {0}")]
+    Syntax(text_format::ParseError),
+    /// The parsed file doesn't decode as the generated message.
+    #[error("the configuration file isn't a valid madgrades.config.v1.Config: {0}")]
+    Decode(prost::DecodeError),
+    /// A variable the server no longer reads is set.
+    #[error("{name} is set, but the server no longer reads it: {replacement}")]
+    Retired {
+        /// The variable's name.
+        name: &'static str,
+        /// What replaced it.
+        replacement: Replacement,
+    },
+    /// A field or variable has a value that isn't valid.
+    #[error("{}", invalid(name, value, expected))]
+    Invalid {
+        /// The field's path in the file, such as `backups.kept`, or the
+        /// variable's name.
+        name: &'static str,
+        /// Its value.
+        value: Value,
+        /// What it should be.
+        expected: &'static str,
+    },
 }
 
-/// The value of a variable in a [`ConfigError`].
+/// The value of a field or variable in a [`ConfigError`].
 #[derive(Debug, PartialEq, Eq)]
-enum Value {
+pub enum Value {
+    /// A value the error repeats.
     Shown(String),
     /// A secret, which the error doesn't repeat.
     Hidden,
+    /// No value.
     Unset,
 }
 
-impl fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let name = self.name;
-        let expected = self.expected;
-        match &self.value {
-            Value::Shown(value) => write!(f, "{name} is {value:?}, but should be {expected}"),
-            Value::Hidden => write!(f, "{name} isn't valid: it should be {expected}"),
-            Value::Unset => write!(f, "{name} isn't set, but should be {expected}"),
-        }
-    }
-}
-
-impl Error for ConfigError {}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-
-    use super::*;
-
-    fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
-        let vars: HashMap<_, _> = vars.iter().copied().collect();
-        Config::from_vars(|name| vars.get(name).map(|&value| value.to_owned()))
-    }
-
-    fn error(vars: &[(&str, &str)]) -> String {
-        config(vars).unwrap_err().to_string()
-    }
-
-    #[test]
-    fn defaults() {
-        assert_eq!(
-            config(&[]),
-            Ok(Config {
-                addr: "0.0.0.0:8080".parse().unwrap(),
-                updates: Updates {
-                    data_dir: "data".into(),
-                    interval: Some(Duration::from_secs(3600)),
-                    github_token: None,
-                },
-                api_db: "api.sqlite".into(),
-                backups: None,
-                base_url: Url::parse("http://localhost:8080").unwrap(),
-                github: None,
-                cookie_key: None,
-                trusted_proxy: false,
-                v1_url: None,
-            })
-        );
-    }
-
-    #[test]
-    fn reads_variables() {
-        let key = [7; 64];
-        let config = config(&[
-            (ADDR, "127.0.0.1:3000"),
-            (DATA_DIR, "/var/lib/madgrades"),
-            (UPDATE_INTERVAL, "60"),
-            (GITHUB_TOKEN, "github-token"),
-            (API_DB, "/var/lib/madgrades/api.sqlite"),
-            (BACKUP_DIR, "/var/backups/madgrades"),
-            (BACKUPS_KEPT, "3"),
-            (BASE_URL, "https://api.madgrades.com"),
-            (GITHUB_CLIENT_ID, "client-id"),
-            (GITHUB_CLIENT_SECRET, "client-secret"),
-            (COOKIE_KEY, &STANDARD.encode(key)),
-            (TRUSTED_PROXY, "true"),
-            (V1_URL, "http://api-v1:80"),
-        ])
-        .unwrap();
-        assert_eq!(
-            config,
-            Config {
-                addr: "127.0.0.1:3000".parse().unwrap(),
-                updates: Updates {
-                    data_dir: "/var/lib/madgrades".into(),
-                    interval: Some(Duration::from_secs(60)),
-                    github_token: Some(Secret::new("github-token")),
-                },
-                api_db: "/var/lib/madgrades/api.sqlite".into(),
-                backups: Some(Backups {
-                    dir: "/var/backups/madgrades".into(),
-                    kept: 3,
-                }),
-                base_url: Url::parse("https://api.madgrades.com").unwrap(),
-                github: Some(GitHub::new(
-                    "client-id".to_owned(),
-                    Secret::new("client-secret")
-                )),
-                cookie_key: Some(Secret::new(key)),
-                trusted_proxy: true,
-                v1_url: Some(Url::parse("http://api-v1:80").unwrap()),
-            }
-        );
-    }
-
-    #[test]
-    fn debug_hides_secrets() {
-        let config = config(&[
-            (GITHUB_CLIENT_ID, "client-id"),
-            (GITHUB_CLIENT_SECRET, "client-secret"),
-            (GITHUB_TOKEN, "github-token"),
-        ])
-        .unwrap();
-        let debug = format!("{config:?}");
-        assert!(debug.contains("client-id"), "{debug}");
-        assert!(!debug.contains("client-secret"), "{debug}");
-        assert!(!debug.contains("github-token"), "{debug}");
-    }
-
-    #[test]
-    fn rejects_invalid_addr() {
-        assert_eq!(
-            error(&[(ADDR, "localhost")]),
-            "MADGRADES_ADDR is \"localhost\", but should be a socket address such as 0.0.0.0:8080"
-        );
-    }
-
-    #[test]
-    fn reads_update_interval() {
-        let off = config(&[(UPDATE_INTERVAL, "0"), (GITHUB_TOKEN, "")]).unwrap();
-        assert_eq!(off.updates.interval, None);
-        assert_eq!(off.updates.github_token, None);
-        for interval in ["1h", "-1"] {
-            assert_eq!(
-                error(&[(UPDATE_INTERVAL, interval)]),
-                format!(
-                    "MADGRADES_UPDATE_INTERVAL is {interval:?}, but should be a whole number of seconds"
-                )
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_invalid_backups_kept() {
-        for kept in ["0", "-1", "many"] {
-            assert_eq!(
-                error(&[(BACKUPS_KEPT, kept)]),
-                format!("MADGRADES_BACKUPS_KEPT is {kept:?}, but should be a positive number")
-            );
-        }
-    }
-
-    #[test]
-    fn requires_sign_in_and_a_cookie_key_over_https() {
-        let key = STANDARD.encode([7; 64]);
-        let github = [
-            (GITHUB_CLIENT_ID, "client-id"),
-            (GITHUB_CLIENT_SECRET, "client-secret"),
-        ];
-        let https = (BASE_URL, "https://api.madgrades.com");
-
-        assert_eq!(
-            error(&[https, (COOKIE_KEY, &key)]),
-            "MADGRADES_GITHUB_CLIENT_ID isn't set, but should be set, since \
-             MADGRADES_BASE_URL is https"
-        );
-        assert_eq!(
-            error(&[https, github[0], github[1]]),
-            "MADGRADES_COOKIE_KEY isn't set, but should be set, since MADGRADES_BASE_URL is https"
-        );
-        let production = config(&[https, github[0], github[1], (COOKIE_KEY, &key)]).unwrap();
-        assert!(production.github.is_some() && production.cookie_key.is_some());
-
-        // Over HTTP, as on localhost, both are optional.
-        let local = config(&[(BASE_URL, "http://localhost:3000")]).unwrap();
-        assert!(local.github.is_none() && local.cookie_key.is_none());
-    }
-
-    #[test]
-    fn rejects_invalid_base_url() {
-        for url in [
-            "api.madgrades.com",
-            "ftp://api.madgrades.com",
-            "mailto:a@b.c",
-        ] {
-            assert!(
-                error(&[(BASE_URL, url)]).starts_with("MADGRADES_BASE_URL is "),
-                "{url}"
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_invalid_v1_url() {
-        for url in ["api-v1:80", "ftp://api-v1"] {
-            assert!(
-                error(&[(V1_URL, url)]).starts_with("MADGRADES_V1_URL is "),
-                "{url}"
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_half_a_github_app() {
-        assert_eq!(
-            error(&[(GITHUB_CLIENT_ID, "client-id")]),
-            "MADGRADES_GITHUB_CLIENT_SECRET isn't set, but should be set, since \
-             MADGRADES_GITHUB_CLIENT_ID is"
-        );
-        assert_eq!(
-            error(&[(GITHUB_CLIENT_SECRET, "client-secret")]),
-            "MADGRADES_GITHUB_CLIENT_ID isn't set, but should be set, since \
-             MADGRADES_GITHUB_CLIENT_SECRET is"
-        );
-    }
-
-    #[test]
-    fn rejects_invalid_cookie_key_without_showing_it() {
-        for key in ["not base64!", &STANDARD.encode([1; 32])] {
-            let error = error(&[(COOKIE_KEY, key)]);
-            assert!(
-                error.starts_with("MADGRADES_COOKIE_KEY isn't valid"),
-                "{error}"
-            );
-            assert!(!error.contains(key), "{error}");
-        }
-    }
-
-    #[test]
-    fn reads_trusted_proxy() {
-        assert!(!config(&[(TRUSTED_PROXY, "false")]).unwrap().trusted_proxy);
-        assert_eq!(
-            error(&[(TRUSTED_PROXY, "yes")]),
-            "MADGRADES_TRUSTED_PROXY is \"yes\", but should be true or false"
-        );
+/// The message for [`ConfigError::Invalid`].
+fn invalid(name: &str, value: &Value, expected: &str) -> String {
+    match value {
+        Value::Shown(value) => format!("{name} is {value:?}, but should be {expected}"),
+        Value::Hidden => format!("{name} isn't valid: it should be {expected}"),
+        Value::Unset => format!("{name} isn't set, but should be {expected}"),
     }
 }

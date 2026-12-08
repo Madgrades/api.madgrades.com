@@ -4,6 +4,7 @@
 mod support;
 
 use std::{
+    fs,
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
     process::{Child, Command, Stdio},
@@ -47,6 +48,19 @@ fn connect(server: &mut Child, addr: SocketAddr) -> TcpStream {
     }
 }
 
+/// The binary, configured with a file in `dir` with `textproto`, without the
+/// secrets' variables.
+fn binary(dir: &TempDir, textproto: &str) -> Command {
+    let config = dir.path().join("config.textproto");
+    fs::write(&config, textproto).unwrap();
+    let mut command = Command::new(BINARY);
+    command
+        .env("MADGRADES_CONFIG", config)
+        .env_remove("MADGRADES_GITHUB_CLIENT_SECRET")
+        .env_remove("MADGRADES_COOKIE_KEY");
+    command
+}
+
 #[test]
 fn serves_until_sigterm() {
     let addr = unused_addr();
@@ -54,14 +68,14 @@ fn serves_until_sigterm() {
     let version = tokio::runtime::Runtime::new()
         .unwrap()
         .block_on(support::write_release(dir.path()));
-    let mut server = Command::new(BINARY)
-        .env("MADGRADES_ADDR", addr.to_string())
-        .env("MADGRADES_API_DB", dir.path().join("api.sqlite"))
-        .env("MADGRADES_DATA_DIR", dir.path())
-        .env("MADGRADES_UPDATE_INTERVAL", "0")
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
+    let config = format!(
+        "listen_address: \"{addr}\"\n\
+         api_db_path: {:?}\n\
+         course_data {{ dir: {:?} no_updates {{}} }}\n",
+        dir.path().join("api.sqlite"),
+        dir.path(),
+    );
+    let mut server = binary(&dir, &config).stderr(Stdio::null()).spawn().unwrap();
 
     // It serves the release in its data directory once it's open.
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -88,14 +102,61 @@ fn serves_until_sigterm() {
 
 #[test]
 fn rejects_invalid_config() {
-    let output = Command::new(BINARY)
-        .env("MADGRADES_ADDR", "localhost")
+    let dir = TempDir::new().unwrap();
+    let output = binary(&dir, r#"listen_address: "localhost""#)
         .output()
         .unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(
-        stderr.contains("MADGRADES_ADDR is \"localhost\""),
+        stderr.contains("listen_address is \"localhost\""),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn rejects_unknown_fields() {
+    let dir = TempDir::new().unwrap();
+    let output = binary(&dir, r#"cookie_key: "secret""#).output().unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("field 'cookie_key' not found"), "{stderr}");
+    assert!(!stderr.contains("secret\""), "{stderr}");
+}
+
+#[test]
+fn refuses_to_start_with_a_removed_variable() {
+    let dir = TempDir::new().unwrap();
+    let config = format!(
+        "listen_address: \"{}\"\napi_db_path: {:?}\n",
+        unused_addr(),
+        dir.path().join("api.sqlite"),
+    );
+    let output = binary(&dir, &config)
+        .env("MADGRADES_BASE_URL", "https://api.example.com")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("MADGRADES_BASE_URL is set, but the server no longer reads it")
+            && stderr.contains("it moved to base_uri"),
+        "{stderr}"
+    );
+    assert!(!dir.path().join("api.sqlite").exists());
+}
+
+#[test]
+fn fails_without_its_config_file() {
+    let dir = TempDir::new().unwrap();
+    let output = Command::new(BINARY)
+        .env("MADGRADES_CONFIG", dir.path().join("missing.textproto"))
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.contains("couldn't read the configuration file"),
         "{stderr}"
     );
 }
@@ -103,11 +164,12 @@ fn rejects_invalid_config() {
 #[test]
 fn fails_without_api_db() {
     let dir = TempDir::new().unwrap();
-    let output = Command::new(BINARY)
-        .env("MADGRADES_ADDR", unused_addr().to_string())
-        .env("MADGRADES_API_DB", dir.path().join("missing/api.sqlite"))
-        .output()
-        .unwrap();
+    let config = format!(
+        "listen_address: \"{}\"\napi_db_path: {:?}\n",
+        unused_addr(),
+        dir.path().join("missing/api.sqlite"),
+    );
+    let output = binary(&dir, &config).output().unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
     assert!(stderr.contains("api.sqlite: "), "{stderr}");
@@ -116,20 +178,16 @@ fn fails_without_api_db() {
 #[test]
 fn refuses_to_start_over_https_without_sign_in() {
     let dir = TempDir::new().unwrap();
-    let output = Command::new(BINARY)
-        .env("MADGRADES_ADDR", unused_addr().to_string())
-        .env("MADGRADES_API_DB", dir.path().join("api.sqlite"))
-        .env("MADGRADES_BASE_URL", "https://api.example.com")
-        .env_remove("MADGRADES_GITHUB_CLIENT_ID")
-        .env_remove("MADGRADES_GITHUB_CLIENT_SECRET")
-        .env_remove("MADGRADES_COOKIE_KEY")
-        .output()
-        .unwrap();
+    let config = format!(
+        "listen_address: \"{}\"\n\
+         api_db_path: {:?}\n\
+         base_uri: \"https://api.example.com\"\n",
+        unused_addr(),
+        dir.path().join("api.sqlite"),
+    );
+    let output = binary(&dir, &config).output().unwrap();
     assert!(!output.status.success());
     let stderr = String::from_utf8(output.stderr).unwrap();
-    assert!(
-        stderr.contains("since MADGRADES_BASE_URL is https"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("since base_uri is https"), "{stderr}");
     assert!(!dir.path().join("api.sqlite").exists());
 }
