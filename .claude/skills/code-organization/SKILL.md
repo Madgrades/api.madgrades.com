@@ -127,7 +127,7 @@ generic file names like `helpers.ts`, `utils.ts`, or `common.ts`").
 | `utils.ts` with `formatCents`, `parseAmount` | `domain/money.ts` |
 | `helpers.rs` with etag parsing | `domain/etag.rs` |
 | `common.proto` with every shared message | one file per resource (`money.proto`, `invoice.proto`) |
-| `tests/common/` setup | `tests/support/`, with files named for what they set up |
+| `tests/common/` setup | a `support` module, with files named for what they set up |
 | `lib/` folder of everything | feature folders plus `domain/`, `platform/`, `ui/` |
 | `types.ts` holding every type | each type next to the code that owns it |
 

@@ -1,8 +1,6 @@
 //! Tests the server's binary: its configuration and its shutdown on `SIGTERM`.
 #![cfg(unix)]
 
-mod support;
-
 use std::{
     fs,
     io::{Read, Write},
@@ -67,7 +65,7 @@ fn serves_until_sigterm() {
     let dir = TempDir::new().unwrap();
     let version = tokio::runtime::Runtime::new()
         .unwrap()
-        .block_on(support::write_release(dir.path()));
+        .block_on(crate::support::write_release(dir.path()));
     let config = format!(
         "listen_address: \"{addr}\"\n\
          api_db_path: {:?}\n\

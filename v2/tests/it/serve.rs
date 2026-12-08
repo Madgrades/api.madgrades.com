@@ -2,8 +2,6 @@
 
 use std::time::Duration;
 
-mod support;
-
 use madgrades_api::{
     AppState, Config,
     config::{Backups, Updates},
@@ -30,7 +28,7 @@ async fn serves_until_shutdown() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let dir = TempDir::new().unwrap();
-    let version = support::write_release(dir.path()).await;
+    let version = crate::support::write_release(dir.path()).await;
     let config = Config {
         addr,
         updates: Updates {

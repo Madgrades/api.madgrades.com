@@ -17,7 +17,7 @@ map.
 | `v2/.sqlx/` | sqlx's offline cache of the checked queries. |
 | `v2/xtask/` | Repo tooling, `cargo xtask`: the dev database and the query cache. |
 | `v2/templates/` | The askama templates for the pages and the docs. |
-| `v2/tests/` | Integration tests, one file per behavior, and fixtures. |
+| `v2/tests/` | Integration tests, one crate (`it/main.rs`) with a module per behavior, and fixtures. |
 | `.github/workflows/` | CI for v1 and v2, and the image builds. |
 
 ## System diagram
