@@ -1,0 +1,14 @@
+# proto-file: proto/madgrades/config/v1/config.proto
+# proto-message: madgrades.config.v1.Config
+#
+# The Docker image's configuration, which MADGRADES_CONFIG names in the image:
+# it listens on every interface and keeps its files in the /data volume. Mount
+# your own file and point MADGRADES_CONFIG at it to change anything else;
+# example.textproto has every field.
+
+listen_address: "0.0.0.0:8080"
+api_db_path: "/data/api.sqlite"
+
+course_data {
+  dir: "/data"
+}

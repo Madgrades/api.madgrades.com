@@ -1,0 +1,40 @@
+{% extends "docs/base.html" %}
+
+{% block title %}Reference{% endblock %}
+
+{% block content %}
+<h1>Reference</h1>
+<p>The Madgrades API serves UW–Madison's courses and grades over <a href="https://grpc.io">gRPC</a>, and <a href="https://github.com/grpc/grpc-web">gRPC-Web</a> for browsers, at <code>https://api.madgrades.com</code>. It's defined in Protocol Buffers following the <a href="https://aip.dev">API Improvement Proposals</a>, and errors are gRPC statuses with the canonical code, such as <code>NOT_FOUND</code>, as <a href="https://aip.dev/193">AIP-193</a> describes. The server supports gRPC reflection, so <a href="https://buf.build/docs/reference/cli/buf/curl/"><code>buf curl</code></a> and <code>grpcurl</code> can call it without the <code>.proto</code> files.</p>
+<p>Every call but <code>VersionService</code>'s needs an API token, sent as <code>authorization: Bearer &lt;token&gt;</code> metadata. <a href="/">Sign in</a> to get one.</p>
+
+<h2>Resources</h2>
+<table>
+<thead><tr><th>Resource</th><th>Name</th><th>Description</th></tr></thead>
+<tbody>
+{% for resource in api.resources %}
+<tr>
+<td><a href="/docs/{{ resource.slug }}">{{ resource.name }}</a></td>
+<td>{% for pattern in resource.patterns %}<code>{{ pattern }}</code>{% endfor %}</td>
+<td>{{ resource.description|safe }}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+
+<h2>Services</h2>
+{% for service in api.services %}
+<h3 id="{{ service.name }}">{{ service.name }}</h3>
+{{ service.description|safe }}
+<table>
+<thead><tr><th>Method</th><th>gRPC name</th></tr></thead>
+<tbody>
+{% for method in service.methods %}
+<tr>
+<td>{% if let Some(slug) = method.resource %}<a href="/docs/{{ slug }}#{{ method.name }}">{{ method.name }}</a>{% else %}{{ method.name }}{% endif %}</td>
+<td><code>{{ method.grpc }}</code><br><span class="muted">REST: <code><span class="http">{{ method.http.verb }}</span> {{ method.http.path }}</code></span></td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,265 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/annotations.proto";
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "madgrades/v2/grades.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "InstructorProto";
+option java_package = "com.madgrades.v2";
+
+// Lists and searches instructors, and the grades they gave.
+service InstructorService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Gets an instructor by their ID.
+  //
+  // ```http
+  // GET /v2/instructors/0006043085
+  // ```
+  //
+  // ```json
+  // {
+  //   "name": "instructors/0006043085",
+  //   "displayName": "MARC RENAULT",
+  //   "graded": 6001,
+  //   "gradeReports": 36,
+  //   "gpa": 2.9910848191968005
+  // }
+  // ```
+  rpc GetInstructor(GetInstructorRequest) returns (Instructor) {
+    option (google.api.http) = {get: "/v2/{name=instructors/*}"};
+    option (google.api.method_signature) = "name";
+  }
+
+  // Lists the instructors, by ID unless `order_by` says otherwise.
+  //
+  // ```http
+  // GET /v2/instructors?orderBy=graded%20desc&pageSize=1
+  // ```
+  //
+  // ```json
+  // {
+  //   "instructors": [
+  //     {
+  //       "name": "instructors/0000309711",
+  //       "displayName": "PETER ANDERSON",
+  //       "graded": 27840,
+  //       "gradeReports": 107,
+  //       "gpa": 2.848347701149425
+  //     }
+  //   ],
+  //   "nextPageToken": "CAE",
+  //   "totalSize": 32048
+  // }
+  // ```
+  rpc ListInstructors(ListInstructorsRequest) returns (ListInstructorsResponse) {
+    option (google.api.http) = {get: "/v2/instructors"};
+  }
+
+  // Gets several instructors by their IDs at once, in the order asked for,
+  // such as the instructors of a course offering's sections. It fails if any
+  // of them doesn't exist.
+  //
+  // ```http
+  // GET /v2/instructors:batchGet?names=instructors/0006043085&names=instructors/0006687561
+  // ```
+  //
+  // ```json
+  // {
+  //   "instructors": [
+  //     {"name": "instructors/0006043085", "displayName": "MARC RENAULT", "graded": 6001, "gradeReports": 36, "gpa": 2.9910848191968005},
+  //     {"name": "instructors/0006687561", "displayName": "SANDEEP SILWAL", "graded": 158, "gradeReports": 4, "gpa": 3.2246835443037973}
+  //   ]
+  // }
+  // ```
+  rpc BatchGetInstructors(BatchGetInstructorsRequest) returns (BatchGetInstructorsResponse) {
+    option (google.api.http) = {get: "/v2/instructors:batchGet"};
+  }
+
+  // Searches the instructors by name, best match first. An instructor
+  // matches when every word of the query starts a word of their name, and
+  // among similar matches, instructors who gave more grades rank higher.
+  //
+  // ```http
+  // GET /v2/instructors:search?query=renault
+  // ```
+  //
+  // ```json
+  // {
+  //   "instructors": [
+  //     {
+  //       "name": "instructors/0006043085",
+  //       "displayName": "MARC RENAULT",
+  //       "graded": 6001,
+  //       "gradeReports": 36,
+  //       "gpa": 2.9910848191968005
+  //     }
+  //   ]
+  // }
+  // ```
+  rpc SearchInstructors(SearchInstructorsRequest) returns (SearchInstructorsResponse) {
+    option (google.api.http) = {get: "/v2/instructors:search"};
+  }
+
+  // Gets the grades an instructor gave, in total and in each course offering
+  // they taught.
+  //
+  // ```http
+  // GET /v2/instructors/0006043085/grades
+  // ```
+  //
+  // ```json
+  // {
+  //   "name": "instructors/0006043085/grades",
+  //   "distribution": {"aCount": 1629, "abCount": 991, "bCount": 1438, "bcCount": 788, "cCount": 649, "dCount": 383, "fCount": 123, "sCount": 9, "uCount": 6, "crCount": 179, "nCount": 18, "iCount": 43, "nrCount": 6, "otherCount": 2, "graded": 6001, "gpa": 2.9910848191968005},
+  //   "courseOfferings": [
+  //     {
+  //       "courseOffering": "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/offerings/7959b34b-359c-34a8-8133-a8923aa51e94",
+  //       "term": "terms/1252",
+  //       "distribution": {"aCount": 101, "abCount": 68, "bCount": 95, "bcCount": 56, "cCount": 95, "dCount": 45, "fCount": 4, "iCount": 4, "nrCount": 1, "graded": 464, "gpa": 2.806},
+  //       "sections": [
+  //         {
+  //           "section": "001",
+  //           "instructors": ["instructors/0006043085"],
+  //           "distribution": {"aCount": 41, "abCount": 38, "bCount": 51, "bcCount": 25, "cCount": 45, "dCount": 31, "fCount": 1, "iCount": 1, "nrCount": 1, "graded": 232, "gpa": 2.7306}
+  //         }
+  //       ]
+  //     }
+  //   ]
+  // }
+  // ```
+  rpc GetInstructorGrades(GetInstructorGradesRequest) returns (InstructorGrades) {
+    option (google.api.http) = {get: "/v2/{name=instructors/*/grades}"};
+    option (google.api.method_signature) = "name";
+  }
+}
+
+// Someone who teaches at UW–Madison. Their ID is their employee ID, such as
+// `0006043085`.
+message Instructor {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/Instructor"
+    pattern: "instructors/{instructor}"
+    singular: "instructor"
+    plural: "instructors"
+  };
+
+  // The instructor's resource name, such as `instructors/0006043085`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The instructor's current name, such as `MARC RENAULT`.
+  string display_name = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many A to F grades were given in the sections the instructor taught,
+  // the grades that count toward a GPA.
+  int32 graded = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How many grade reports with grades the instructor is credited with, one
+  // per section number they taught in each course offering.
+  // `graded / grade_reports` is their average class size.
+  int32 grade_reports = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The average of the A to F grades given in the sections the instructor
+  // taught, on UW–Madison's 4-point scale, or unset if none were given.
+  optional double gpa = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The request message for `GetInstructor`.
+message GetInstructorRequest {
+  // The resource name of the instructor to get, such as
+  // `instructors/0006043085`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Instructor"}
+  ];
+}
+
+// The request message for `ListInstructors`.
+message ListInstructorsRequest {
+  // The most instructors to return. The server returns at most 100, and 50 if
+  // this is unset or 0.
+  int32 page_size = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // A `next_page_token` from an earlier `ListInstructors` call, to get the
+  // page after it. All other parameters must match the earlier call's.
+  string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Which instructors to return, in the [AIP-160](https://aip.dev/160) syntax
+  // with restrictions joined by `AND`: equality on `display_name`, and `>=`
+  // on `graded`, at least that many A to F grades in all, and on
+  // `average_graded`, at least that many per grade report on average.
+  // For example, `display_name = "MARC RENAULT"`, or
+  // `graded >= 1000 AND average_graded >= 20` for the explore page.
+  string filter = 3 [(google.api.field_behavior) = OPTIONAL];
+
+  // How to sort the instructors, as a comma-separated list of `name`, `gpa`
+  // and `graded`, each followed by `desc` to sort it descending. For example,
+  // `graded desc`. The default is `name`, by ID.
+  string order_by = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The response message for `ListInstructors`.
+message ListInstructorsResponse {
+  // The page of instructors.
+  repeated Instructor instructors = 1;
+
+  // A token to get the next page with, or empty on the last page.
+  string next_page_token = 2;
+
+  // How many instructors match the filter, across all pages.
+  int32 total_size = 3;
+}
+
+// The request message for `BatchGetInstructors`.
+message BatchGetInstructorsRequest {
+  // The resource names of the instructors to get, such as
+  // `instructors/0006043085`, at most 100.
+  repeated string names = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Instructor"}
+  ];
+}
+
+// The response message for `BatchGetInstructors`.
+message BatchGetInstructorsResponse {
+  // The instructors, in the order of the request's `names`.
+  repeated Instructor instructors = 1;
+}
+
+// The request message for `SearchInstructors`.
+message SearchInstructorsRequest {
+  // The words to search for, such as `renault`.
+  string query = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // The most instructors to return. The server returns at most 100, and 20 if
+  // this is unset or 0.
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // A `next_page_token` from an earlier `SearchInstructors` call, to get the
+  // page after it. All other parameters must match the earlier call's.
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The response message for `SearchInstructors`.
+message SearchInstructorsResponse {
+  // The page of instructors that match the query, best match first.
+  repeated Instructor instructors = 1;
+
+  // A token to get the next page with, or empty on the last page.
+  string next_page_token = 2;
+}
+
+// The request message for `GetInstructorGrades`.
+message GetInstructorGradesRequest {
+  // The resource name of the instructor's grades, such as
+  // `instructors/0006043085/grades`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/InstructorGrades"}
+  ];
+}

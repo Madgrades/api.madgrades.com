@@ -1,0 +1,248 @@
+//! `courses/{course}`: a course across terms.
+
+use sqlx::FromRow;
+
+use super::{
+    GradeTotals, Kind, current_id, legacy_ids,
+    list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, subject, text},
+};
+use crate::data::{Database, Error, Result};
+
+/// A course: its offerings across terms.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Course {
+    /// The course's ID.
+    pub id: String,
+    /// The course's number, such as `300`.
+    pub number: String,
+    /// The codes of the subjects the course is listed under, by abbreviation.
+    pub subjects: Vec<String>,
+    /// The title of the course's latest offering with one.
+    pub title: String,
+    /// The titles of the course's offerings, latest first.
+    pub titles: Vec<String>,
+    /// The IDs this course's ID replaced.
+    pub legacy_ids: Vec<String>,
+    /// The totals of the course's grades.
+    pub grades: GradeTotals,
+}
+
+/// A row of [`SELECT`].
+#[derive(FromRow)]
+struct Row {
+    id: String,
+    number: String,
+    title: String,
+    graded: i64,
+    grade_reports: i64,
+    gpa: Option<f64>,
+}
+
+const SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
+    coalesce(c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
+    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa \
+    FROM courses c LEFT JOIN course_grades g USING (course_id)";
+
+const ORDER: &[(&str, &str)] = &[
+    ("name", "c.course_id"),
+    ("gpa", "g.gpa"),
+    ("graded", "coalesce(g.graded, 0)"),
+];
+
+const FILTERS: &[FilterField] = &[
+    FilterField {
+        name: "number",
+        op: Op::Equals,
+        condition: "c.course_number = ?",
+        parse: text,
+    },
+    FilterField {
+        name: "subjects",
+        op: Op::Has,
+        condition: "c.course_id IN (SELECT co.course_id FROM offerings o \
+            JOIN course_offerings co USING (course_offering_id) WHERE o.subject_code = ?)",
+        parse: subject,
+    },
+    GRADED,
+    AVERAGE_GRADED,
+];
+
+/// The course in `row`, with what it has several of from their own tables.
+async fn with_details(db: &Database, row: Row) -> Result<Course> {
+    let subjects = sqlx::query_scalar!(
+        r#"SELECT s.subject_code AS "subject_code!" FROM course_offerings co
+           JOIN offerings o USING (course_offering_id) JOIN subjects s USING (subject_code)
+           WHERE co.course_id = ?1 GROUP BY s.subject_code ORDER BY s.abbreviation"#,
+        row.id
+    )
+    .fetch_all(db.pool())
+    .await?;
+    let titles = sqlx::query_scalar!(
+        r#"SELECT title AS "title!" FROM course_offerings WHERE course_id = ?1 AND title != ''
+           GROUP BY title ORDER BY max(term_code) DESC, title"#,
+        row.id
+    )
+    .fetch_all(db.pool())
+    .await?;
+    let legacy_ids = legacy_ids(db, Kind::Course, &row.id).await?;
+    Ok(Course {
+        id: row.id,
+        number: row.number,
+        subjects,
+        title: row.title,
+        titles,
+        legacy_ids,
+        grades: GradeTotals {
+            graded: row.graded,
+            grade_reports: row.grade_reports,
+            gpa: row.gpa,
+        },
+    })
+}
+
+/// The current ID of the course with `id`, which may be a legacy ID.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if there's no such course.
+pub(crate) async fn resolve(db: &Database, id: &str) -> Result<String> {
+    let current = current_id(db, Kind::Course, id).await?;
+    let found = sqlx::query_scalar!("SELECT 1 AS x FROM courses WHERE course_id = ?1", current)
+        .fetch_optional(db.pool())
+        .await?;
+    found
+        .map(|_| current)
+        .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
+}
+
+/// Gets the course with `id`, which may be a legacy ID.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if there's no such course.
+pub async fn get(db: &Database, id: &str) -> Result<Course> {
+    let current = resolve(db, id).await?;
+    // [`SELECT`] with the macros' type overrides.
+    let row = sqlx::query_as!(
+        Row,
+        r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
+               coalesce(c.title, '') AS "title!: String", coalesce(g.graded, 0) AS "graded!: i64",
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+           FROM courses c LEFT JOIN course_grades g USING (course_id)
+           WHERE c.course_id = ?1"#,
+        current
+    )
+    .fetch_optional(db.pool())
+    .await?
+    .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))?;
+    with_details(db, row).await
+}
+
+/// Lists courses, by ID unless `request` sorts them by `name` (their ID),
+/// `gpa` or `graded`. They can be filtered by `number`, by `subjects`
+/// they're listed under, and by at least so many `graded` or
+/// `average_graded`, such as `subjects:"subjects/266" AND graded >= 100`.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if `request` isn't valid.
+pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Course>> {
+    let page = Plan::new(request, ORDER, FILTERS, "", "c.course_id")?
+        .page::<Row>(db, SELECT)
+        .await?;
+    let mut items = Vec::with_capacity(page.items.len());
+    for row in page.items {
+        items.push(with_details(db, row).await?);
+    }
+    Ok(Page {
+        items,
+        next_page_token: page.next_page_token,
+        total_size: page.total_size,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+
+    use super::*;
+    use crate::data::testing::database;
+
+    const CS_252: &str = "cac576c6-784e-3f56-8a53-6000c77c9a70";
+    const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
+    const MATH_221_LEGACY: &str = "ba5e501e-ce8d-30f5-afc5-974a94abb3b4";
+
+    #[tokio::test]
+    async fn gets_a_course() {
+        let db = database().await;
+        let course = get(&db, CS_252).await.unwrap();
+        assert_eq!(course.number, "252");
+        assert_eq!(course.title, "Intro to Computer Engineering");
+        assert_eq!(course.titles, ["Intro to Computer Engineering"]);
+        assert_eq!(course.subjects, ["266", "320"]);
+        assert_eq!(course.legacy_ids.len(), 0);
+        assert_eq!(course.grades.graded, 1383);
+    }
+
+    #[tokio::test]
+    async fn gets_a_course_by_a_legacy_id() {
+        let db = database().await;
+        let course = get(&db, MATH_221_LEGACY).await.unwrap();
+        assert_eq!(course.id, MATH_221);
+        assert_eq!(course.legacy_ids, [MATH_221_LEGACY]);
+    }
+
+    #[tokio::test]
+    async fn doesnt_get_a_missing_course() {
+        let db = database().await;
+        let error = get(&db, "nope").await.unwrap_err();
+        assert!(matches!(error, Error::NotFound(m) if m == "courses/nope doesn't exist."));
+    }
+
+    async fn numbers(request: &ListRequest) -> Vec<String> {
+        let db = database().await;
+        let page = list(&db, request).await.unwrap();
+        page.items.into_iter().map(|c| c.number).collect()
+    }
+
+    #[tokio::test]
+    async fn lists_courses() {
+        let all = ListRequest::default();
+        assert_eq!(numbers(&all).await.len(), 10);
+        let math = ListRequest::parse(0, "", "gpa desc", r#"subjects:"subjects/600""#).unwrap();
+        assert_eq!(numbers(&math).await, ["340", "221", "222"]);
+        let cross_listed =
+            ListRequest::parse(0, "", "", r#"subjects:"subjects/320" AND number = "252""#).unwrap();
+        let db = database().await;
+        let page = list(&db, &cross_listed).await.unwrap();
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].subjects, ["266", "320"]);
+        assert_eq!(page.total_size, Some(1));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn lists_courses_with_at_least_so_many_grades() {
+        let request = |filter| ListRequest::parse(0, "", "graded desc", filter).unwrap();
+        // 300 averages 194.4 grades a report, so it's in at 194 and out at 195.
+        expect_that!(
+            numbers(&request("graded >= 1500 AND average_graded >= 194")).await,
+            elements_are![eq("222"), eq("221"), eq("300")]
+        );
+        expect_that!(
+            numbers(&request("graded >= 1500 AND average_graded >= 195")).await,
+            elements_are![eq("222"), eq("221")]
+        );
+        expect_that!(
+            numbers(&request("graded >= 1000")).await,
+            elements_are![
+                eq("222"),
+                eq("221"),
+                eq("300"),
+                eq("340"),
+                eq("400"),
+                eq("252")
+            ]
+        );
+    }
+}

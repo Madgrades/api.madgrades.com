@@ -1,0 +1,19 @@
+# Secrets: local copies only.
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/worktrees/
+
+# Rust
+**/target/

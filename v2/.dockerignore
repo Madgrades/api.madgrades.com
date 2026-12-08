@@ -1,0 +1,12 @@
+*
+!/.cargo/
+!/.sqlx/
+!/Cargo.lock
+!/Cargo.toml
+!/build.rs
+!/config/docker.textproto
+!/proto/descriptor.binpb
+!/src/
+!/migrations/
+!/templates/
+!/xtask/

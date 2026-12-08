@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT source AS \"source: TokenSource\" FROM tokens",
+  "describe": {
+    "columns": [
+      {
+        "name": "source: TokenSource",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tokens",
+            "name": "source"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "b8864156c374e701f354bc96e4bab3c68d462ec91ff246e2cd47f4ce90f5236a"
+}

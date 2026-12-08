@@ -1,0 +1,32 @@
+# proto-file: proto/madgrades/config/v1/config.proto
+# proto-message: madgrades.config.v1.Config
+#
+# An example of the server's configuration, with every field set, as it would
+# be in production behind a reverse proxy. Point MADGRADES_CONFIG at a file like
+# it. Every field is optional; the comments in config.proto give the defaults.
+#
+# Secrets never go in this file. The server reads them from the environment:
+# MADGRADES_GITHUB_CLIENT_SECRET (required with github_app),
+# MADGRADES_COOKIE_KEY (required when base_uri is https) and
+# MADGRADES_GITHUB_TOKEN (optional).
+
+listen_address: "0.0.0.0:8080"
+base_uri: "https://api.madgrades.com"
+api_db_path: "/data/api.sqlite"
+
+backups {
+  dir: "/data/backups"
+  kept: 7
+}
+
+github_app {
+  client_id: "Iv1.0123456789abcdef"
+}
+
+trusted_proxy: true
+v1_uri: "http://api-v1:80"
+
+course_data {
+  dir: "/data"
+  update_interval { seconds: 3600 }
+}

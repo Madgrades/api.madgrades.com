@@ -1,0 +1,179 @@
+//! `instructors/{instructor}`: an instructor by their ID.
+
+use sqlx::FromRow;
+
+use super::{
+    GradeTotals,
+    list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, text},
+};
+use crate::data::{Database, Error, Result};
+
+/// An instructor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Instructor {
+    /// The instructor's ID, their employee ID.
+    pub id: String,
+    /// The instructor's name.
+    pub display_name: String,
+    /// The totals of the grades of the sections they taught.
+    pub grades: GradeTotals,
+}
+
+/// A row of [`SELECT`].
+#[derive(FromRow)]
+struct Row {
+    id: String,
+    display_name: String,
+    graded: i64,
+    grade_reports: i64,
+    gpa: Option<f64>,
+}
+
+impl From<Row> for Instructor {
+    fn from(row: Row) -> Self {
+        Self {
+            id: row.id,
+            display_name: row.display_name,
+            grades: GradeTotals {
+                graded: row.graded,
+                grade_reports: row.grade_reports,
+                gpa: row.gpa,
+            },
+        }
+    }
+}
+
+const SELECT: &str = "SELECT i.instructor_id AS id, coalesce(i.name, '') AS display_name, \
+    coalesce(g.graded, 0) AS graded, coalesce(g.grade_reports, 0) AS grade_reports, \
+    g.gpa AS gpa FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)";
+
+const ORDER: &[(&str, &str)] = &[
+    ("name", "i.instructor_id"),
+    ("gpa", "g.gpa"),
+    ("graded", "coalesce(g.graded, 0)"),
+];
+
+const FILTERS: &[FilterField] = &[
+    FilterField {
+        name: "display_name",
+        op: Op::Equals,
+        condition: "i.name = ?",
+        parse: text,
+    },
+    GRADED,
+    AVERAGE_GRADED,
+];
+
+/// Gets the instructor with `id`.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if there's no such instructor.
+pub async fn get(db: &Database, id: &str) -> Result<Instructor> {
+    // [`SELECT`] with the macros' type overrides.
+    let row = sqlx::query_as!(
+        Row,
+        r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
+               coalesce(g.graded, 0) AS "graded!: i64",
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+           FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)
+           WHERE i.instructor_id = ?1"#,
+        id
+    )
+    .fetch_optional(db.pool())
+    .await?;
+    row.map(Instructor::from)
+        .ok_or_else(|| Error::NotFound(format!("instructors/{id} doesn't exist.")))
+}
+
+/// Gets the instructors with `ids`, in their order.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if any of them doesn't exist.
+pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Instructor>> {
+    let mut instructors = Vec::with_capacity(ids.len());
+    for id in ids {
+        instructors.push(get(db, id.as_ref()).await?);
+    }
+    Ok(instructors)
+}
+
+/// Lists instructors, by ID unless `request` sorts them by `name` (their ID),
+/// `gpa` or `graded`. They can be filtered by `display_name`, and by at
+/// least so many `graded` or `average_graded`.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if `request` isn't valid.
+pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Instructor>> {
+    let page = Plan::new(request, ORDER, FILTERS, "", "i.instructor_id")?
+        .page::<Row>(db, SELECT)
+        .await?;
+    Ok(page.map(Instructor::from))
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+
+    use super::*;
+    use crate::data::testing::database;
+
+    #[tokio::test]
+    async fn gets_an_instructor() {
+        let db = database().await;
+        let instructor = get(&db, "0003467904").await.unwrap();
+        assert_eq!(instructor.grades.graded, 853);
+        assert_ne!(instructor.display_name.len(), 0);
+        let error = get(&db, "0").await.unwrap_err();
+        assert!(matches!(error, Error::NotFound(m) if m == "instructors/0 doesn't exist."));
+    }
+
+    #[tokio::test]
+    async fn gets_instructors_in_a_batch() {
+        let db = database().await;
+        let ids = ["0005886956", "0003467904"];
+        let instructors = batch_get(&db, &ids).await.unwrap();
+        let got: Vec<_> = instructors.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(got, ids);
+        let error = batch_get(&db, &["0003467904", "0"]).await.unwrap_err();
+        assert!(matches!(error, Error::NotFound(_)));
+    }
+
+    #[tokio::test]
+    async fn lists_instructors() {
+        let db = database().await;
+        let request = ListRequest::parse(2, "", "graded desc", "").unwrap();
+        let page = list(&db, &request).await.unwrap();
+        assert_eq!(page.items[0].id, "0003467904");
+        assert!(page.items[0].grades.graded >= page.items[1].grades.graded);
+        assert_eq!(page.total_size, Some(222));
+
+        let name = page.items[0].display_name.clone();
+        let request = ListRequest::parse(0, "", "", &format!("display_name = {name:?}")).unwrap();
+        let page = list(&db, &request).await.unwrap();
+        assert_eq!(page.items[0].id, "0003467904");
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn lists_instructors_with_at_least_so_many_grades() {
+        let db = database().await;
+        let list = async |filter| {
+            let request = ListRequest::parse(0, "", "", filter).unwrap();
+            list(&db, &request).await.unwrap()
+        };
+        // Instructors with no grades count as 0, so a bound of 0 keeps them all.
+        expect_that!(list("average_graded >= 0").await.total_size, some(eq(222)));
+        expect_that!(list("graded >= 1").await.total_size, some(eq(131)));
+        let page = list("graded >= 500 AND average_graded >= 250").await;
+        expect_that!(
+            page.items,
+            elements_are![
+                field!(Instructor.id, eq("0004437386")),
+                field!(Instructor.id, eq("0004718432"))
+            ]
+        );
+    }
+}

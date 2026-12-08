@@ -1,0 +1,42 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT coalesce(x.section, '') AS \"number!: String\",\n               coalesce(x.component, '') AS \"component!: String\",\n               coalesce(x.session, '') AS \"session!: String\",\n               max(x.combined_enrollment) AS \"enrollment?: i64\"\n           FROM offerings o JOIN sections x ON x.term_code = o.term_code\n               AND x.subject_code = o.subject_code AND x.course_number = o.course_number\n               AND x.offer IS o.offer\n           WHERE o.course_offering_id = ?1\n           GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
+  "describe": {
+    "columns": [
+      {
+        "name": "number!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "component!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "session!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "enrollment?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "f0fb6c023916dde3e94fd86d5614a927d01eb08fe0168a2b6e4d2a37bf40179c"
+}

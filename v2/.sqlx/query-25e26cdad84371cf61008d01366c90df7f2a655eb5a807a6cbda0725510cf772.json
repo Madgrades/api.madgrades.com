@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO tokens (account_id, hash, source, created_at) VALUES (?1, ?2, 'v2', -1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "25e26cdad84371cf61008d01366c90df7f2a655eb5a807a6cbda0725510cf772"
+}
