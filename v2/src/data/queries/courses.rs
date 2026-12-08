@@ -1,9 +1,11 @@
 //! `courses/{course}`: a course across terms.
 
+use std::collections::HashMap;
+
 use sqlx::FromRow;
 
 use super::{
-    GradeTotals, Kind, current_id, legacy_ids,
+    GradeTotals, Kind, current_id, grouped, ids_json, legacy_ids_of,
     list::{AVERAGE_GRADED, FilterField, GRADED, ListRequest, Op, Page, Plan, subject, text},
 };
 use crate::data::{Database, Error, Result};
@@ -67,37 +69,54 @@ const FILTERS: &[FilterField] = &[
     AVERAGE_GRADED,
 ];
 
-/// The course in `row`, with what it has several of from their own tables.
-async fn with_details(db: &Database, row: Row) -> Result<Course> {
-    let subjects = sqlx::query_scalar!(
-        r#"SELECT s.subject_code AS "subject_code!" FROM course_offerings co
-           JOIN offerings o USING (course_offering_id) JOIN subjects s USING (subject_code)
-           WHERE co.course_id = ?1 GROUP BY s.subject_code ORDER BY s.abbreviation"#,
-        row.id
-    )
-    .fetch_all(db.pool())
-    .await?;
-    let titles = sqlx::query_scalar!(
-        r#"SELECT title AS "title!" FROM course_offerings WHERE course_id = ?1 AND title != ''
-           GROUP BY title ORDER BY max(term_code) DESC, title"#,
-        row.id
-    )
-    .fetch_all(db.pool())
-    .await?;
-    let legacy_ids = legacy_ids(db, Kind::Course, &row.id).await?;
-    Ok(Course {
-        id: row.id,
-        number: row.number,
-        subjects,
-        title: row.title,
-        titles,
-        legacy_ids,
-        grades: GradeTotals {
-            graded: row.graded,
-            grade_reports: row.grade_reports,
-            gpa: row.gpa,
-        },
-    })
+/// The courses in `rows`, in their order, with what they have several of
+/// from their own tables. It reads each table once for all of them, since a
+/// statement per course made a page of 20 cost about 80 statements.
+async fn with_details(db: &Database, rows: Vec<Row>) -> Result<Vec<Course>> {
+    let ids = ids_json(rows.iter().map(|row| row.id.as_str()));
+    let mut subjects = grouped(
+        sqlx::query!(
+            r#"SELECT co.course_id AS "course_id!", s.subject_code AS "subject_code!"
+               FROM course_offerings co JOIN offerings o USING (course_offering_id)
+               JOIN subjects s USING (subject_code)
+               WHERE co.course_id IN (SELECT value FROM json_each(?1))
+               GROUP BY co.course_id, s.subject_code ORDER BY co.course_id, s.abbreviation"#,
+            ids
+        )
+        .fetch_all(db.pool())
+        .await?
+        .into_iter()
+        .map(|row| (row.course_id, row.subject_code)),
+    );
+    let mut titles = grouped(
+        sqlx::query!(
+            r#"SELECT course_id AS "course_id!", title AS "title!" FROM course_offerings
+               WHERE course_id IN (SELECT value FROM json_each(?1)) AND title != ''
+               GROUP BY course_id, title ORDER BY course_id, max(term_code) DESC, title"#,
+            ids
+        )
+        .fetch_all(db.pool())
+        .await?
+        .into_iter()
+        .map(|row| (row.course_id, row.title)),
+    );
+    let mut legacy_ids = legacy_ids_of(db, Kind::Course, &ids).await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| Course {
+            subjects: subjects.remove(&row.id).unwrap_or_default(),
+            titles: titles.remove(&row.id).unwrap_or_default(),
+            legacy_ids: legacy_ids.remove(&row.id).unwrap_or_default(),
+            id: row.id,
+            number: row.number,
+            title: row.title,
+            grades: GradeTotals {
+                graded: row.graded,
+                grade_reports: row.grade_reports,
+                gpa: row.gpa,
+            },
+        })
+        .collect())
 }
 
 /// The current ID of the course with `id`, which may be a legacy ID.
@@ -135,7 +154,43 @@ pub async fn get(db: &Database, id: &str) -> Result<Course> {
     .fetch_optional(db.pool())
     .await?
     .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))?;
-    with_details(db, row).await
+    let mut courses = with_details(db, vec![row]).await?;
+    courses
+        .pop()
+        .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
+}
+
+/// Gets the courses with `ids`, current IDs such as a search finds, in their
+/// order.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if any of them doesn't exist.
+pub async fn batch_get(db: &Database, ids: &[String]) -> Result<Vec<Course>> {
+    let json = ids_json(ids.iter().map(String::as_str));
+    // [`SELECT`] with the macros' type overrides.
+    let mut rows: HashMap<String, Row> = sqlx::query_as!(
+        Row,
+        r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
+               coalesce(c.title, '') AS "title!: String", coalesce(g.graded, 0) AS "graded!: i64",
+               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
+           FROM courses c LEFT JOIN course_grades g USING (course_id)
+           WHERE c.course_id IN (SELECT value FROM json_each(?1))"#,
+        json
+    )
+    .fetch_all(db.pool())
+    .await?
+    .into_iter()
+    .map(|row| (row.id.clone(), row))
+    .collect();
+    let rows = ids
+        .iter()
+        .map(|id| {
+            rows.remove(id)
+                .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    with_details(db, rows).await
 }
 
 /// Lists courses, by ID unless `request` sorts them by `name` (their ID),
@@ -150,12 +205,8 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Course>> 
     let page = Plan::new(request, ORDER, FILTERS, "", "c.course_id")?
         .page::<Row>(db, SELECT)
         .await?;
-    let mut items = Vec::with_capacity(page.items.len());
-    for row in page.items {
-        items.push(with_details(db, row).await?);
-    }
     Ok(Page {
-        items,
+        items: with_details(db, page.items).await?,
         next_page_token: page.next_page_token,
         total_size: page.total_size,
     })
@@ -197,6 +248,35 @@ mod tests {
         let db = database().await;
         let error = get(&db, "nope").await.unwrap_err();
         assert!(matches!(error, Error::NotFound(m) if m == "courses/nope doesn't exist."));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn batch_gets_courses_in_order_with_what_get_finds() {
+        let db = database().await;
+        let ids = [MATH_221.to_owned(), CS_252.to_owned()];
+        let courses = batch_get(&db, &ids).await.unwrap();
+        let one_by_one = [
+            get(&db, MATH_221).await.unwrap(),
+            get(&db, CS_252).await.unwrap(),
+        ];
+        expect_that!(courses, eq(&one_by_one));
+    }
+
+    #[tokio::test]
+    async fn doesnt_batch_get_a_missing_course() {
+        let db = database().await;
+        let error = batch_get(&db, &[CS_252.to_owned(), "nope".to_owned()])
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::NotFound(m) if m == "courses/nope doesn't exist."));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn batch_gets_nothing() {
+        let db = database().await;
+        expect_that!(batch_get(&db, &[]).await.unwrap(), is_empty());
     }
 
     async fn numbers(request: &ListRequest) -> Vec<String> {
