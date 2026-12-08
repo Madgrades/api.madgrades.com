@@ -40,6 +40,10 @@ enum Command {
         #[command(subcommand)]
         command: SiteKeyCommand,
     },
+    /// Checks that the server this configuration configures, running on
+    /// this machine, has course data to serve, for a container's
+    /// healthcheck. It exits with an error if not.
+    Healthcheck,
     /// Imports v1's accounts from CSV exports of its `users` and `identities`
     /// tables. It can run again: it updates the accounts it imported before.
     ImportV1 {
@@ -76,6 +80,7 @@ async fn main() -> ExitCode {
         Some(Command::SiteKey {
             command: SiteKeyCommand::Create { origin },
         }) => create_site_key(&origin).await,
+        Some(Command::Healthcheck) => healthcheck().await,
         Some(Command::ImportV1 { users, identities }) => import_v1(users, identities).await,
     };
     match result {
@@ -94,6 +99,11 @@ async fn serve() -> Result<(), Box<dyn Error>> {
         .await
         .map_err(|error| error as Box<dyn Error>)?;
     madgrades_api::serve(listener, state, shutdown_signal()).await?;
+    Ok(())
+}
+
+async fn healthcheck() -> Result<(), Box<dyn Error>> {
+    madgrades_api::health::check(&Config::from_env()?).await?;
     Ok(())
 }
 
