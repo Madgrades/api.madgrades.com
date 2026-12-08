@@ -1,4 +1,4 @@
-//! Tests the docs pages and the OpenAPI description.
+//! Tests the docs pages.
 
 use axum::{
     body::{self, Body},
@@ -13,12 +13,7 @@ async fn get(uri: &str) -> (StatusCode, String, String) {
         ..Config::from_vars(|_| None).unwrap()
     };
     let state = AppState::new(&config).unwrap();
-    // `/v2/openapi.yaml` needs a token, and the docs pages don't mind one.
-    let token = state.accounts().create_test_token().await.unwrap();
-    let request = Request::get(uri)
-        .header(header::AUTHORIZATION, format!("Bearer {}", token.as_str()))
-        .body(Body::empty())
-        .unwrap();
+    let request = Request::get(uri).body(Body::empty()).unwrap();
     let response = madgrades_api::app(state).oneshot(request).await.unwrap();
     let status = response.status();
     let content_type = response.headers()[header::CONTENT_TYPE]
@@ -45,7 +40,9 @@ async fn index_lists_services_and_resources() {
     assert!(html.contains(r#"<a href="/docs/courseOffering">CourseOffering</a>"#));
     assert!(html.contains(r#"<a href="/docs/course#SearchCourses">SearchCourses</a>"#));
     assert!(html.contains(
-        r#"<code><span class="http">GET</span> /v2/courses/{course}/offerings/{offering}/grades</code>"#
+        "<td><code>madgrades.v2.CourseService/GetCourseOfferingGrades</code><br>\
+         <span class=\"muted\">REST: <code><span class=\"http\">GET</span> \
+         /v2/courses/{course}/offerings/{offering}/grades</code></span></td>"
     ));
 }
 
@@ -57,13 +54,20 @@ async fn resource_page_has_fields_and_methods() {
     assert!(html.contains("<code>api.madgrades.com/CourseOffering</code>"));
     assert!(html.contains("<h3 id=\"ListCourseOfferings\">ListCourseOfferings</h3>"));
     assert!(html.contains(
-        r#"<pre><code><span class="http">GET</span> /v2/courses/{course}/offerings</code></pre>"#
+        r#"<p><code class="grpc">madgrades.v2.CourseService/ListCourseOfferings</code></p>
+<p class="muted">REST: <code><span class="http">GET</span> /v2/courses/{course}/offerings</code></p>"#
     ));
-    // A path parameter, linking to the resource it names.
+    // A request field, linking to the resource it names.
     assert!(html.contains(
         r#"<td><code>parent</code></td>
-<td>path</td>
 <td><a href="/docs/course"><code>Course name</code></a><br><span class="behavior">REQUIRED</span></td>"#
+    ));
+    // A `buf curl` example, escaped for HTML.
+    assert!(html.contains(
+        r#"<pre><code class="language-sh">buf curl --protocol grpc \
+  --header &#34;Authorization: Bearer $MADGRADES_API_TOKEN&#34; \
+  --data &#39;{&#34;parent&#34;: &#34;courses/{course}&#34;}&#39; \
+  https://api.madgrades.com/madgrades.v2.CourseService/ListCourseOfferings</code></pre>"#
     ));
     // A field, with its behavior and its comment rendered from Markdown.
     assert!(html.contains(
@@ -92,13 +96,4 @@ async fn unknown_resource_is_not_found() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(content_type, "text/html; charset=utf-8");
     assert!(html.contains("<code>nothing</code>"));
-}
-
-#[tokio::test]
-async fn serves_openapi() {
-    let (status, content_type, yaml) = get("/v2/openapi.yaml").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(content_type, "application/yaml");
-    assert!(yaml.contains("openapi: 3.0.3"));
-    assert!(yaml.contains("operationId: CourseService_SearchCourses"));
 }

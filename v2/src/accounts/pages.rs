@@ -83,7 +83,8 @@ fn page(status: StatusCode, template: &impl Template) -> Response {
     response
 }
 
-fn error_page(status: StatusCode, title: &str, message: &str) -> Response {
+/// A page explaining an error, such as a page that doesn't exist.
+pub(crate) fn error_page(status: StatusCode, title: &str, message: &str) -> Response {
     page(status, &ErrorPage { title, message })
 }
 

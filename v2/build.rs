@@ -1,8 +1,8 @@
-//! Generates the API's Rust types from `proto/descriptor.binpb`, the
-//! descriptor set `buf build` makes from the `.proto` files and their imports.
-//! Building from the committed descriptor needs neither `protoc` nor `buf`, so
-//! the crate builds the same way everywhere, and CI checks that the descriptor
-//! matches the `.proto` files.
+//! Generates the API's Rust types and gRPC services from
+//! `proto/descriptor.binpb`, the descriptor set `buf build` makes from the
+//! `.proto` files and their imports. Building from the committed descriptor
+//! needs neither `protoc` nor `buf`, so the crate builds the same way
+//! everywhere, and CI checks that the descriptor matches the `.proto` files.
 
 use std::{env, error::Error, fs, path::PathBuf};
 
@@ -26,14 +26,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let package = file.package();
         PACKAGES.iter().any(|prefix| package.starts_with(prefix))
     });
-    prost_build::Config::new()
+    // The services, with their clients, which the tests call the server with.
+    tonic_prost_build::configure()
         .out_dir(&out_dir)
         .compile_fds(files)?;
-
-    pbjson_build::Builder::new()
-        .register_descriptors(&descriptor)?
-        .out_dir(&out_dir)
-        .build(&[".madgrades", ".google.type"])?;
 
     Ok(())
 }

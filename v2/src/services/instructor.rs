@@ -1,24 +1,52 @@
 //! `InstructorService`: instructors and their grades.
 
-use axum::Router;
+use tonic::{Request, Response, Status};
 
 use super::unimplemented;
-use crate::AppState;
+use crate::proto::madgrades::v2::{
+    BatchGetInstructorsRequest, BatchGetInstructorsResponse, GetInstructorGradesRequest,
+    GetInstructorRequest, Instructor, InstructorGrades, ListInstructorsRequest,
+    ListInstructorsResponse, SearchInstructorsRequest, SearchInstructorsResponse,
+    instructor_service_server,
+};
 
-pub(super) fn routes() -> Router<AppState> {
-    Router::new()
-        .route("/v2/instructors", unimplemented("ListInstructors"))
-        .route(
-            "/v2/instructors:batchGet",
-            unimplemented("BatchGetInstructors"),
-        )
-        .route("/v2/instructors:search", unimplemented("SearchInstructors"))
-        .route(
-            "/v2/instructors/{instructor}",
-            unimplemented("GetInstructor"),
-        )
-        .route(
-            "/v2/instructors/{instructor}/grades",
-            unimplemented("GetInstructorGrades"),
-        )
+/// `InstructorService`, whose methods aren't implemented yet.
+pub(super) struct InstructorService;
+
+#[tonic::async_trait]
+impl instructor_service_server::InstructorService for InstructorService {
+    async fn get_instructor(
+        &self,
+        _: Request<GetInstructorRequest>,
+    ) -> Result<Response<Instructor>, Status> {
+        unimplemented("GetInstructor")
+    }
+
+    async fn list_instructors(
+        &self,
+        _: Request<ListInstructorsRequest>,
+    ) -> Result<Response<ListInstructorsResponse>, Status> {
+        unimplemented("ListInstructors")
+    }
+
+    async fn batch_get_instructors(
+        &self,
+        _: Request<BatchGetInstructorsRequest>,
+    ) -> Result<Response<BatchGetInstructorsResponse>, Status> {
+        unimplemented("BatchGetInstructors")
+    }
+
+    async fn search_instructors(
+        &self,
+        _: Request<SearchInstructorsRequest>,
+    ) -> Result<Response<SearchInstructorsResponse>, Status> {
+        unimplemented("SearchInstructors")
+    }
+
+    async fn get_instructor_grades(
+        &self,
+        _: Request<GetInstructorGradesRequest>,
+    ) -> Result<Response<InstructorGrades>, Status> {
+        unimplemented("GetInstructorGrades")
+    }
 }

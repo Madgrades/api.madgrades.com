@@ -14,24 +14,25 @@
 <h2>Methods</h2>
 {% for method in resource.methods %}
 <h3 id="{{ method.name }}">{{ method.name }}</h3>
-<pre><code><span class="http">{{ method.http.verb }}</span> {{ method.http.path }}</code></pre>
+<p><code class="grpc">{{ method.grpc }}</code></p>
+<p class="muted">REST: <code><span class="http">{{ method.http.verb }}</span> {{ method.http.path }}</code></p>
 {{ method.description|safe }}
-{% if !method.parameters.is_empty() %}
+{% if !method.request.is_empty() %}
 <table>
-<thead><tr><th>Parameter</th><th>In</th><th>Type</th><th>Description</th></tr></thead>
+<thead><tr><th>Request field</th><th>Type</th><th>Description</th></tr></thead>
 <tbody>
-{% for parameter in method.parameters %}
+{% for field in method.request %}
 <tr>
-<td><code>{{ parameter.name }}</code></td>
-<td>{{ parameter.location }}</td>
-<td>{% call type_name(parameter.field.type_name) %}{% endcall %}<br>{% call behaviors(parameter.field.behaviors) %}{% endcall %}</td>
-<td>{{ parameter.field.description|safe }}</td>
+<td><code>{{ field.name }}</code></td>
+<td>{% call type_name(field.type_name) %}{% endcall %}<br>{% call behaviors(field.behaviors) %}{% endcall %}</td>
+<td>{{ field.description|safe }}</td>
 </tr>
 {% endfor %}
 </tbody>
 </table>
 {% endif %}
 <p>Returns {% call type_name(method.response) %}{% endcall %}.</p>
+<pre><code class="language-sh">{{ method.example }}</code></pre>
 {% endfor %}
 
 <h2>Messages</h2>

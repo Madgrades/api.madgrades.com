@@ -13,6 +13,16 @@ use tempfile::TempDir;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_madgrades-api");
 
+/// A gRPC-Web call to `VersionService.GetVersion` over HTTP/1.1, with an empty
+/// request.
+const GET_VERSION: &[u8] = b"POST /madgrades.v2.VersionService/GetVersion HTTP/1.1\r\n\
+    Host: localhost\r\n\
+    Content-Type: application/grpc-web+proto\r\n\
+    Content-Length: 5\r\n\
+    Connection: close\r\n\
+    \r\n\
+    \0\0\0\0\0";
+
 fn unused_addr() -> SocketAddr {
     TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -48,15 +58,11 @@ fn serves_until_sigterm() {
         .unwrap();
 
     let mut stream = connect(&mut server, addr);
-    stream
-        .write_all(b"GET /v2/version HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-        .unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
-    assert!(
-        response.ends_with(r#"{"name":"version","dataVersion":"v2026.1"}"#),
-        "{response}"
-    );
+    stream.write_all(GET_VERSION).unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let response = String::from_utf8_lossy(&response);
+    assert!(response.contains("v2026.1"), "{response}");
 
     let killed = Command::new("kill")
         .args(["-TERM", &server.id().to_string()])
