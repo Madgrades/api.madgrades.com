@@ -44,8 +44,9 @@ not documented yet.
 
 ## Versions
 
-v2's version is its image tag; the data's version is course-db's release tag,
-returned by `VersionService.GetVersion`.
+v2's image is `ghcr.io/madgrades/api-v2`, published from `main` as `latest`
+and `sha-<commit>`; the Compose stack pins it by digest. The data's version
+is course-db's release tag, returned by `VersionService.GetVersion`.
 
 ## Monitoring and alerts
 
