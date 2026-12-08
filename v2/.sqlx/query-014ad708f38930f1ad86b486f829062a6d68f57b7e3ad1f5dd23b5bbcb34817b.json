@@ -1,11 +1,22 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT a.id AS \"id: [u8; 16]\", a.kind AS \"kind: KindColumn\", s.allowed_origin AS \"origin?: Origin\",\n               a.rate_burst AS \"rate_burst: NonZeroU32\",\n               a.rate_per_second AS \"rate_per_second: NonZeroU32\"\n           FROM tokens t\n           JOIN accounts a ON a.id = t.account_id\n           LEFT JOIN site_accounts s ON s.account_id = a.id\n           WHERE t.hash = ?1",
+  "query": "SELECT t.id AS \"token: [u8; 16]\", a.id AS \"id: [u8; 16]\", a.kind AS \"kind: KindColumn\", s.allowed_origin AS \"origin?: Origin\",\n               a.rate_burst AS \"rate_burst: NonZeroU32\",\n               a.rate_per_second AS \"rate_per_second: NonZeroU32\"\n           FROM api_tokens t\n           JOIN accounts a ON a.id = t.account_id\n           LEFT JOIN site_accounts s ON s.account_id = a.id\n           WHERE t.hash = ?1",
   "describe": {
     "columns": [
       {
-        "name": "id: [u8; 16]",
+        "name": "token: [u8; 16]",
         "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "api_tokens",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "id: [u8; 16]",
+        "ordinal": 1,
         "type_info": "Blob",
         "origin": {
           "Table": {
@@ -16,7 +27,7 @@
       },
       {
         "name": "kind: KindColumn",
-        "ordinal": 1,
+        "ordinal": 2,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -27,7 +38,7 @@
       },
       {
         "name": "origin?: Origin",
-        "ordinal": 2,
+        "ordinal": 3,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +49,7 @@
       },
       {
         "name": "rate_burst: NonZeroU32",
-        "ordinal": 3,
+        "ordinal": 4,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -49,7 +60,7 @@
       },
       {
         "name": "rate_per_second: NonZeroU32",
-        "ordinal": 4,
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -65,10 +76,11 @@
     "nullable": [
       false,
       false,
+      false,
       true,
       false,
       false
     ]
   },
-  "hash": "efeb94062645f72e68f80f356ca5c707d68b720597d3f591a85055a7de65ecd5"
+  "hash": "014ad708f38930f1ad86b486f829062a6d68f57b7e3ad1f5dd23b5bbcb34817b"
 }

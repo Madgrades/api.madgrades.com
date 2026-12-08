@@ -9,8 +9,9 @@
 //! A header row is optional. Each v1 user with a `github` identity becomes
 //! the account for that GitHub user ID, which is the same account when its
 //! owner signs in to v2, and their v1 token is stored as a hash, so it keeps
-//! working. Running the import again updates the accounts rather than
-//! duplicating them, and never replaces a token made on v2.
+//! working, named "Imported from v1". Running the import again updates the
+//! accounts and their v1 tokens rather than duplicating them, and never
+//! touches a token made on v2.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -20,7 +21,12 @@ use std::{
 
 use sqlx::SqliteConnection;
 
-use super::{AccountId, Limit, TokenSource, store::now, token};
+use super::{
+    AccountId, Limit,
+    api_tokens::{IMPORTED_NAME, TokenId},
+    store::now,
+    token,
+};
 use crate::{
     api_db::{self, ApiDb},
     time::Timestamp,
@@ -59,7 +65,8 @@ pub struct Summary {
     pub created: usize,
     /// Accounts that existed and the import updated.
     pub updated: usize,
-    /// Accounts whose token was made on v2, which the import kept.
+    /// Accounts the import gave no v1 token because they have none and
+    /// already have tokens made on v2, such as one that replaced it.
     pub kept_v2_tokens: usize,
     /// Users the import skipped because they have no GitHub identity.
     pub without_github: usize,
@@ -350,8 +357,8 @@ async fn import_in(
             summary.duplicate_github_ids += 1;
             continue;
         }
-        let hash = match &user.api_token {
-            Some(token) if is_v1_token(token) => Some(token::hash(token)),
+        let v1_token = match &user.api_token {
+            Some(token) if is_v1_token(token) => Some(token.as_str()),
             Some(_) => {
                 summary.invalid_tokens += 1;
                 None
@@ -362,26 +369,35 @@ async fn import_in(
             }
         };
         let existing = sqlx::query!(
-            r#"SELECT p.account_id AS "account_id: [u8; 16]", t.source AS "source?: TokenSource"
-               FROM personal_accounts p LEFT JOIN tokens t USING (account_id)
+            r#"SELECT p.account_id AS "account_id: [u8; 16]",
+                   (SELECT t.id FROM api_tokens t
+                    WHERE t.account_id = p.account_id AND t.source = 'v1') AS "v1_token: [u8; 16]",
+                   (SELECT count(*) FROM api_tokens t
+                    WHERE t.account_id = p.account_id) AS "tokens!: i64"
+               FROM personal_accounts p
                WHERE p.github_id = ?1"#,
             github_id
         )
         .fetch_optional(&mut *connection)
         .await?;
-        let (id, source) = if let Some(existing) = existing {
+        let id = if let Some(existing) = &existing {
             summary.updated += 1;
             let id = AccountId::from_bytes(existing.account_id);
             update(connection, id, user).await?;
-            (id, existing.source)
+            id
         } else {
             summary.created += 1;
-            (insert(connection, github_id, user).await?, None)
+            insert(connection, github_id, user).await?
         };
-        if source == Some(TokenSource::V2) {
-            summary.kept_v2_tokens += 1;
-        } else {
-            set_v1_token(connection, id, hash.as_ref(), user.created_at).await?;
+        let v1_row = existing
+            .as_ref()
+            .and_then(|e| e.v1_token.map(TokenId::from_bytes));
+        let others = existing.as_ref().map_or(0, |e| e.tokens);
+        match (v1_row, v1_token) {
+            (Some(row), token) => update_v1_token(connection, row, token, user.created_at).await?,
+            (None, Some(_)) if others > 0 => summary.kept_v2_tokens += 1,
+            (None, Some(token)) => insert_v1_token(connection, id, token, user.created_at).await?,
+            (None, None) => {}
         }
     }
     Ok(summary)
@@ -448,35 +464,64 @@ async fn update(connection: &mut SqliteConnection, id: AccountId, user: &User) -
     Ok(())
 }
 
-/// Gives an account its v1 token, made when the user signed up, or takes
-/// its v1 token away if it has none now.
-async fn set_v1_token(
+/// Gives an account its v1 token, made when the user signed up.
+async fn insert_v1_token(
     connection: &mut SqliteConnection,
-    id: AccountId,
-    hash: Option<&[u8; 32]>,
+    account: AccountId,
+    token: &str,
     created_at: Timestamp,
 ) -> sqlx::Result<()> {
-    let bytes = &id.to_bytes()[..];
-    if let Some(hash) = hash {
+    let id = &TokenId::generate().to_bytes()[..];
+    let account = &account.to_bytes()[..];
+    let hash = &token::hash(token)[..];
+    let hint = token::hint(token);
+    let created_at = created_at.as_millis();
+    sqlx::query!(
+        "INSERT INTO api_tokens (id, account_id, name, hash, hint, source, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'v1', ?6)",
+        id,
+        account,
+        IMPORTED_NAME,
+        hash,
+        hint,
+        created_at,
+    )
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Updates an account's v1 token to the one v1 has now, keeping its name,
+/// or deletes it if v1 has none now. A changed value has never been used.
+async fn update_v1_token(
+    connection: &mut SqliteConnection,
+    id: TokenId,
+    token: Option<&str>,
+    created_at: Timestamp,
+) -> sqlx::Result<()> {
+    let id = &id.to_bytes()[..];
+    if let Some(token) = token {
+        let hash = &token::hash(token)[..];
+        let hint = token::hint(token);
         let created_at = created_at.as_millis();
-        let hash = &hash[..];
+        // The right-hand sides all see the row as it was, so `hash = ?2`
+        // compares the old hash.
         sqlx::query!(
-            "INSERT INTO tokens (account_id, hash, source, created_at) VALUES (?1, ?2, 'v1', ?3)
-             ON CONFLICT (account_id) DO UPDATE SET
-                 hash = excluded.hash, source = excluded.source, created_at = excluded.created_at",
-            bytes,
+            "UPDATE api_tokens
+             SET hash = ?2, hint = ?3, created_at = ?4,
+                 last_used_at = CASE WHEN hash = ?2 AND last_used_at >= ?4 THEN last_used_at END
+             WHERE id = ?1",
+            id,
             hash,
+            hint,
             created_at,
         )
         .execute(connection)
         .await?;
     } else {
-        sqlx::query!(
-            "DELETE FROM tokens WHERE account_id = ?1 AND source = 'v1'",
-            bytes
-        )
-        .execute(connection)
-        .await?;
+        sqlx::query!("DELETE FROM api_tokens WHERE id = ?1", id)
+            .execute(connection)
+            .await?;
     }
     Ok(())
 }
@@ -601,7 +646,7 @@ mod tests {
     #[tokio::test]
     async fn reports_database_errors() {
         let db = ApiDb::open(Path::new(":memory:"), None).await.unwrap();
-        sqlx::query!("DROP TABLE tokens")
+        sqlx::query!("DROP TABLE api_tokens")
             .execute(db.pool())
             .await
             .unwrap();

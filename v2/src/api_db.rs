@@ -232,7 +232,13 @@ mod tests {
         assert_eq!(mode, "wal");
         assert_eq!(
             tables(&db).await,
-            ["accounts", "personal_accounts", "site_accounts", "tokens"]
+            [
+                "accounts",
+                "api_tokens",
+                "personal_accounts",
+                "site_accounts",
+                "tokens"
+            ]
         );
         db.pool().close().await;
 
@@ -257,7 +263,10 @@ mod tests {
                                           ({two}, 'site', 200, 5, {now}, {now});
              INSERT INTO personal_accounts VALUES ({one}, 'personal', 7, 'bucky', NULL, NULL);
              INSERT INTO site_accounts VALUES ({two}, 'site', 'https://madgrades.com');
-             INSERT INTO tokens VALUES ({one}, zeroblob(32), 'v2', {now});"
+             INSERT INTO tokens VALUES ({one}, zeroblob(32), 'v2', {now});
+             INSERT INTO api_tokens VALUES
+                 ({one}, {one}, 'App', zeroblob(32), 'abcd', 'v2', {now}, {now}),
+                 ({two}, {one}, 'Old', randomblob(32), NULL, 'v1', {now}, NULL);"
         )))
         .execute(db.pool())
         .await
@@ -296,13 +305,49 @@ mod tests {
             format!("INSERT INTO tokens VALUES ({two}, randomblob(32), 'v3', {now})"),
             format!("INSERT INTO tokens VALUES ({nine}, randomblob(32), 'v2', {now})"),
             format!("INSERT INTO tokens VALUES ({two}, randomblob(32), 'v2', -1)"),
+            // In `api_tokens`: an empty, untrimmed or 61-character name, a
+            // hint that isn't 4 characters, an unknown source, a last use
+            // before the token was made, the same hash twice, a token for no
+            // account.
+            format!(
+                "INSERT INTO api_tokens VALUES ({three}, {one}, '', randomblob(32), NULL, 'v2', 0, NULL)"
+            ),
+            format!(
+                "INSERT INTO api_tokens VALUES ({three}, {one}, ' App', randomblob(32), NULL, 'v2', 0, NULL)"
+            ),
+            format!(
+                "INSERT INTO api_tokens VALUES ({three}, {one}, printf('%.61c', 'x'), randomblob(32), NULL, 'v2', 0, NULL)"
+            ),
+            format!(
+                "INSERT INTO api_tokens VALUES ({three}, {one}, 'App', randomblob(32), 'abc', 'v2', 0, NULL)"
+            ),
+            format!(
+                "INSERT INTO api_tokens VALUES ({three}, {one}, 'App', randomblob(32), NULL, 'v3', 0, NULL)"
+            ),
+            format!(
+                "INSERT INTO api_tokens VALUES ({three}, {one}, 'App', randomblob(32), NULL, 'v2', 5, 4)"
+            ),
+            format!(
+                "INSERT INTO api_tokens VALUES ({three}, {one}, 'App', zeroblob(32), NULL, 'v2', 0, NULL)"
+            ),
+            format!(
+                "INSERT INTO api_tokens VALUES ({three}, {nine}, 'App', randomblob(32), NULL, 'v2', 0, NULL)"
+            ),
         ] {
             let result = sqlx::raw_sql(sqlx::AssertSqlSafe(invalid.clone()))
                 .execute(db.pool())
                 .await;
             assert!(result.is_err(), "{invalid}");
         }
-        // Deleting an account deletes its details and token.
+        // A 60-character name fits.
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO api_tokens VALUES
+                 ({three}, {one}, printf('%.60c', 'x'), randomblob(32), NULL, 'v2', 0, NULL)"
+        )))
+        .execute(db.pool())
+        .await
+        .unwrap();
+        // Deleting an account deletes its details and tokens.
         sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
             "DELETE FROM accounts WHERE id = {one}"
         )))
@@ -311,7 +356,8 @@ mod tests {
         .unwrap();
         let left = sqlx::query_scalar!(
             r#"SELECT (SELECT count(*) FROM personal_accounts)
-                    + (SELECT count(*) FROM tokens) AS "n!: i64""#
+                    + (SELECT count(*) FROM tokens)
+                    + (SELECT count(*) FROM api_tokens) AS "n!: i64""#
         )
         .fetch_one(db.pool())
         .await

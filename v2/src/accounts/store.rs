@@ -10,7 +10,11 @@ use std::{fmt, num::NonZeroU32, str::FromStr};
 use sqlx::{SqliteConnection, SqlitePool};
 use uuid::Uuid;
 
-use super::site_key::Origin;
+use super::{
+    Token,
+    api_tokens::{self, TokenId},
+    site_key::Origin,
+};
 use crate::time::Timestamp;
 
 /// An account's ID: a UUIDv7, so IDs say nothing about how many accounts
@@ -81,8 +85,8 @@ pub struct Account {
     pub name: Option<String>,
     /// The GitHub user's primary email, if it's verified.
     pub email: Option<String>,
-    /// When the account's token was created, if it has one.
-    pub token_created_at: Option<Timestamp>,
+    /// The account's rate limit, which its tokens share.
+    pub limit: Limit,
     /// When the account was created.
     pub created_at: Timestamp,
 }
@@ -93,6 +97,8 @@ pub struct Account {
 pub struct Caller {
     /// The account's ID.
     pub account: AccountId,
+    /// The token's ID.
+    pub token: TokenId,
     /// Whether it's a person's account or a site's.
     pub kind: Kind,
     /// The account's rate limit.
@@ -122,7 +128,7 @@ enum KindColumn {
     Site,
 }
 
-/// Where a token was made, `tokens.source`.
+/// Where a token's value was made, `api_tokens.source`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, sqlx::Type)]
 #[sqlx(rename_all = "lowercase")]
 pub enum TokenSource {
@@ -283,10 +289,10 @@ pub(crate) async fn get(pool: &SqlitePool, id: AccountId) -> sqlx::Result<Option
     let bytes = &id.to_bytes()[..];
     let row = sqlx::query!(
         r#"SELECT p.github_id, p.github_login AS "github_login!", p.name, p.email,
-               t.created_at AS "token_created_at?", a.created_at
+               a.rate_burst AS "rate_burst: NonZeroU32",
+               a.rate_per_second AS "rate_per_second: NonZeroU32", a.created_at
            FROM accounts a
            JOIN personal_accounts p ON p.account_id = a.id
-           LEFT JOIN tokens t ON t.account_id = a.id
            WHERE a.id = ?1 AND p.github_login IS NOT NULL"#,
         bytes
     )
@@ -299,35 +305,14 @@ pub(crate) async fn get(pool: &SqlitePool, id: AccountId) -> sqlx::Result<Option
             github_login: row.github_login,
             name: row.name,
             email: row.email,
-            token_created_at: row.token_created_at.map(timestamp).transpose()?,
+            limit: Limit {
+                burst: row.rate_burst,
+                per_second: row.rate_per_second,
+            },
             created_at: timestamp(row.created_at)?,
         })
     })
     .transpose()
-}
-
-/// Gives an account a new token made on v2, replacing its old one. Returns
-/// `false` if the account doesn't exist.
-pub(crate) async fn replace_token(
-    connection: &mut SqliteConnection,
-    id: AccountId,
-    hash: &[u8; 32],
-) -> sqlx::Result<bool> {
-    let hash = &hash[..];
-    let bytes = &id.to_bytes()[..];
-    let now = now()?;
-    let result = sqlx::query!(
-        "INSERT INTO tokens (account_id, hash, source, created_at)
-         SELECT id, ?2, 'v2', ?3 FROM accounts WHERE id = ?1
-         ON CONFLICT (account_id) DO UPDATE SET
-             hash = excluded.hash, source = excluded.source, created_at = excluded.created_at",
-        bytes,
-        hash,
-        now,
-    )
-    .execute(connection)
-    .await?;
-    Ok(result.rows_affected() == 1)
 }
 
 /// The caller whose token has a hash, if any.
@@ -339,10 +324,10 @@ pub(crate) async fn find_by_hash(
     // The lookup is by the token's hash, so its timing says nothing useful
     // about the token.
     let Some(row) = sqlx::query!(
-        r#"SELECT a.id AS "id: [u8; 16]", a.kind AS "kind: KindColumn", s.allowed_origin AS "origin?: Origin",
+        r#"SELECT t.id AS "token: [u8; 16]", a.id AS "id: [u8; 16]", a.kind AS "kind: KindColumn", s.allowed_origin AS "origin?: Origin",
                a.rate_burst AS "rate_burst: NonZeroU32",
                a.rate_per_second AS "rate_per_second: NonZeroU32"
-           FROM tokens t
+           FROM api_tokens t
            JOIN accounts a ON a.id = t.account_id
            LEFT JOIN site_accounts s ON s.account_id = a.id
            WHERE t.hash = ?1"#,
@@ -366,6 +351,7 @@ pub(crate) async fn find_by_hash(
     };
     Ok(Some(Caller {
         account,
+        token: TokenId::from_bytes(row.token),
         kind,
         limit: Limit {
             burst: row.rate_burst,
@@ -374,13 +360,13 @@ pub(crate) async fn find_by_hash(
     }))
 }
 
-/// Creates the site account for an origin with a token's hash, or gives the
-/// existing one the new hash, and returns its ID. A new site account has
+/// Creates the site account for an origin with a token, or makes the token
+/// the existing one's only token, and returns its ID. A new site account has
 /// [`Limit::SITE`].
 pub(crate) async fn upsert_site(
     pool: &SqlitePool,
     origin: &Origin,
-    hash: &[u8; 32],
+    token: &Token,
 ) -> sqlx::Result<AccountId> {
     let origin = origin.as_str();
     let mut transaction = pool.begin().await?;
@@ -407,7 +393,7 @@ pub(crate) async fn upsert_site(
         .await?;
         id
     };
-    replace_token(&mut transaction, id, hash).await?;
+    api_tokens::replace_site_token(&mut transaction, id, token).await?;
     transaction.commit().await?;
     Ok(id)
 }
@@ -420,15 +406,20 @@ mod tests {
 
     use super::*;
     use crate::{
-        accounts::token::{Token, hash},
+        accounts::{
+            api_tokens::{Created, TokenName, create, list},
+            token::hash,
+        },
         api_db::ApiDb,
     };
 
-    async fn replace(db: &ApiDb, id: AccountId, token: &Token) -> bool {
-        let mut connection = db.pool().acquire().await.unwrap();
-        replace_token(&mut connection, id, &token.hash())
-            .await
-            .unwrap()
+    /// Gives an account a new token, returning its ID.
+    async fn add(db: &ApiDb, id: AccountId, token: &Token) -> TokenId {
+        let name = TokenName::parse("App").unwrap();
+        match create(db.pool(), id, &name, token).await.unwrap() {
+            Created::Made(token) => token,
+            Created::AtLimit => panic!("at the cap"),
+        }
     }
 
     async fn find_by_token(db: &ApiDb, token: &str) -> Option<AccountId> {
@@ -468,7 +459,7 @@ mod tests {
         assert_eq!(account.github_login, "bucky");
         assert_eq!(account.name.as_deref(), Some("Bucky Badger"));
         assert_eq!(account.email.as_deref(), Some("bucky@wisc.edu"));
-        assert_eq!(account.token_created_at, None);
+        assert_eq!(account.limit, Limit::PERSONAL);
 
         let renamed = GitHubUser {
             name: None,
@@ -485,27 +476,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stores_only_the_hash_and_replaces_the_token() {
+    async fn stores_only_the_hash() {
         let db = db().await;
         let id = upsert(db.pool(), &user(1, "bucky")).await.unwrap();
         let first = Token::generate().unwrap();
-        assert!(replace(&db, id, &first).await);
+        add(&db, id, &first).await;
         assert_eq!(find_by_token(&db, first.as_str()).await, Some(id));
-        let account = get(db.pool(), id).await.unwrap().unwrap();
-        assert!(account.token_created_at.is_some());
 
-        let stored = sqlx::query_scalar!("SELECT hash FROM tokens")
+        let stored = sqlx::query_scalar!("SELECT hash FROM api_tokens")
             .fetch_one(db.pool())
             .await
             .unwrap();
         assert_eq!(stored, first.hash());
 
+        // A second token works alongside the first.
         let second = Token::generate().unwrap();
-        assert!(replace(&db, id, &second).await);
-        assert_eq!(find_by_token(&db, first.as_str()).await, None);
+        add(&db, id, &second).await;
+        assert_eq!(find_by_token(&db, first.as_str()).await, Some(id));
         assert_eq!(find_by_token(&db, second.as_str()).await, Some(id));
-
-        assert!(!replace(&db, AccountId::generate(), &first).await);
         assert_eq!(find_by_token(&db, "mg_nothing").await, None);
     }
 
@@ -515,30 +503,31 @@ mod tests {
         let pool = db.pool();
         let id = upsert(pool, &user(1, "bucky")).await.unwrap();
         let token = Token::generate().unwrap();
-        replace(&db, id, &token).await;
+        let token_id = add(&db, id, &token).await;
         assert_eq!(
             find_by_hash(pool, &token.hash()).await.unwrap(),
             Some(Caller {
                 account: id,
+                token: token_id,
                 kind: Kind::Personal,
                 limit: Limit::PERSONAL,
             })
         );
-        let source = sqlx::query_scalar!(r#"SELECT source AS "source: TokenSource" FROM tokens"#)
-            .fetch_one(pool)
-            .await
-            .unwrap();
+        let source =
+            sqlx::query_scalar!(r#"SELECT source AS "source: TokenSource" FROM api_tokens"#)
+                .fetch_one(pool)
+                .await
+                .unwrap();
         assert_eq!(source, TokenSource::V2);
 
         let site_token = Token::generate().unwrap();
-        let site = upsert_site(pool, &origin(), &site_token.hash())
-            .await
-            .unwrap();
+        let site = upsert_site(pool, &origin(), &site_token).await.unwrap();
         assert_ne!(site, id);
         assert_eq!(
             find_by_hash(pool, &site_token.hash()).await.unwrap(),
             Some(Caller {
                 account: site,
+                token: list(pool, site).await.unwrap()[0].id,
                 kind: Kind::Site { origin: origin() },
                 limit: Limit::SITE,
             })
@@ -549,9 +538,7 @@ mod tests {
         // Making it again replaces its token.
         let new_token = Token::generate().unwrap();
         assert_eq!(
-            upsert_site(pool, &origin(), &new_token.hash())
-                .await
-                .unwrap(),
+            upsert_site(pool, &origin(), &new_token).await.unwrap(),
             site
         );
         assert_eq!(find_by_hash(pool, &site_token.hash()).await.unwrap(), None);
@@ -562,9 +549,7 @@ mod tests {
     async fn rejects_a_site_account_without_its_origin() {
         let db = db().await;
         let token = Token::generate().unwrap();
-        let site = upsert_site(db.pool(), &origin(), &token.hash())
-            .await
-            .unwrap();
+        let site = upsert_site(db.pool(), &origin(), &token).await.unwrap();
         let bytes = &site.to_bytes()[..];
         sqlx::query!("DELETE FROM site_accounts WHERE account_id = ?1", bytes)
             .execute(db.pool())
@@ -578,9 +563,7 @@ mod tests {
     async fn rejects_a_stored_origin_that_isnt_one() {
         let db = db().await;
         let token = Token::generate().unwrap();
-        upsert_site(db.pool(), &origin(), &token.hash())
-            .await
-            .unwrap();
+        upsert_site(db.pool(), &origin(), &token).await.unwrap();
         // The table's check only asks for a scheme, so a path gets past it.
         sqlx::query!("UPDATE site_accounts SET allowed_origin = 'https://madgrades.com/x'")
             .execute(db.pool())
@@ -622,7 +605,8 @@ mod tests {
         let now = now().unwrap();
         expect_that!(
             sqlx::query!(
-                "INSERT INTO tokens (account_id, hash, source, created_at) VALUES (?1, ?2, 'v2', ?3)",
+                "INSERT INTO api_tokens (id, account_id, name, hash, source, created_at)
+                 VALUES (?1, ?1, 'x', ?2, 'v2', ?3)",
                 short,
                 short,
                 now,
@@ -636,14 +620,17 @@ mod tests {
         let hash = &[3; 32][..];
         expect_that!(
             sqlx::query!(
-                "INSERT INTO tokens (account_id, hash, source, created_at) VALUES (?1, ?2, 'v2', -1)",
+                "INSERT INTO api_tokens (id, account_id, name, hash, source, created_at)
+                 VALUES (?1, ?1, 'x', ?2, 'v2', -1)",
                 id,
                 hash,
             )
             .execute(db.pool())
             .await
             .map_err(|error| error.to_string()),
-            err(contains_substring("CHECK constraint failed: created_at >= 0"))
+            err(contains_substring(
+                "CHECK constraint failed: created_at >= 0"
+            ))
         );
     }
 

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT source AS \"source: TokenSource\" FROM tokens",
+  "query": "SELECT source AS \"source: TokenSource\" FROM api_tokens",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "tokens",
+            "table": "api_tokens",
             "name": "source"
           }
         }
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "b8864156c374e701f354bc96e4bab3c68d462ec91ff246e2cd47f4ce90f5236a"
+  "hash": "a9bab53920378e3ba28c7f96788b9fd3ea2d414999aa1c9c7f83c08eabe8f09c"
 }

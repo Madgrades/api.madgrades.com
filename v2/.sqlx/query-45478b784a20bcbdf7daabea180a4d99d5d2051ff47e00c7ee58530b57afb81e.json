@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO api_tokens (id, account_id, name, hash, hint, source, created_at)\n         SELECT ?1, ?2, ?3, ?4, ?5, 'v2', ?6\n         WHERE (SELECT count(*) FROM api_tokens WHERE account_id = ?2) < ?7",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "45478b784a20bcbdf7daabea180a4d99d5d2051ff47e00c7ee58530b57afb81e"
+}
