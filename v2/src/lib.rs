@@ -1,5 +1,5 @@
-//! The Madgrades API's server, which serves the v2 API over gRPC and
-//! gRPC-Web, its docs, and the pages at the root where people sign in to get
+//! The Madgrades API's server, which serves the v2 API over gRPC,
+//! gRPC-Web and Connect, its docs, and the pages at the root where people sign in to get
 //! an API token, all on one port, and forwards `/v1` to the v1 server.
 //!
 //! [`app`] builds the router, so tests can send it requests without a
@@ -11,6 +11,7 @@ mod cache;
 pub mod config;
 pub mod data;
 mod docs;
+pub mod health;
 pub mod limits;
 pub mod proto;
 mod services;
@@ -126,8 +127,11 @@ impl AppState {
 /// [`accounts::needs_token`] lists as public, since the token check is a
 /// layer over the whole router. Inside it, the rate limits count every
 /// request: a call with a token against its caller's limit, anything else
-/// against its address's. Outside it, a request for another host is
-/// refused.
+/// against its address's. Outside those, every `/v1` response is marked
+/// deprecated; outside that, a Connect call is translated to gRPC and its
+/// response back, so it passes the same checks; outside that, CORS
+/// preflights for the services are answered; and outermost, a request for
+/// another host is refused.
 pub fn app(state: AppState) -> Router {
     // v1 checks its own tokens, and none of its paths needs one of v2's.
     let v1 = state.v1.clone().map_or_default(v1::routes);
@@ -135,6 +139,7 @@ pub fn app(state: AppState) -> Router {
         .merge(accounts::routes())
         .merge(services::routes(&state))
         .merge(docs::routes())
+        .merge(health::routes())
         .merge(v1)
         .fallback(not_found)
         .layer(middleware::from_fn_with_state(
@@ -145,6 +150,15 @@ pub fn app(state: AppState) -> Router {
             state.clone(),
             accounts::require_token,
         ))
+        .layer(middleware::from_fn_with_state(
+            state.v1.clone(),
+            v1::mark_deprecated,
+        ))
+        .layer(middleware::from_fn_with_state(
+            services::connect::Methods::new(),
+            services::connect::translate,
+        ))
+        .layer(middleware::from_fn(services::cors::allow))
         .layer(middleware::from_fn_with_state(state.clone(), require_host))
         .with_state(state)
 }
@@ -173,9 +187,10 @@ fn request_host(request: &Request) -> Option<String> {
 }
 
 /// Serves the API on `listener` until `shutdown` completes, then waits for
-/// requests in flight to finish. Meanwhile it gets the course data and keeps
-/// it up to date, backs `api.sqlite` up, drops idle rate limit buckets and
-/// records when tokens were last used.
+/// requests in flight to finish. Before it accepts a connection, it opens the
+/// newest course-db release on disk, if there's one. Meanwhile it gets the
+/// course data and keeps it up to date, backs `api.sqlite` up, drops idle
+/// rate limit buckets and records when tokens were last used.
 /// Until it has the course data, the services answer `UNAVAILABLE`.
 ///
 /// Each connection is HTTP/1.1 or HTTP/2, which gRPC needs, as the client
@@ -191,6 +206,12 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     tracing::info!(addr = %listener.local_addr()?, "listening");
+    // A restart opens the release already on disk before it accepts a
+    // connection, so during a rolling deploy no call reaches a server without
+    // data: calls that arrive meanwhile wait in the listen backlog.
+    if let Err(error) = state.updater.open_from_disk(&state.course_db).await {
+        tracing::warn!(%error, "opening the course-db release on disk failed");
+    }
     let updates = tokio::spawn(state.updater.clone().run(state.course_db.clone()));
     let backups = tokio::spawn(state.accounts.db().clone().run_backups());
     let limits = tokio::spawn(Arc::clone(&state.limits).run());

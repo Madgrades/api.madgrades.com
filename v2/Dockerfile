@@ -17,4 +17,10 @@ ENV MADGRADES_CONFIG=/etc/madgrades/config.textproto
 VOLUME /data
 EXPOSE 8080
 USER nonroot
+# Healthy once the server has course data (`GET /healthz`). Deploys wait for
+# it before they stop the old container. The image has no shell or curl, so
+# the binary asks itself. A start interval of 1s makes a restart, which opens
+# the release on disk at once, healthy within a second or two.
+HEALTHCHECK --interval=10s --timeout=6s --start-period=15m --start-interval=1s --retries=3 \
+    CMD ["/usr/local/bin/madgrades-api", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/madgrades-api"]

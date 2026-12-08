@@ -574,6 +574,7 @@ fn parse_order_by(order_by: &str) -> Result<Vec<OrderTerm>> {
 /// `id`.
 fn order_sql(order_by: &[OrderTerm], fields: &[(&str, &str)], id: &str) -> Result<String> {
     let mut terms = Vec::with_capacity(order_by.len() + 1);
+    let mut last = None;
     for OrderTerm { field, direction } in order_by {
         let (_, sql) = fields.iter().find(|(n, _)| n == field).ok_or_else(|| {
             invalid(format!(
@@ -586,8 +587,13 @@ fn order_sql(order_by: &[OrderTerm], fields: &[(&str, &str)], id: &str) -> Resul
             Direction::Descending => "DESC",
         };
         terms.push(format!("{sql} {direction} NULLS LAST"));
+        last = Some(*sql);
     }
-    terms.push(id.to_owned());
+    // Sorting by the ID already breaks every tie, and repeating it would keep
+    // SQLite from reading the order from the ID's index.
+    if last != Some(id) {
+        terms.push(id.to_owned());
+    }
     Ok(terms.join(", "))
 }
 

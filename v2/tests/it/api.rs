@@ -21,16 +21,16 @@ use tonic::{Code, Request, metadata::MetadataValue, transport::Channel};
 const VERSION: &str = "db-test";
 
 /// A server on a local port, serving the course-db fixture.
-struct Server {
+pub(crate) struct Server {
     addr: SocketAddr,
-    state: AppState,
+    pub(crate) state: AppState,
     _data_dir: TempDir,
     shutdown: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<std::io::Result<()>>>,
 }
 
 impl Server {
-    async fn start() -> Self {
+    pub(crate) async fn start() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let data_dir = TempDir::new().unwrap();
@@ -70,7 +70,7 @@ impl Server {
         }
     }
 
-    fn url(&self, path: &str) -> String {
+    pub(crate) fn url(&self, path: &str) -> String {
         format!("http://{}{path}", self.addr)
     }
 
@@ -83,7 +83,7 @@ impl Server {
             .unwrap()
     }
 
-    async fn stop(mut self) {
+    pub(crate) async fn stop(mut self) {
         self.shutdown.take().unwrap().send(()).unwrap();
         self.task.take().unwrap().await.unwrap().unwrap();
     }

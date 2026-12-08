@@ -11,7 +11,7 @@ use tonic::{Request, Response, Status};
 
 use super::{
     course::course as wire_course,
-    course_page::{graded_gpa_series, page_term, wire_counts},
+    course_page::{gpa_series, page_term, wire_counts},
     instructor::instructor as wire_instructor,
     int32,
     names::InstructorName,
@@ -73,7 +73,9 @@ fn page(rows: InstructorPageRows) -> Result<ShowInstructorPageResponse, Status> 
         grades: wire_counts(rows.total),
         first_term: rows.span.map(|(first, _)| page_term(first)).transpose()?,
         last_term: rows.span.map(|(_, last)| page_term(last)).transpose()?,
-        gpa_series: graded_gpa_series(&rows.terms)?,
+        // A term the instructor didn't teach isn't a gap, so only their
+        // graded terms are points.
+        gpa_series: gpa_series(&[], Some(&rows.terms))?,
         courses: courses
             .into_iter()
             .map(|c| {

@@ -161,6 +161,61 @@ a new entry, not an edit.
   right-hand sides see the old row), [SQLite triggers](https://sqlite.org/lang_createtrigger.html),
   [RFC 9562, UUIDv7](https://www.rfc-editor.org/rfc/rfc9562#name-uuid-version-7). #165.
 
+- **The site key counts pages, not calls** (2026-12-08). A site page made 4
+  to 12 calls, so a limit in calls meant a different number of pages for
+  each page and cache state, and normal browsing on staging hit it. The site
+  now sends one `madgrades-page` ID per page it renders, and a page is
+  charged as 16 calls covering up to 16 of its calls; a call without an ID
+  is a page of its own. Charging a fixed 16 rather than counting each page as
+  1 keeps a reused ID from buying more calls than counting calls did, and
+  works the same when the course page becomes one call. The site key's
+  default is 60 pages that refill at a page a second (960 calls, 16 a
+  second); `site-key set-limit` changes a key's limit. Sources:
+  [governor's GCRA](https://docs.rs/governor/0.10.4/governor/_guide/index.html). #192.
+
+- **The Connect protocol, translated to gRPC in one middleware**
+  (2026-12-08). Plain HTTP clients call the API with JSON, as v1's did, and
+  `buf curl --protocol grpc` failed through Cloudflare, which blocks native
+  gRPC. The server serves Connect's unary calls, `POST` with JSON or
+  protobuf and `GET` for every method, since every method only reads, by
+  turning each into a gRPC call to the same path inside the router, so the token check,
+  rate limits, cache and services are the ones gRPC uses, then turning the
+  response back. JSON uses prost-reflect's serde support on the descriptor
+  set the server already embeds; the new crates are `serde-value` and
+  `ordered-float`, through prost-reflect's `serde` feature. Measured locally
+  on the 2026-12-08 release (median server round trip, cached): GetCourse
+  0.39 ms in all three protocols; ListCourses of 100, 0.45 ms in protobuf
+  and 0.60 ms in JSON (16 KB and 26 KB); GetCourseGrades for General
+  Chemistry I, 0.51 ms and 1.14 ms (24 KB and 72 KB). Uncached, over the
+  100 most graded courses, GetCourseGrades' median is 3.8 ms in gRPC-Web
+  and 4.4 ms in JSON, ShowCoursePage's 1.7 ms and 2.2 ms, so JSON costs
+  about a tenth of a real call and gRPC-Web and Connect's protobuf cost
+  the same. Rejected:
+  [connectrpc](https://crates.io/crates/connectrpc) 0.9, the official
+  connect-rust, which brings its own protobuf runtime (buffa) and code
+  generator, so every service would be implemented twice;
+  [connectrpc-axum](https://crates.io/crates/connectrpc-axum) 0.2, which
+  needs pbjson code generation and about ten new crates (pbjson,
+  pbjson-types, serde_qs, tower-http 0.7 and its own core crate);
+  [axum-connect](https://crates.io/crates/axum-connect) 0.5, its own
+  handler model, last released 2025-06; pbjson in our build, more generated
+  code for what the descriptor set already describes. Sources:
+  [Connect protocol](https://connectrpc.com/docs/protocol/),
+  [proto3 JSON mapping](https://protobuf.dev/programming-guides/json/),
+  [prost-reflect's serde support](https://docs.rs/prost-reflect/0.16.5/prost_reflect/struct.DynamicMessage.html#impl-Serialize-for-DynamicMessage).
+  The methods aren't marked `idempotency_level = NO_SIDE_EFFECTS`: buf
+  breaking reports that as a breaking change, so generated Connect
+  clients keep using `POST`, and `GET` is for URLs built by hand.
+  #199, #198.
+- **CORS from any origin for the services** (2026-12-08). Browsers on any
+  site call `/madgrades.v2.*`, as v1 allowed, with
+  `Access-Control-Allow-Origin: *` and no credentials: tokens travel in a
+  header, not a cookie, and the site key's origin is checked by the token
+  check, so allowing an origin exposes nothing. The pages and sign-in
+  routes, which use cookies, get no CORS headers. A small middleware rather
+  than tower-http's `CorsLayer`, which answers preflights for every path.
+  #154.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's
@@ -222,3 +277,16 @@ a new entry, not an edit.
   indexes (the per-instructor credit and per-term sums still read every
   grade row of a course per request). Details in
   [v2/docs/design.md](../v2/docs/design.md#page-methods).
+- **v1 shuts down June 1, 2027** (owner, 2026-12-08). v1 is deprecated
+  from 2026-12-08 and turned off on 2027-06-01, about 6 months' notice. The
+  docs' shared notice (landing page, docs index, tokens page and migration
+  guide) and the README give the date. Every `/v1` response, errors
+  included, carries `Deprecation: @1796688000` (RFC 9745),
+  `Sunset: Tue, 01 Jun 2027 00:00:00 GMT` (RFC 8594) and a `Link` to the
+  migration guide with `rel="deprecation"` and `rel="sunset"`. v2 adds them
+  where it forwards `/v1`, since all public v1 traffic reaches Rails through
+  it (the Rails container publishes no port and Caddy sends
+  api.madgrades.com only to api-v2), so the Rails app is unchanged. Both
+  dates are one constant each in `v2/src/v1.rs`. Turning v1 off is a
+  separate step. Sources: [RFC 9745](https://www.rfc-editor.org/rfc/rfc9745),
+  [RFC 8594](https://www.rfc-editor.org/rfc/rfc8594). #197.

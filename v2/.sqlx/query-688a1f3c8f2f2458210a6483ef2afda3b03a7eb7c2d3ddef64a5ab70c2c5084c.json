@@ -35,7 +35,7 @@
       {
         "name": "gpa?: f64",
         "ordinal": 4,
-        "type_info": "Null",
+        "type_info": "Float",
         "origin": {
           "Table": {
             "table": "instructor_grades",

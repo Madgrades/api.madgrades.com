@@ -148,6 +148,27 @@ fn ends_a_list_at_the_largest_offset() {
     expect_that!(paging.end(), eq(page_token::MAX_OFFSET + MAX_PAGE_SIZE + 1));
 }
 
+#[gtest]
+fn doesnt_repeat_the_id_it_sorts_by() {
+    let by_id = |order_by| {
+        let request = request(0, "", order_by, "").unwrap();
+        Plan::new(
+            &request,
+            &[("name", "t.id"), ("gpa", "t.gpa")],
+            &[],
+            "",
+            "t.id",
+        )
+        .unwrap()
+        .order
+    };
+    expect_that!(by_id("name desc"), eq("t.id DESC NULLS LAST"));
+    expect_that!(
+        by_id("name, gpa"),
+        eq("t.id ASC NULLS LAST, t.gpa ASC NULLS LAST, t.id")
+    );
+}
+
 #[test]
 fn plans_order() {
     let plan = plan(&request(0, "", " gpa desc,name ", "")).unwrap();
