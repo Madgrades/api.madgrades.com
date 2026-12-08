@@ -42,7 +42,6 @@ service InstructorPageService {
   //   grades { a: 967 ab: 614 b: 938 bc: 544 c: 453 d: 299 f: 70 }
   //   first_year: 2019
   //   last_year: 2026
-  //   grade_reports: 40
   // }
   // ```
   rpc ShowInstructorPage(ShowInstructorPageRequest) returns (ShowInstructorPageResponse) {
@@ -101,8 +100,4 @@ message InstructorPageCourse {
 
   // The year of the last term they taught the course in.
   int32 last_year = 4;
-
-  // How many grade reports with grades they're credited with in the course,
-  // so `grades` over it is their average class size in it.
-  int64 grade_reports = 5;
 }

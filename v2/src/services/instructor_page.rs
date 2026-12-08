@@ -81,7 +81,6 @@ fn page(rows: InstructorPageRows) -> Result<ShowInstructorPageResponse, Status> 
                     grades: wire_counts(c.counts),
                     first_year: int32("first_year", Term::new(c.first_term_code).year)?,
                     last_year: int32("last_year", Term::new(c.last_term_code).year)?,
-                    grade_reports: c.grade_reports,
                     course: Some(wire_course(c.course)?),
                 })
             })
