@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO accounts (kind, rate_burst, rate_per_second, created_at, updated_at)\n         VALUES ('personal', ?1, ?2, ?3, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))\n         RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "name": "id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "36debd8961ee5b928a4afcbda4ba33eeb5a82ca9ee0235c80d82a346b5059595"
+}

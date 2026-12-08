@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT p.account_id, t.source AS \"source?: TokenSource\"\n               FROM personal_accounts p LEFT JOIN tokens t USING (account_id)\n               WHERE p.github_id = ?1",
+  "describe": {
+    "columns": [
+      {
+        "name": "account_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "name": "source?: TokenSource",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "tokens",
+            "name": "source"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true
+    ]
+  },
+  "hash": "8da83084ccbe42b655a9fcc18438b3755dd0780e03fb0ab086ba2f57cce912ad"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "DELETE FROM tokens WHERE account_id = ?1 AND source = 'v1'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3be2bcaba97990c93be6a9e6492749847cdf94e18c7c0ebcb5e702a8c64e0416"
+}

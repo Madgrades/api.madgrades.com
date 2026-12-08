@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE personal_accounts SET github_login = ?2, name = ?3, email = ?4\n             WHERE account_id = ?1",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "e6da2501a84e25e8d77297719835d08ed511827527c0cd7e24bc2e37d375686b"
+}
