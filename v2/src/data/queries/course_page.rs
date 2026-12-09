@@ -61,6 +61,25 @@ pub struct TermCounts {
     pub counts: GpaCounts,
 }
 
+/// Source provenance for one term of a course's grade reports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TermSource {
+    /// The term's code, such as `1264`.
+    pub term_code: i64,
+    /// First 1-based page number in the registrar PDF grade report.
+    pub pdf_page_start: Option<i64>,
+    /// Last 1-based page number in the registrar PDF grade report.
+    pub pdf_page_end: Option<i64>,
+    /// First 1-based line number in the cleaned CSV file.
+    pub clean_csv_line_start: Option<i64>,
+    /// Last 1-based line number in the cleaned CSV file.
+    pub clean_csv_line_end: Option<i64>,
+    /// First 1-based line number in the raw extracted CSV file.
+    pub raw_csv_line_start: Option<i64>,
+    /// Last 1-based line number in the raw extracted CSV file.
+    pub raw_csv_line_end: Option<i64>,
+}
+
 /// An instructor credited with grade rows of a course, with their counts in
 /// it and the first and last terms of those rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,6 +117,8 @@ pub struct CoursePageRows {
     /// The subject codes of the course's listings in its latest term, the
     /// one most students took first.
     pub latest_subjects: Vec<String>,
+    /// Source provenance for each term with grade reports, oldest first.
+    pub term_sources: Vec<TermSource>,
 }
 
 /// A row of counts in a term, as the `*_terms` views hold them.
@@ -129,6 +150,32 @@ impl From<CountsRow> for TermCounts {
     }
 }
 
+/// A row of provenance columns from `mv_course_terms`.
+#[derive(sqlx::FromRow)]
+struct TermSourceRow {
+    term_code: i64,
+    pdf_page_start: Option<i64>,
+    pdf_page_end: Option<i64>,
+    clean_csv_line_start: Option<i64>,
+    clean_csv_line_end: Option<i64>,
+    raw_csv_line_start: Option<i64>,
+    raw_csv_line_end: Option<i64>,
+}
+
+impl From<TermSourceRow> for TermSource {
+    fn from(row: TermSourceRow) -> Self {
+        Self {
+            term_code: row.term_code,
+            pdf_page_start: row.pdf_page_start,
+            pdf_page_end: row.pdf_page_end,
+            clean_csv_line_start: row.clean_csv_line_start,
+            clean_csv_line_end: row.clean_csv_line_end,
+            raw_csv_line_start: row.raw_csv_line_start,
+            raw_csv_line_end: row.raw_csv_line_end,
+        }
+    }
+}
+
 /// Reads the course with `id`, which may be a legacy ID or a code, for its
 /// page, with `instructor`'s terms and `term`'s instructors when they're
 /// given. After the ID resolves, the reads run at once.
@@ -144,16 +191,25 @@ pub async fn read(
 ) -> Result<CoursePageRows> {
     let current = courses::resolve(db, id).await?;
     let current = current.as_str();
-    let (course, total, terms, instructors, instructor_terms, term_instructors, latest_subjects) =
-        tokio::try_join!(
-            courses::get(db, current),
-            total(db, current),
-            terms(db, current),
-            instructors(db, current),
-            instructor_terms(db, current, instructor),
-            term_instructors(db, current, term),
-            latest_subjects(db, current),
-        )?;
+    let (
+        course,
+        total,
+        terms,
+        instructors,
+        instructor_terms,
+        term_instructors,
+        latest_subjects,
+        term_sources,
+    ) = tokio::try_join!(
+        courses::get(db, current),
+        total(db, current),
+        terms(db, current),
+        instructors(db, current),
+        instructor_terms(db, current, instructor),
+        term_instructors(db, current, term),
+        latest_subjects(db, current),
+        term_sources(db, current),
+    )?;
     Ok(CoursePageRows {
         course,
         total,
@@ -162,6 +218,7 @@ pub async fn read(
         instructor_terms,
         term_instructors,
         latest_subjects,
+        term_sources,
     })
 }
 
@@ -264,4 +321,25 @@ async fn term_instructors(db: &Database, course: &str, term: Option<i64>) -> Res
     )
     .fetch_all(db.pool())
     .await?)
+}
+
+async fn term_sources(db: &Database, course: &str) -> Result<Vec<TermSource>> {
+    if !db.has_term_sources() {
+        return Ok(Vec::new());
+    }
+    let rows = sqlx::query_as::<_, TermSourceRow>(
+        "SELECT term_code, pdf_page_start, pdf_page_end,
+             clean_csv_line_start, clean_csv_line_end,
+             raw_csv_line_start, raw_csv_line_end
+         FROM mv_course_terms
+         WHERE course_id = ?1
+           AND (pdf_page_start IS NOT NULL
+                OR clean_csv_line_start IS NOT NULL
+                OR raw_csv_line_start IS NOT NULL)
+         ORDER BY term_code",
+    )
+    .bind(course)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows.into_iter().map(TermSource::from).collect())
 }

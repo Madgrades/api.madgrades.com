@@ -8,6 +8,7 @@
 //! connections once the last request using it finishes.
 
 use std::{
+    collections::HashSet,
     fmt,
     path::{Path, PathBuf},
     sync::{
@@ -19,7 +20,7 @@ use std::{
 
 use arc_swap::ArcSwapOption;
 use sqlx::{
-    AssertSqlSafe, Connection as _, SqliteConnection, SqlitePool,
+    AssertSqlSafe, Connection as _, Row as _, SqliteConnection, SqlitePool,
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
 
@@ -333,6 +334,18 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("instructor_search", &["instructor_id", "name", "aliases"]),
 ];
 
+/// Optional provenance columns on `mv_course_terms`. Newer course-db releases
+/// populate them; older releases omit them and the server returns empty
+/// provenance metadata.
+const PROVENANCE_COLUMNS: &[&str] = &[
+    "pdf_page_start",
+    "pdf_page_end",
+    "clean_csv_line_start",
+    "clean_csv_line_end",
+    "raw_csv_line_start",
+    "raw_csv_line_end",
+];
+
 /// A file that can't be served: it doesn't open, or lacks a table or column
 /// the server reads.
 #[derive(Debug, thiserror::Error)]
@@ -349,6 +362,7 @@ pub struct Database {
     pool: SqlitePool,
     vocabularies: search::Vocabularies,
     statements: Arc<AtomicU64>,
+    has_term_sources: bool,
 }
 
 impl Database {
@@ -381,7 +395,7 @@ impl Database {
             .pragma("mmap_size", MMAP_SIZE);
         // Check the file with one connection first: a pool would retry a file
         // that isn't a database until it timed out.
-        check(&options).await.map_err(|source| OpenError {
+        let has_term_sources = check(&options).await.map_err(|source| OpenError {
             path: path.clone(),
             source,
         })?;
@@ -406,6 +420,7 @@ impl Database {
             .connect_lazy_with(options);
         let db = Self {
             statements,
+            has_term_sources,
             ..Self::with_pool(path.clone(), version, pool)
         };
         // Search reads the vocabularies on every query, so they're built
@@ -429,6 +444,7 @@ impl Database {
             pool,
             vocabularies: search::Vocabularies::default(),
             statements: Arc::new(AtomicU64::new(0)),
+            has_term_sources: false,
         }
     }
 
@@ -464,6 +480,12 @@ impl Database {
         &self.vocabularies
     }
 
+    /// Whether `mv_course_terms` includes the optional source provenance columns.
+    #[must_use]
+    pub fn has_term_sources(&self) -> bool {
+        self.has_term_sources
+    }
+
     /// Closes the database's connections, waiting for reads in progress.
     pub async fn close(&self) {
         self.pool.close().await;
@@ -481,7 +503,8 @@ impl fmt::Debug for Database {
 
 /// Checks that the database `options` opens is intact, has the tables and
 /// columns the server reads, and that a connection can be configured.
-async fn check(options: &SqliteConnectOptions) -> sqlx::Result<()> {
+/// Returns whether `mv_course_terms` includes the optional provenance columns.
+async fn check(options: &SqliteConnectOptions) -> sqlx::Result<bool> {
     let mut connection = SqliteConnection::connect_with(options).await?;
     // A truncated or corrupt download fails here, before it's swapped in,
     // rather than in the middle of requests. quick_check reads every page
@@ -513,8 +536,18 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<()> {
              {MV_SCHEMA_VERSION}"
         )));
     }
+    let term_columns: HashSet<String> = sqlx::query("PRAGMA table_info(mv_course_terms)")
+        .fetch_all(&mut connection)
+        .await?
+        .into_iter()
+        .map(|row| row.try_get::<String, _>("name"))
+        .collect::<sqlx::Result<_>>()?;
+    let has_term_sources = PROVENANCE_COLUMNS
+        .iter()
+        .all(|column| term_columns.contains(*column));
     configure(&mut connection).await?;
-    connection.close().await
+    connection.close().await?;
+    Ok(has_term_sources)
 }
 
 /// Prepares a connection for searching, then makes it read-only for queries

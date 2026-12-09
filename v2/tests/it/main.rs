@@ -15,6 +15,7 @@ mod icons;
 mod import_v1;
 mod limits;
 mod mcp;
+mod provenance;
 mod search_pages;
 mod serve;
 mod support;

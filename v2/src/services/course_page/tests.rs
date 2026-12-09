@@ -4,9 +4,9 @@
 use googletest::prelude::*;
 use tonic::Code;
 
-use super::gpa_series;
+use super::{gpa_series, wire_term_source};
 use crate::{
-    data::queries::course_page::{GpaCounts, TermCounts},
+    data::queries::course_page::{GpaCounts, TermCounts, TermSource},
     proto::madgrades::v2::{
         CoursePageCourse, CoursePageSelection, ShowCoursePageRequest,
         course_page_service_client::CoursePageServiceClient,
@@ -311,5 +311,156 @@ async fn shows_a_course_by_its_code_with_its_latest_listings() {
             .await
             .latest_subjects,
         elements_are![eq("subjects/600")]
+    );
+}
+
+#[gtest]
+fn builds_canonical_term_source_urls() {
+    let single = wire_term_source(&TermSource {
+        term_code: 1264,
+        pdf_page_start: Some(110),
+        pdf_page_end: Some(110),
+        clean_csv_line_start: Some(42),
+        clean_csv_line_end: Some(42),
+        raw_csv_line_start: Some(88),
+        raw_csv_line_end: Some(88),
+    })
+    .unwrap();
+    expect_that!(
+        single.pdf_url,
+        eq(
+            "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/grades/1264-grades.pdf#page=110"
+        )
+    );
+    expect_that!(
+        single.clean_csv_url,
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1264.csv#L42"
+        )
+    );
+    expect_that!(
+        single.raw_csv_url,
+        eq("https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1264-PDGR.csv#L88")
+    );
+
+    let range = wire_term_source(&TermSource {
+        term_code: 1252,
+        pdf_page_start: Some(10),
+        pdf_page_end: Some(12),
+        clean_csv_line_start: Some(100),
+        clean_csv_line_end: Some(105),
+        raw_csv_line_start: Some(210),
+        raw_csv_line_end: Some(216),
+    })
+    .unwrap();
+    expect_that!(
+        range.pdf_url,
+        eq(
+            "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/grades/1252-grades.pdf#page=10"
+        )
+    );
+    expect_that!(
+        range.clean_csv_url,
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv#L100-L105"
+        )
+    );
+    expect_that!(
+        range.raw_csv_url,
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv#L210-L216"
+        )
+    );
+
+    let missing = wire_term_source(&TermSource {
+        term_code: 1244,
+        pdf_page_start: None,
+        pdf_page_end: None,
+        clean_csv_line_start: None,
+        clean_csv_line_end: None,
+        raw_csv_line_start: None,
+        raw_csv_line_end: None,
+    })
+    .unwrap();
+    expect_that!(missing.pdf_page_start, eq(0));
+    expect_that!(missing.pdf_url, eq(""));
+    expect_that!(missing.clean_csv_url, eq(""));
+    expect_that!(missing.raw_csv_url, eq(""));
+}
+
+#[gtest]
+#[tokio::test]
+async fn omits_term_sources_on_database_without_provenance_columns() {
+    let server = Server::start().await;
+    let page = show(&server, request(CS_252, "", "")).await;
+    expect_that!(page.term_sources, is_empty());
+}
+
+#[gtest]
+#[tokio::test]
+async fn returns_term_sources_when_provenance_columns_exist() {
+    let sql = format!(
+        "ALTER TABLE mv_course_terms ADD COLUMN pdf_page_start INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN pdf_page_end INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN clean_csv_line_start INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN clean_csv_line_end INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN raw_csv_line_start INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN raw_csv_line_end INTEGER;
+         UPDATE mv_course_terms
+            SET pdf_page_start = 44, pdf_page_end = 44,
+                clean_csv_line_start = 15, clean_csv_line_end = 15,
+                raw_csv_line_start = 31, raw_csv_line_end = 31
+          WHERE course_id = '{CS_252}' AND term_code = 1244;
+         UPDATE mv_course_terms
+            SET pdf_page_start = 110, pdf_page_end = 111,
+                clean_csv_line_start = 100, clean_csv_line_end = 105,
+                raw_csv_line_start = 210, raw_csv_line_end = 216
+          WHERE course_id = '{CS_252}' AND term_code = 1252;"
+    );
+    let server = Server::start_with_sql(&sql).await;
+    let page = show(&server, request(CS_252, "", "")).await;
+    expect_that!(page.term_sources.len(), eq(2));
+    let first = &page.term_sources[0];
+    expect_that!(first.term_code, eq(1244));
+    expect_that!(first.pdf_page_start, eq(44));
+    expect_that!(first.pdf_page_end, eq(44));
+    expect_that!(
+        first.pdf_url,
+        eq(
+            "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/grades/1244-grades.pdf#page=44"
+        )
+    );
+    expect_that!(
+        first.clean_csv_url,
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1244.csv#L15"
+        )
+    );
+    expect_that!(
+        first.raw_csv_url,
+        eq("https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1244-PDGR.csv#L31")
+    );
+
+    let second = &page.term_sources[1];
+    expect_that!(second.term_code, eq(1252));
+    expect_that!(second.pdf_page_start, eq(110));
+    expect_that!(second.pdf_page_end, eq(111));
+    expect_that!(
+        second.pdf_url,
+        eq(
+            "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/grades/1252-grades.pdf#page=110"
+        )
+    );
+    expect_that!(
+        second.clean_csv_url,
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv#L100-L105"
+        )
+    );
+    expect_that!(
+        second.raw_csv_url,
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv#L210-L216"
+        )
     );
 }

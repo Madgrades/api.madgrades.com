@@ -17,7 +17,7 @@ use crate::{
     data::queries::course_page::GpaCounts,
     proto::madgrades::v2::{
         Course, CoursePageCourse, CoursePageInstructor, GpaGradeCounts, GpaPoint, Instructor,
-        Subject, Term,
+        Subject, Term, TermSource,
     },
 };
 
@@ -460,6 +460,58 @@ struct Shown {
     instructor: Option<String>,
 }
 
+/// How many recent terms' source links `get_course_grades` includes when no
+/// specific term is selected.
+const RECENT_SOURCES: usize = 5;
+
+/// Links to the registrar PDF and CSV source files for one term.
+#[derive(Debug, Serialize)]
+struct SourceLink {
+    term_code: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pdf_page_start: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pdf_page_end: Option<i32>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pdf_url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    clean_csv_url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    raw_csv_url: String,
+}
+
+impl SourceLink {
+    fn new(source: &TermSource) -> Self {
+        Self {
+            term_code: source.term_code,
+            pdf_page_start: (source.pdf_page_start > 0).then_some(source.pdf_page_start),
+            pdf_page_end: (source.pdf_page_end > 0).then_some(source.pdf_page_end),
+            pdf_url: source.pdf_url.clone(),
+            clean_csv_url: source.clean_csv_url.clone(),
+            raw_csv_url: source.raw_csv_url.clone(),
+        }
+    }
+}
+
+/// Source links for the selected term, or the most recent terms when no term
+/// is selected.
+fn course_sources(sources: &[TermSource], term: Option<&str>) -> Vec<SourceLink> {
+    if let Some(term) = term {
+        let code = term.trim_start_matches("terms/").parse::<i32>().ok();
+        return code
+            .and_then(|c| sources.iter().find(|s| s.term_code == c))
+            .map(SourceLink::new)
+            .into_iter()
+            .collect();
+    }
+    sources
+        .iter()
+        .rev()
+        .take(RECENT_SOURCES)
+        .map(SourceLink::new)
+        .collect()
+}
+
 /// `get_course_grades`' answer.
 #[derive(Debug, Serialize)]
 pub(super) struct CourseGrades {
@@ -474,6 +526,10 @@ pub(super) struct CourseGrades {
     by_term: Vec<TermGrades>,
     /// Who taught the course in the term, with a term and no instructor.
     instructors_in_term: Vec<String>,
+    /// Links to the registrar PDF and CSV files for the shown term, or the
+    /// most recent terms when no term is selected.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sources: Vec<SourceLink>,
     url: String,
 }
 
@@ -519,6 +575,7 @@ impl CourseGrades {
             } else {
                 Vec::new()
             },
+            sources: course_sources(&page.term_sources, term.as_deref()),
             url: site.course(&course, instructor.as_deref(), term.as_deref()),
         }
     }

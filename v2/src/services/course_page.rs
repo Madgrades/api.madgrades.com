@@ -21,14 +21,14 @@ use crate::{
     data::{
         Database, Error,
         queries::{
-            course_page::{self, CoursePageRows, GpaCounts, TermCounts},
+            course_page::{self, CoursePageRows, GpaCounts, TermCounts, TermSource},
             terms::{Season, Term},
         },
     },
     proto::madgrades::v2::{
         CoursePageCourse, CoursePageInstructor, CoursePageSelection, CoursePageTerm,
         GpaGradeCounts, GpaPoint, ShowCoursePageRequest, ShowCoursePageResponse,
-        course_page_service_server,
+        TermSource as WireTermSource, course_page_service_server,
     },
 };
 
@@ -227,7 +227,76 @@ fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCou
             Some(_) => gpa_series(&rows.terms, None)?,
             None => Vec::new(),
         },
+        term_sources: rows
+            .term_sources
+            .iter()
+            .map(wire_term_source)
+            .collect::<Result<_, Status>>()?,
     })
+}
+
+/// Converts a database `TermSource` row to its wire message with canonical
+/// PDF and GitHub CSV URLs.
+pub(super) fn wire_term_source(source: &TermSource) -> Result<WireTermSource, Status> {
+    let term_code = int32("term_code", source.term_code)?;
+    let pdf_page_start = optional_int32("pdf_page_start", source.pdf_page_start)?;
+    let pdf_page_end = optional_int32("pdf_page_end", source.pdf_page_end)?;
+    let clean_csv_line_start = optional_int32("clean_csv_line_start", source.clean_csv_line_start)?;
+    let clean_csv_line_end = optional_int32("clean_csv_line_end", source.clean_csv_line_end)?;
+    let raw_csv_line_start = optional_int32("raw_csv_line_start", source.raw_csv_line_start)?;
+    let raw_csv_line_end = optional_int32("raw_csv_line_end", source.raw_csv_line_end)?;
+
+    let pdf_url = if pdf_page_start > 0 {
+        format!(
+            "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/grades/{term_code}-grades.pdf#page={pdf_page_start}"
+        )
+    } else {
+        String::new()
+    };
+    let clean_csv_url = github_line_url(
+        &format!(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/{term_code}.csv"
+        ),
+        clean_csv_line_start,
+        clean_csv_line_end,
+    );
+    let raw_csv_url = github_line_url(
+        &format!(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/{term_code}-PDGR.csv"
+        ),
+        raw_csv_line_start,
+        raw_csv_line_end,
+    );
+
+    Ok(WireTermSource {
+        term_code,
+        pdf_page_start,
+        pdf_page_end,
+        clean_csv_line_start,
+        clean_csv_line_end,
+        raw_csv_line_start,
+        raw_csv_line_end,
+        pdf_url,
+        clean_csv_url,
+        raw_csv_url,
+    })
+}
+
+fn optional_int32(field: &str, value: Option<i64>) -> Result<i32, Status> {
+    match value {
+        Some(v) => int32(field, v),
+        None => Ok(0),
+    }
+}
+
+fn github_line_url(base: &str, start: i32, end: i32) -> String {
+    if start <= 0 {
+        String::new()
+    } else if end > start {
+        format!("{base}#L{start}-L{end}")
+    } else {
+        format!("{base}#L{start}")
+    }
 }
 
 /// The GPA over time, oldest first: every term with grades is a point. For
