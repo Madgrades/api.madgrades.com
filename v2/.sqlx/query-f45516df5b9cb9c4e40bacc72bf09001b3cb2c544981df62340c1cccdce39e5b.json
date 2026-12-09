@@ -1,0 +1,230 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT instructor_id AS \"id!: String\", a_count, ab_count, b_count, bc_count,\n                 c_count, d_count, f_count, s_count, u_count, cr_count, n_count, p_count,\n                 i_count, nw_count, nr_count, other_count, grade_reports\n             FROM mv_instructor WHERE instructor_id IN (SELECT value FROM json_each(?1))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "instructor_id"
+          }
+        }
+      },
+      {
+        "name": "a_count",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "a_count"
+          }
+        }
+      },
+      {
+        "name": "ab_count",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "ab_count"
+          }
+        }
+      },
+      {
+        "name": "b_count",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "b_count"
+          }
+        }
+      },
+      {
+        "name": "bc_count",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "bc_count"
+          }
+        }
+      },
+      {
+        "name": "c_count",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "c_count"
+          }
+        }
+      },
+      {
+        "name": "d_count",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "d_count"
+          }
+        }
+      },
+      {
+        "name": "f_count",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "f_count"
+          }
+        }
+      },
+      {
+        "name": "s_count",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "s_count"
+          }
+        }
+      },
+      {
+        "name": "u_count",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "u_count"
+          }
+        }
+      },
+      {
+        "name": "cr_count",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "cr_count"
+          }
+        }
+      },
+      {
+        "name": "n_count",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "n_count"
+          }
+        }
+      },
+      {
+        "name": "p_count",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "p_count"
+          }
+        }
+      },
+      {
+        "name": "i_count",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "i_count"
+          }
+        }
+      },
+      {
+        "name": "nw_count",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "nw_count"
+          }
+        }
+      },
+      {
+        "name": "nr_count",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "nr_count"
+          }
+        }
+      },
+      {
+        "name": "other_count",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "other_count"
+          }
+        }
+      },
+      {
+        "name": "grade_reports",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "grade_reports"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f45516df5b9cb9c4e40bacc72bf09001b3cb2c544981df62340c1cccdce39e5b"
+}

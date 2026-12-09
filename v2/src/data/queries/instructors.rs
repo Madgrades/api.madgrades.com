@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use sqlx::FromRow;
 
 use super::{
-    GradeTotals, ids_json, in_order, is_code,
+    GradeTotals, grades, ids_json, in_order, is_code,
     list::{
         AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
         Value, subject, text,
@@ -216,6 +216,19 @@ async fn page(db: &Database, plan: Plan) -> Result<Page<Instructor>> {
     Ok(page.map(Instructor::from))
 }
 
+/// The grade distributions of the instructors with `ids`, by ID, from
+/// `mv_instructor`.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn distributions<'a>(
+    db: &Database,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, grades::Distribution>> {
+    mv_distributions!("mv_instructor", "instructor_id", db, ids)
+}
+
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
@@ -313,5 +326,15 @@ mod tests {
         assert_eq!(instructor.code, "ovaq");
         let error = get(&db, "zzzz").await.unwrap_err();
         assert!(matches!(error, Error::NotFound(m) if m == "instructors/zzzz doesn't exist."));
+    }
+
+    #[tokio::test]
+    async fn batches_instructor_distributions() {
+        let db = database().await;
+        let ids = ["0003467904", "0005886956"];
+        let dists = distributions(&db, ids).await.unwrap();
+        let instructor = get(&db, "0003467904").await.unwrap();
+        assert_eq!(dists["0003467904"].graded(), instructor.grades.graded);
+        assert_eq!(dists.len(), 2);
     }
 }

@@ -38,6 +38,54 @@ macro_rules! term_codes {
     };
 }
 
+/// Batch-reads `Distribution` rows from a materialized view (`$table`) keyed
+/// by `$key_col` for `$ids`.
+macro_rules! mv_distributions {
+    ($table:literal, $key_col:literal, $db:expr, $ids:expr) => {{
+        let json = crate::data::queries::ids_json($ids);
+        let rows = sqlx::query!(
+            "SELECT "
+                + $key_col
+                + r#" AS "id!: String", a_count, ab_count, b_count, bc_count,
+                 c_count, d_count, f_count, s_count, u_count, cr_count, n_count, p_count,
+                 i_count, nw_count, nr_count, other_count, grade_reports
+             FROM "#
+                + $table
+                + " WHERE "
+                + $key_col
+                + " IN (SELECT value FROM json_each(?1))",
+            json
+        )
+        .fetch_all($db.pool())
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let dist = crate::data::queries::grades::Distribution {
+                    a: row.a_count,
+                    ab: row.ab_count,
+                    b: row.b_count,
+                    bc: row.bc_count,
+                    c: row.c_count,
+                    d: row.d_count,
+                    f: row.f_count,
+                    s: row.s_count,
+                    u: row.u_count,
+                    cr: row.cr_count,
+                    n: row.n_count,
+                    p: row.p_count,
+                    i: row.i_count,
+                    nw: row.nw_count,
+                    nr: row.nr_count,
+                    other: row.other_count,
+                    grade_reports: row.grade_reports,
+                };
+                (row.id, dist)
+            })
+            .collect())
+    }};
+}
+
 pub mod course_page;
 pub mod course_summaries;
 pub mod courses;
