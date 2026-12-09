@@ -11,6 +11,7 @@ mod commands;
 mod connect;
 mod docs;
 mod health;
+mod icons;
 mod import_v1;
 mod limits;
 mod mcp;

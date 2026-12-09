@@ -13,6 +13,7 @@ pub mod config;
 pub mod data;
 mod docs;
 pub mod health;
+mod icons;
 pub mod limits;
 pub mod proto;
 mod services;
@@ -149,6 +150,7 @@ pub fn app(state: AppState) -> Router {
         .merge(services::routes(&state))
         .merge(services::mcp::routes(&state))
         .merge(docs::routes())
+        .merge(icons::routes())
         .merge(health::routes())
         .merge(v1)
         .fallback(not_found)

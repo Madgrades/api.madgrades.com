@@ -48,7 +48,7 @@ pub(super) struct Search {
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct CourseInput {
     /// The course: a code such as "COMP SCI 300", "MATH 221" or "CS 577",
-    /// a title such as "Programming II", or a course ID from another tool.
+    /// a title such as "Programming II", or a course ID.
     course: String,
 }
 
@@ -69,7 +69,7 @@ pub(super) struct CourseGradesInput {
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct InstructorInput {
     /// The instructor: a name such as "Marc Renault" or "renault", or an
-    /// instructor ID from another tool.
+    /// instructor ID.
     instructor: String,
 }
 
@@ -145,11 +145,10 @@ impl Madgrades {
         description = concat!(
             "Search UW–Madison courses by code, title words or topic, best match first, \
              with each course's GPA and how many A to F grades it rests on. Matches typos \
-             and nicknames such as \"CS\". Use it to find a course, then get_course for \
-             its details. ",
+             and nicknames such as \"CS\". ",
             data_terms!()
         ),
-        annotations(title = "Search courses", read_only_hint = true, open_world_hint = false)
+        annotations(title = "Search courses", read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn search_courses(
         &self,
@@ -180,7 +179,7 @@ impl Madgrades {
              the course. ",
             data_terms!()
         ),
-        annotations(title = "Get a course", read_only_hint = true, open_world_hint = false)
+        annotations(title = "Get a course", read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn get_course(
         &self,
@@ -206,11 +205,10 @@ impl Madgrades {
         description = concat!(
             "A UW–Madison course's A to F grade distribution and GPA in one term, from \
              one instructor, or both, such as \"CHEM 103\" taught by \"Smith\" in \"Fall \
-             2024\". Without a term, it lists the GPA term by term. Use it to compare \
-             instructors or terms of one course. ",
+             2024\". Without a term, it lists the GPA term by term. ",
             data_terms!()
         ),
-        annotations(title = "Get a course's grades", read_only_hint = true, open_world_hint = false)
+        annotations(title = "Get a course's grades", read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn get_course_grades(
         &self,
@@ -246,9 +244,7 @@ impl Madgrades {
             // The page drops an instructor who has no grades in the term.
             if page.selection.as_ref() != Some(&asked) {
                 return Err(Failure::NoMatch(
-                    "That instructor has no grades in the course in that term. Try \
-                     get_course_grades with only the term to see who taught it."
-                        .to_owned(),
+                    "That instructor has no grades in the course in that term.".to_owned(),
                 ));
             }
             Ok(CourseGrades::new(&page, &subjects, self.site()))
@@ -266,7 +262,7 @@ impl Madgrades {
              across every course they taught and how many A to F grades it rests on. ",
             data_terms!()
         ),
-        annotations(title = "Search instructors", read_only_hint = true, open_world_hint = false)
+        annotations(title = "Search instructors", read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn search_instructors(
         &self,
@@ -294,7 +290,7 @@ impl Madgrades {
              whose names also match. ",
             data_terms!()
         ),
-        annotations(title = "Get an instructor", read_only_hint = true, open_world_hint = false)
+        annotations(title = "Get an instructor", read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn get_instructor(
         &self,
@@ -326,7 +322,7 @@ impl Madgrades {
              its top courses, by most grades given or by GPA. ",
             data_terms!()
         ),
-        annotations(title = "Get a subject", read_only_hint = true, open_world_hint = false)
+        annotations(title = "Get a subject", read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn get_subject(
         &self,
@@ -360,7 +356,7 @@ impl Madgrades {
              217\". ",
             data_terms!()
         ),
-        annotations(title = "Compare courses", read_only_hint = true, open_world_hint = false)
+        annotations(title = "Compare courses", read_only_hint = true, destructive_hint = false, open_world_hint = false)
     )]
     async fn compare_courses(
         &self,
@@ -369,7 +365,7 @@ impl Madgrades {
         let result = async {
             if !(2..=MAX_COMPARED).contains(&courses.len()) {
                 return Err(Failure::NoMatch(format!(
-                    "Pass 2 to {MAX_COMPARED} courses to compare, not {}.",
+                    "A comparison takes 2 to {MAX_COMPARED} courses, not {}.",
                     courses.len()
                 )));
             }
