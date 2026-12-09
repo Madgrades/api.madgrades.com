@@ -81,7 +81,8 @@ fn avatar_url(github_id: i64) -> String {
     format!("https://avatars.githubusercontent.com/u/{github_id}?s=128")
 }
 
-/// The page at `/`: what the API is, a quickstart and links.
+/// The page at `/`: the two ways to use the data, the API and MCP, with how
+/// to start with each.
 #[derive(Template)]
 #[template(path = "index.html")]
 struct IndexPage {
@@ -89,6 +90,8 @@ struct IndexPage {
     /// The URL of the server without a trailing slash, such as
     /// `https://api.madgrades.com`.
     base_url: String,
+    /// The MCP server's URL, such as `https://api.madgrades.com/mcp`.
+    mcp_url: String,
 }
 
 /// A page that says what went wrong.
@@ -229,6 +232,7 @@ pub(super) async fn index(State(state): State<AppState>, jar: SignedCookieJar) -
                     .map(|(account, session)| (account, session.csrf.as_str())),
             ),
             base_url,
+            mcp_url: crate::services::mcp::url(&state),
         },
     )
 }

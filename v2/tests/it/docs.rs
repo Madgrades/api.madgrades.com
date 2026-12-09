@@ -54,6 +54,30 @@ async fn index_lists_services_and_resources() {
 }
 
 #[tokio::test]
+async fn home_page_shows_the_api_and_mcp() {
+    let (status, _, html) = get("/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains(r#"<h2 id="api">Use the API</h2>"#));
+    assert!(html.contains(r#"<h2 id="mcp">Use it in an AI assistant (MCP)</h2>"#));
+    assert!(html.contains(r#"<a href="/docs">Read the API docs</a>"#));
+    assert!(html.contains(r#"<a class="button" href="/docs/mcp">Set up MCP</a>"#));
+    assert!(html.contains("<code>http://localhost:8080/mcp</code>"));
+    assert!(html.contains("claude mcp add --transport http madgrades http://localhost:8080/mcp"));
+    assert!(html.contains("/madgrades.v2.CourseService/SearchCourses"));
+    assert!(html.contains(r#"<a href="/docs/migrate-from-v1">migration guide</a>"#));
+    assert!(html.contains(r#"<h2 id="data">Data and terms of use</h2>"#));
+    assert!(!html.contains('\u{2014}'), "no em-dashes");
+}
+
+#[tokio::test]
+async fn reference_links_to_mcp_near_the_top() {
+    let (_, _, html) = get("/docs").await;
+    let mcp = html.find(r#"<a href="/docs/mcp">Connect the MCP server</a>"#);
+    let resources = html.find("<h2>Resources</h2>");
+    assert!(mcp.is_some() && mcp < resources);
+}
+
+#[tokio::test]
 async fn mcp_page_shows_how_to_connect() {
     let (status, content_type, html) = get("/docs/mcp").await;
     assert_eq!(status, StatusCode::OK);
