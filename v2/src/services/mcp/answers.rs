@@ -13,6 +13,7 @@ use tonic::Code;
 
 use super::resolve::Failure;
 use crate::{
+    config::SiteLinks,
     data::queries::course_page::GpaCounts,
     proto::madgrades::v2::{
         Course, CoursePageCourse, CoursePageInstructor, GpaGradeCounts, GpaPoint, Instructor,
@@ -146,25 +147,47 @@ fn round(value: f64, places: i32) -> f64 {
     (value * scale).round() / scale
 }
 
-/// The links an answer gives, to madgrades.com's pages.
+/// The links an answer gives, to madgrades.com's pages, in the style of the
+/// site's version.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Site<'a>(pub(super) &'a str);
+pub(super) struct Site<'a> {
+    pub(super) url: &'a str,
+    pub(super) links: SiteLinks,
+}
 
 impl Site<'_> {
+    /// The ID the site's course pages know `course` by: v1 knows a course
+    /// that has legacy IDs by the oldest of them.
+    fn course_id<'c>(&self, course: &'c Course) -> &'c str {
+        let id = course.name.trim_start_matches("courses/");
+        match self.links {
+            SiteLinks::V2 => id,
+            SiteLinks::V1 => course.legacy_ids.first().map_or(id, String::as_str),
+        }
+    }
+
+    /// The ID the site knows an instructor by: v1's are numbers, without
+    /// v2's leading zeros.
+    fn instructor_id(&self, name: &str) -> String {
+        let id = name.trim_start_matches("instructors/");
+        match self.links {
+            SiteLinks::V2 => id.to_owned(),
+            SiteLinks::V1 => id
+                .parse::<u64>()
+                .map_or_else(|_| id.to_owned(), |n| n.to_string()),
+        }
+    }
+
     /// A course's page, showing `instructor` and `term` if they're given.
     pub(super) fn course(
         &self,
-        name: &str,
+        course: &Course,
         instructor: Option<&str>,
         term: Option<&str>,
     ) -> String {
-        let id = name.trim_start_matches("courses/");
         let mut query = Vec::new();
         if let Some(instructor) = instructor {
-            query.push(format!(
-                "instructorId={}",
-                instructor.trim_start_matches("instructors/")
-            ));
+            query.push(format!("instructorId={}", self.instructor_id(instructor)));
         }
         if let Some(term) = term {
             query.push(format!("termCode={}", term.trim_start_matches("terms/")));
@@ -174,32 +197,35 @@ impl Site<'_> {
         } else {
             format!("?{}", query.join("&"))
         };
-        format!("{}/courses/{id}{query}", self.0)
+        format!("{}/courses/{}{query}", self.url, self.course_id(course))
     }
 
     /// Two courses side by side.
-    fn comparison(&self, first: &str, second: &str) -> String {
+    fn comparison(&self, first: &Course, second: &Course) -> String {
         format!(
             "{}?compareWith={}",
             self.course(first, None, None),
-            second.trim_start_matches("courses/")
+            self.course_id(second)
         )
     }
 
+    /// An instructor's page, or in v1, which has none, the courses they
+    /// taught.
     fn instructor(&self, name: &str) -> String {
-        format!(
-            "{}/instructors/{}",
-            self.0,
-            name.trim_start_matches("instructors/")
-        )
+        let id = self.instructor_id(name);
+        match self.links {
+            SiteLinks::V2 => format!("{}/instructors/{id}", self.url),
+            SiteLinks::V1 => format!("{}/search?instructors%5B%5D={id}", self.url),
+        }
     }
 
+    /// A subject's page, or in v1, which has none, its courses.
     fn subject(&self, name: &str) -> String {
-        format!(
-            "{}/subjects/{}",
-            self.0,
-            name.trim_start_matches("subjects/")
-        )
+        let code = name.trim_start_matches("subjects/");
+        match self.links {
+            SiteLinks::V2 => format!("{}/subjects/{code}", self.url),
+            SiteLinks::V1 => format!("{}/search?subjects%5B%5D={code}", self.url),
+        }
     }
 }
 
@@ -241,7 +267,7 @@ impl CourseItem {
             id: course.name.clone(),
             gpa: course.gpa.map(|gpa| round(gpa, 2)),
             graded: course.graded,
-            url: site.course(&course.name, None, None),
+            url: site.course(course, None, None),
         }
     }
 
@@ -303,7 +329,7 @@ struct CourseInstructor {
 }
 
 impl CourseInstructor {
-    fn new(instructor: &CoursePageInstructor, course: &str, site: Site) -> Self {
+    fn new(instructor: &CoursePageInstructor, course: &Course, site: Site) -> Self {
         Self {
             name: instructor.display_name.clone(),
             id: instructor.instructor.clone(),
@@ -364,7 +390,7 @@ impl CourseDetail {
                 .cloned()
                 .collect(),
             id: course.name.clone(),
-            url: site.course(&course.name, None, None),
+            url: site.course(&course, None, None),
             grades: grades(page.cumulative.as_ref()),
             first_term: term_name(page.first_term.as_ref()),
             last_term: term_name(page.last_term.as_ref()),
@@ -380,7 +406,7 @@ impl CourseDetail {
             top_instructors: instructors
                 .into_iter()
                 .take(TOP_INSTRUCTORS)
-                .map(|i| CourseInstructor::new(i, &course.name, site))
+                .map(|i| CourseInstructor::new(i, &course, site))
                 .collect(),
         }
     }
@@ -493,7 +519,7 @@ impl CourseGrades {
             } else {
                 Vec::new()
             },
-            url: site.course(&course.name, instructor.as_deref(), term.as_deref()),
+            url: site.course(&course, instructor.as_deref(), term.as_deref()),
         }
     }
 
@@ -643,7 +669,7 @@ impl InstructorDetail {
                         graded: grades.as_ref().map_or(0, |g| g.graded),
                         first_year: taught.first_year,
                         last_year: taught.last_year,
-                        url: site.course(&course.name, Some(&instructor.name), None),
+                        url: site.course(&course, Some(&instructor.name), None),
                     }
                 })
                 .collect(),
@@ -747,6 +773,9 @@ pub(super) struct ComparedCourse {
     first_term: Option<String>,
     last_term: Option<String>,
     url: String,
+    /// The course, for the comparison's link.
+    #[serde(skip)]
+    course: Course,
 }
 
 impl ComparedCourse {
@@ -763,7 +792,8 @@ impl ComparedCourse {
             grades: grades(page.cumulative.as_ref()),
             first_term: term_name(page.first_term.as_ref()),
             last_term: term_name(page.last_term.as_ref()),
-            url: site.course(&course.name, None, None),
+            url: site.course(&course, None, None),
+            course,
         }
     }
 }
@@ -779,7 +809,7 @@ pub(super) struct Comparison {
 impl Comparison {
     pub(super) fn new(courses: Vec<ComparedCourse>, site: Site) -> Self {
         let compare_url = match courses.as_slice() {
-            [first, second] => Some(site.comparison(&first.id, &second.id)),
+            [first, second] => Some(site.comparison(&first.course, &second.course)),
             _ => None,
         };
         Self {
@@ -838,17 +868,22 @@ mod tests {
 
     #[gtest]
     fn links_to_the_site() {
-        let site = Site("https://madgrades.com");
+        let course = |name: &str, legacy: &[&str]| Course {
+            name: format!("courses/{name}"),
+            legacy_ids: legacy.iter().map(|&id| id.to_owned()).collect(),
+            ..Course::default()
+        };
+        let (a, b) = (course("a", &["old-a"]), course("b", &[]));
+        let site = Site {
+            url: "https://madgrades.com",
+            links: SiteLinks::V2,
+        };
         expect_that!(
-            site.course(
-                "courses/abc",
-                Some("instructors/0000000001"),
-                Some("terms/1252")
-            ),
-            eq("https://madgrades.com/courses/abc?instructorId=0000000001&termCode=1252")
+            site.course(&a, Some("instructors/0000000001"), Some("terms/1252")),
+            eq("https://madgrades.com/courses/a?instructorId=0000000001&termCode=1252")
         );
         expect_that!(
-            site.comparison("courses/a", "courses/b"),
+            site.comparison(&a, &b),
             eq("https://madgrades.com/courses/a?compareWith=b")
         );
         expect_that!(
@@ -858,6 +893,29 @@ mod tests {
         expect_that!(
             site.subject("subjects/266"),
             eq("https://madgrades.com/subjects/266")
+        );
+
+        // v1 knows courses by their legacy IDs, and has no instructor or
+        // subject pages.
+        let v1 = Site {
+            links: SiteLinks::V1,
+            ..site
+        };
+        expect_that!(
+            v1.course(&a, Some("instructors/0000000001"), Some("terms/1252")),
+            eq("https://madgrades.com/courses/old-a?instructorId=1&termCode=1252")
+        );
+        expect_that!(
+            v1.comparison(&b, &a),
+            eq("https://madgrades.com/courses/b?compareWith=old-a")
+        );
+        expect_that!(
+            v1.instructor("instructors/0000000001"),
+            eq("https://madgrades.com/search?instructors%5B%5D=1")
+        );
+        expect_that!(
+            v1.subject("subjects/266"),
+            eq("https://madgrades.com/search?subjects%5B%5D=266")
         );
     }
 

@@ -16,7 +16,9 @@ use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, text_form
 
 use crate::proto::{
     FULL_DESCRIPTOR_SET,
-    madgrades::config::v1::{self as file, course_data::Updates as FileUpdates},
+    madgrades::config::v1::{
+        self as file, SiteLinks as FileSiteLinks, course_data::Updates as FileUpdates,
+    },
 };
 
 /// The variable with the path to the configuration file. Without it, the
@@ -126,6 +128,18 @@ pub struct Config {
     pub v1_url: Option<Url>,
     /// The madgrades.com site that the MCP server's results link to.
     pub site_url: Url,
+    /// Which of the site's pages the MCP server's results link to.
+    pub site_links: SiteLinks,
+}
+
+/// The madgrades.com pages that links go to.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SiteLinks {
+    /// v2's pages, by v2's IDs.
+    #[default]
+    V2,
+    /// v1's pages, by v1's IDs, while madgrades.com still serves v1.
+    V1,
 }
 
 /// Where the server keeps course-db's releases, and how it checks for new
@@ -231,6 +245,7 @@ impl Default for Config {
             trusted_proxy: false,
             v1_url: None,
             site_url: url(DEFAULT_SITE_URL),
+            site_links: SiteLinks::V2,
         }
     }
 }
@@ -297,6 +312,10 @@ impl Config {
         var: &impl Fn(&str) -> Option<String>,
     ) -> Result<Self, ConfigError> {
         let defaults = Self::default();
+        let site_links = match file.site_links() {
+            FileSiteLinks::Unspecified | FileSiteLinks::V2 => SiteLinks::V2,
+            FileSiteLinks::V1 => SiteLinks::V1,
+        };
         let addr = match file.listen_address {
             Some(value) => value.parse().map_err(|_| ConfigError::Invalid {
                 name: "listen_address",
@@ -377,6 +396,7 @@ impl Config {
             trusted_proxy: file.trusted_proxy,
             v1_url,
             site_url,
+            site_links,
         })
     }
 }
