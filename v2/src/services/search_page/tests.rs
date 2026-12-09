@@ -155,3 +155,28 @@ async fn shows_the_course_being_compared_when_it_exists() {
     .await;
     expect_that!(page.compare_course, none());
 }
+
+#[gtest]
+#[tokio::test]
+async fn shows_a_course_s_grades_and_when_it_was_offered() {
+    let server = Server::start().await;
+    let page = show(&server, query("comp sci 252")).await;
+    let cs_252 = &page.courses[0];
+
+    // The fixture's terms are Spring 2024 and Fall 2024, both recent.
+    let graded = cs_252.grades.as_ref().map_or(0, |g| g.graded);
+    expect_that!(graded, gt(0));
+    expect_that!(
+        cs_252.last_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1252"))
+    );
+    expect_that!(
+        cs_252
+            .recent_terms
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&"terms/1244"), eq(&"terms/1252")]
+    );
+    expect_that!(cs_252.recent_graded_per_year, eq(f64::from(graded) / 3.0));
+}

@@ -7,7 +7,9 @@ use super::{int32, names};
 use crate::{data::queries::grades as data, proto::madgrades::v2 as wire};
 
 /// A distribution of grades as its wire message.
-fn distribution(distribution: &data::Distribution) -> Result<wire::GradeDistribution, Status> {
+pub(super) fn distribution(
+    distribution: &data::Distribution,
+) -> Result<wire::GradeDistribution, Status> {
     let count = |what, value| int32(what, value);
     Ok(wire::GradeDistribution {
         a_count: count("a_count", distribution.a)?,

@@ -254,3 +254,38 @@ async fn rejects_a_request_without_an_entity_or_with_a_negative_minimum() {
     .unwrap_err();
     expect_that!(error.code(), eq(Code::InvalidArgument));
 }
+
+#[gtest]
+#[tokio::test]
+async fn shows_a_course_row_s_grades_and_terms_and_none_for_other_rows() {
+    let server = Server::start().await;
+    let courses = show(&server, request(ExploreEntity::Courses))
+        .await
+        .unwrap();
+    let instructors = show(&server, request(ExploreEntity::Instructors))
+        .await
+        .unwrap();
+
+    let cs_252 = courses
+        .rows
+        .iter()
+        .find(|r| r.resource == format!("courses/{CS_252}"))
+        .unwrap();
+    expect_that!(
+        cs_252.grades.as_ref().map(|g| g.graded),
+        some(eq(cs_252.graded))
+    );
+    expect_that!(
+        cs_252.last_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1252"))
+    );
+    expect_that!(cs_252.recent_terms.len(), eq(2));
+    expect_that!(
+        cs_252.recent_graded_per_year,
+        eq(f64::from(cs_252.graded) / 3.0)
+    );
+    expect_true!(instructors.rows.iter().all(|r| r.grades.is_none()
+        && r.last_term.is_none()
+        && r.recent_terms.is_empty()
+        && r.recent_graded_per_year == 0.0));
+}

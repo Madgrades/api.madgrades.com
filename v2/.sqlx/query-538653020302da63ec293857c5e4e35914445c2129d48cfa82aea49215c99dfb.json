@@ -1,0 +1,251 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH newest(code) AS (SELECT max(term_code) FROM course_offerings)\n           SELECT m.course_id AS \"course_id!\", m.a_count, m.ab_count, m.b_count, m.bc_count,\n               m.c_count, m.d_count, m.f_count, m.s_count, m.u_count, m.cr_count, m.n_count,\n               m.p_count, m.i_count, m.nw_count, m.nr_count, m.other_count, m.grade_reports,\n               t.last_term_code AS \"last_term_code!: i64\",\n               t.recent_term_codes AS \"recent_term_codes!: String\",\n               t.recent_graded AS \"recent_graded!: i64\"\n           FROM (SELECT course_id, max(term_code) AS last_term_code,\n                   json_group_array(term_code) FILTER (WHERE recent) AS recent_term_codes,\n                   coalesce(sum(a_count + ab_count + b_count + bc_count + c_count + d_count\n                       + f_count) FILTER (WHERE recent), 0) AS recent_graded\n               FROM (SELECT *, term_code > (SELECT code FROM newest) - ?2 AS recent\n                   FROM mv_course_terms\n                   WHERE course_id IN (SELECT value FROM json_each(?1)))\n               GROUP BY course_id) t\n           JOIN mv_course m USING (course_id)",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "a_count",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "a_count"
+          }
+        }
+      },
+      {
+        "name": "ab_count",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "ab_count"
+          }
+        }
+      },
+      {
+        "name": "b_count",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "b_count"
+          }
+        }
+      },
+      {
+        "name": "bc_count",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "bc_count"
+          }
+        }
+      },
+      {
+        "name": "c_count",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "c_count"
+          }
+        }
+      },
+      {
+        "name": "d_count",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "d_count"
+          }
+        }
+      },
+      {
+        "name": "f_count",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "f_count"
+          }
+        }
+      },
+      {
+        "name": "s_count",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "s_count"
+          }
+        }
+      },
+      {
+        "name": "u_count",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "u_count"
+          }
+        }
+      },
+      {
+        "name": "cr_count",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "cr_count"
+          }
+        }
+      },
+      {
+        "name": "n_count",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "n_count"
+          }
+        }
+      },
+      {
+        "name": "p_count",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "p_count"
+          }
+        }
+      },
+      {
+        "name": "i_count",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "i_count"
+          }
+        }
+      },
+      {
+        "name": "nw_count",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "nw_count"
+          }
+        }
+      },
+      {
+        "name": "nr_count",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "nr_count"
+          }
+        }
+      },
+      {
+        "name": "other_count",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "other_count"
+          }
+        }
+      },
+      {
+        "name": "grade_reports",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "grade_reports"
+          }
+        }
+      },
+      {
+        "name": "last_term_code!: i64",
+        "ordinal": 18,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "recent_term_codes!: String",
+        "ordinal": 19,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "recent_graded!: i64",
+        "ordinal": 20,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "538653020302da63ec293857c5e4e35914445c2129d48cfa82aea49215c99dfb"
+}

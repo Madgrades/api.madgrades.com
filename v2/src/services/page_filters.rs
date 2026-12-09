@@ -1,17 +1,27 @@
 //! What the explore and search pages share: their subject and instructor
-//! filters, with the chips of those that exist, and their courses' codes.
+//! filters, with the chips of those that exist, and their courses' codes and
+//! summaries.
 
 use std::collections::HashMap;
 
 use tonic::Status;
 
-use super::names::{self, InstructorName, SubjectName};
+use super::{
+    grades,
+    names::{self, InstructorName, SubjectName},
+    term::wire_term,
+};
 use crate::{
     data::{
         Database,
-        queries::{courses::Course, instructors, subjects},
+        queries::{
+            course_summaries::{self, CourseSummary},
+            courses::Course,
+            instructors, subjects,
+            terms::Term as DataTerm,
+        },
     },
-    proto::madgrades::v2::FilterChoice,
+    proto::madgrades::v2::{FilterChoice, GradeDistribution, Term},
 };
 
 /// A page's subject and instructor filters, parsed from its request.
@@ -112,6 +122,45 @@ pub(super) async fn abbreviations<'a>(
         .into_iter()
         .map(|s| (s.code, s.abbreviation))
         .collect())
+}
+
+/// The summaries of `courses`, by ID, read at once for all of them.
+pub(super) async fn summaries<'a>(
+    db: &Database,
+    courses: impl Iterator<Item = &'a Course>,
+) -> Result<HashMap<String, CourseSummary>, Status> {
+    Ok(course_summaries::batch_get(db, courses.map(|c| c.id.as_str())).await?)
+}
+
+/// A course's summary as a search card and an explore row show it.
+#[derive(Default)]
+pub(super) struct WireSummary {
+    pub(super) grades: Option<GradeDistribution>,
+    pub(super) last_term: Option<Term>,
+    pub(super) recent_terms: Vec<Term>,
+    pub(super) recent_graded_per_year: f64,
+}
+
+/// The summary of the course with `id` in `summaries` as its wire fields,
+/// all empty for a course without one.
+pub(super) fn wire_summary(
+    id: &str,
+    summaries: &HashMap<String, CourseSummary>,
+) -> Result<WireSummary, Status> {
+    let Some(summary) = summaries.get(id) else {
+        return Ok(WireSummary::default());
+    };
+    let term = |code| wire_term(DataTerm::new(code));
+    Ok(WireSummary {
+        grades: Some(grades::distribution(&summary.distribution)?),
+        last_term: Some(term(summary.last_term_code)?),
+        recent_terms: summary
+            .recent_term_codes
+            .iter()
+            .map(|&code| term(code))
+            .collect::<Result<_, _>>()?,
+        recent_graded_per_year: summary.recent_graded_per_year,
+    })
 }
 
 /// A course's codes, such as `COMP SCI 577`, one per subject, in the order
