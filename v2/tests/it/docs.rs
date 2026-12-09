@@ -198,3 +198,43 @@ async fn docs_pages_are_laid_out_for_phones() {
         );
     }
 }
+
+/// On phones the header shows the name and a Menu button, a native
+/// `<details>` disclosure that opens the main nav below it, so every page
+/// keeps the same links in one nav. The footer keeps its links.
+#[tokio::test]
+async fn header_has_a_menu_button_for_phones() {
+    for uri in [
+        "/",
+        "/docs",
+        "/docs/course",
+        "/docs/mcp",
+        "/docs/migrate-from-v1",
+    ] {
+        let (_, _, html) = get(uri).await;
+        let header = &html[html.find("<header>").unwrap()..html.find("</header>").unwrap()];
+        assert!(header.contains(r#"<a href="/">Madgrades API</a>"#), "{uri}");
+        assert!(header.contains(r#"<details class="nav-toggle">"#), "{uri}");
+        assert!(
+            header.contains(r#"<summary aria-controls="main-nav">"#),
+            "{uri}"
+        );
+        assert!(header.contains("Menu</summary>"), "{uri}");
+        assert_eq!(header.matches("<nav").count(), 1, "{uri} has one main nav");
+        let nav = &header[header
+            .find(r#"<nav id="main-nav" aria-label="Main">"#)
+            .unwrap()..];
+        for link in [
+            r#"<a href="/docs""#,
+            r#"<a href="/docs/mcp""#,
+            r#"<a href="/docs/migrate-from-v1""#,
+        ] {
+            assert!(nav.contains(link), "{uri} nav lacks {link}");
+        }
+        let footer = &html[html.find("<footer>").unwrap()..];
+        assert!(footer.contains(r#"<a href="https://madgrades.com">madgrades.com</a>"#));
+        assert!(footer.contains(">Source on GitHub</a>"));
+    }
+    let (_, _, html) = get("/docs/mcp").await;
+    assert!(html.contains(r#"<a href="/docs/mcp" aria-current="page">MCP</a>"#));
+}

@@ -101,6 +101,12 @@ async fn shows_the_profile_from_github() {
             page.body
         );
     }
+    // The account menu sits in the main nav, so the phone header's Menu
+    // button reaches it too.
+    let nav = docs.body.find(r#"<nav id="main-nav""#).unwrap();
+    let menu = docs.body.find(r#"<details class="menu">"#).unwrap();
+    let nav_end = nav + docs.body[nav..].find("</nav>").unwrap();
+    assert!(nav < menu && menu < nav_end, "{}", docs.body);
     assert!(tokens.body.contains("Bucky Badger"), "{}", tokens.body);
     assert!(
         tokens

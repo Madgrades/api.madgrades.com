@@ -17,10 +17,10 @@
       <li><code>POST</code> a request as JSON, get JSON back. Connect, gRPC and gRPC-Web work too.</li>
       <li>Send the token in an <code>Authorization: Bearer</code> header.</li>
     </ul>
-<pre><code>curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"query": "comp sci 577"}' \
-  {{ base_url }}/madgrades.v2.CourseService/SearchCourses</code></pre>
+<pre class="wrap"><code><span class="line">curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
+</span><span class="line">  -H "Content-Type: application/json" \
+</span><span class="line">  -d '{"query": "comp sci 577"}' \
+</span><span class="line">  {{ base_url }}/madgrades.v2.CourseService/SearchCourses</span></code></pre>
     <p class="way-actions">
       {%- match nav %}
       {%- when Nav::SignedIn { .. } %}
