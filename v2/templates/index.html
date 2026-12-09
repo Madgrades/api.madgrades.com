@@ -2,53 +2,61 @@
 
 {% block content %}
 <h1>UW–Madison grades, as an API</h1>
-<p>
-  The Madgrades API serves the grade distributions, courses, instructors and
-  subjects behind <a href="https://madgrades.com">madgrades.com</a>: each
-  course's offerings by term, with their sections, meetings, instructors and
-  grades. Call it with JSON over plain HTTP, from <code>curl</code>, any
-  language or a browser on any site, with the
-  <a href="https://connectrpc.com/docs/protocol/">Connect protocol</a>, or with
-  <a href="https://grpc.io">gRPC</a> and gRPC-Web clients generated from its
-  <code>.proto</code> files.
+<p class="lede">
+  Madgrades serves the grade distributions, courses, instructors and subjects
+  behind <a href="https://madgrades.com">madgrades.com</a>. There are two ways
+  to use them.
 </p>
 
-<h2>Quickstart</h2>
-<ol>
-  <li>
-    {%- match nav %}
-    {%- when Nav::SignedIn { .. } %}
-    Make a token on <a href="/account/tokens">your tokens page</a>.
-    {%- when Nav::SignInOff %}
-    Get an API token. Sign-in isn't set up on this server, so it can't make them.
-    {%- else %}
-    <a href="/auth/github">Sign in with GitHub</a> and make a token. It's free.
-    {%- endmatch %}
-  </li>
-  <li>
-    Send it in an <code>Authorization: Bearer</code> header with every call,
-    a <code>POST</code> of the request as JSON to the method's path:
+<div class="ways">
+  <section class="way" aria-labelledby="api">
+    <h2 id="api">Use the API</h2>
+    <p>For developers building an app, a site or a script.</p>
+    <ul>
+      <li>Needs a free API token, which you make after signing in with GitHub.</li>
+      <li><code>POST</code> a request as JSON, get JSON back. Connect, gRPC and gRPC-Web work too.</li>
+      <li>Send the token in an <code>Authorization: Bearer</code> header.</li>
+    </ul>
 <pre><code>curl -H "Authorization: Bearer $MADGRADES_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"query": "comp sci 577"}' \
   {{ base_url }}/madgrades.v2.CourseService/SearchCourses</code></pre>
-  </li>
-  <li>
-    Read the <a href="/docs">docs</a>, which list every resource and method,
-    with example requests and responses.
-  </li>
-</ol>
+    <p class="way-actions">
+      {%- match nav %}
+      {%- when Nav::SignedIn { .. } %}
+      <a class="button" href="/account/tokens">Make a token</a>
+      {%- when Nav::SignInOff %}
+      <span class="muted">Sign-in isn't set up on this server, so it can't make tokens.</span>
+      {%- else %}
+      <a class="button" href="/auth/github">Sign in with GitHub</a>
+      {%- endmatch %}
+      <a href="/docs">Read the API docs</a>
+    </p>
+  </section>
+
+  <section class="way" aria-labelledby="mcp">
+    <h2 id="mcp">Use it in an AI assistant (MCP)</h2>
+    <p>For anyone who wants Claude, ChatGPT or Cursor to look up grades while it answers.</p>
+    <ul>
+      <li>Free, with no account and no token.</li>
+      <li>Add this <a href="https://modelcontextprotocol.io">MCP</a> server URL to your assistant: <code>{{ mcp_url }}</code></li>
+      <li>In Claude Code, it's one command:</li>
+    </ul>
+<pre class="wrap"><code>claude mcp add --transport http madgrades {{ mcp_url }}</code></pre>
+    <p class="way-actions">
+      <a class="button" href="/docs/mcp">Set up MCP</a>
+      <a href="/docs/mcp#tools">See the tools</a>
+    </p>
+  </section>
+</div>
 
 <h2>API v1 is deprecated</h2>
 {% include "docs/v1_deprecated.html" %}
 <p>
-  Deprecated means v1 keeps answering calls as it does today, with no new
-  features, until it's turned off on {{ crate::v1::sunset_day() }}.
-</p>
-<p>
-  Tokens from v1 were carried over: they work with both <code>/v1</code> and
-  this version, sent as <code>Authorization: Bearer</code>. Sign in with the
-  same GitHub account to see yours, give it a new value or delete it. The
+  v1 keeps answering calls as it does today, with no new features, until it's
+  turned off on {{ crate::v1::sunset_day() }}.
+  Tokens from v1 were carried over: they work with both <code>/v1</code> and this version. Sign in with the
+  same GitHub account to see yours. The
   <a href="/docs/migrate-from-v1">migration guide</a> maps every v1 endpoint
   to v2.
 </p>
@@ -58,6 +66,7 @@
 <h2>Links</h2>
 <ul class="links">
   <li><a href="/docs">API reference</a></li>
+  <li><a href="/docs/mcp">MCP setup for AI assistants</a></li>
   <li><a href="/docs/migrate-from-v1">Migrating from v1</a></li>
   <li><a href="https://madgrades.com">madgrades.com</a>, the site built on it</li>
   <li><a href="https://github.com/Madgrades/api.madgrades.com">The source and issues on GitHub</a></li>

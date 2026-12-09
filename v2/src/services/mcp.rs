@@ -36,6 +36,15 @@ use crate::AppState;
 /// The MCP server's path.
 pub(crate) const PATH: &str = "/mcp";
 
+/// The MCP server's URL at the server's own address, as the pages show it.
+pub(crate) fn url(state: &AppState) -> String {
+    state
+        .accounts()
+        .base_url()
+        .join(PATH)
+        .map_or_else(|_| PATH.to_owned(), String::from)
+}
+
 /// What the data is, said in the server's instructions and every tool's
 /// description, as the API's pages say it (`templates/data_terms.html`).
 macro_rules! data_terms {
