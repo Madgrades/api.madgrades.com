@@ -91,6 +91,13 @@ async fn initializes_and_lists_its_tools() {
     assert!(result["capabilities"]["tools"].is_object(), "{result}");
     let instructions = result["instructions"].as_str().unwrap();
     assert!(instructions.contains("isn't affiliated"), "{instructions}");
+    assert!(
+        instructions.contains("registrar's reports"),
+        "{instructions}"
+    );
+    let icon = &result["serverInfo"]["icons"][0];
+    assert_eq!(icon["src"], "http://localhost:8080/icon.png", "{result}");
+    assert_eq!(icon["mimeType"], "image/png");
 
     let (status, body) = post(
         &server,
@@ -124,6 +131,7 @@ async fn initializes_and_lists_its_tools() {
         let description = tool["description"].as_str().unwrap();
         assert!(description.contains("not an official record"), "{tool}");
         assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
+        assert_eq!(tool["annotations"]["destructiveHint"], false, "{tool}");
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
     }
     server.stop().await;
@@ -316,7 +324,7 @@ async fn compares_courses() {
     );
 
     let one = call(&server, "compare_courses", json!({"courses": ["MATH 221"]})).await;
-    assert!(error_text(&one).contains("Pass 2 to 5 courses"));
+    assert!(error_text(&one).contains("takes 2 to 5 courses"));
     server.stop().await;
 }
 
@@ -376,6 +384,66 @@ async fn links_to_v1_pages_when_configured() {
         content(&subject)["url"],
         "https://madgrades.com/search?subjects%5B%5D=266"
     );
+    server.stop().await;
+}
+
+/// The tools' names, which descriptions and results never mention: each
+/// tool's text states facts about itself, not what to call next.
+const TOOLS: [&str; 7] = [
+    "compare_courses",
+    "get_course",
+    "get_course_grades",
+    "get_instructor",
+    "get_subject",
+    "search_courses",
+    "search_instructors",
+];
+
+fn assert_names_no_tool(text: &str) {
+    for tool in TOOLS {
+        assert!(!text.contains(tool), "names {tool}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn descriptions_and_errors_name_no_tool() {
+    let server = Server::start().await;
+    let (_, body) = post(
+        &server,
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    )
+    .await;
+    for tool in body["result"]["tools"].as_array().unwrap() {
+        let description = tool["description"].as_str().unwrap();
+        assert_names_no_tool(description);
+        assert!(!description.contains("point people"), "{description}");
+        assert_names_no_tool(&tool["inputSchema"].to_string());
+    }
+    // Every error a tool answers with, from bad or unknown input.
+    for (name, arguments) in [
+        ("get_course", json!({"course": " "})),
+        ("get_course", json!({"course": "ZZZZ 999"})),
+        ("get_course", json!({"course": "qqqqxxxxzzzz"})),
+        (
+            "get_course",
+            json!({"course": "courses/00000000-0000-0000-0000-000000000000"}),
+        ),
+        ("get_instructor", json!({"instructor": "9999999999"})),
+        ("get_instructor", json!({"instructor": "qqqqxxxxzzzz"})),
+        ("get_subject", json!({"subject": "qqqqxxxxzzzz"})),
+        ("compare_courses", json!({"courses": ["MATH 221"]})),
+        (
+            "get_course_grades",
+            json!({"course": "COMP SCI 300", "term": "Fall 1066"}),
+        ),
+        (
+            "get_course_grades",
+            json!({"course": "COMP SCI 300", "instructor": "qqqqxxxxzzzz"}),
+        ),
+    ] {
+        let result = call(&server, name, arguments.clone()).await;
+        assert_names_no_tool(error_text(&result));
+    }
     server.stop().await;
 }
 
