@@ -8,7 +8,7 @@ mod tests;
 use tonic::{Request, Response, Status};
 
 use super::{
-    int32, names,
+    grades, int32, names,
     page_filters::{self, Filters, Picked},
     respond,
     term::wire_term,
@@ -160,76 +160,9 @@ async fn show(db: &Database, page: &Page) -> Result<ShowExplorePageResponse, Sta
         .at_least("graded", minimums.graded)
         .at_least("average_graded", minimums.average_graded);
     let (rows, total) = match page.entity {
-        Entity::Courses => {
-            let list = list
-                .any_of("subjects", &picked.subject_names)
-                .any_of("instructors", &picked.instructor_names());
-            let found = courses::list(db, &list).await?;
-            let (abbreviations, summaries) = tokio::try_join!(
-                page_filters::abbreviations(db, found.items.iter()),
-                page_filters::summaries(db, found.items.iter()),
-            )?;
-            let rows = found
-                .items
-                .iter()
-                .map(|c| {
-                    let summary = page_filters::wire_summary(&c.id, &summaries)?;
-                    Ok(ExploreRow {
-                        grades: summary.grades,
-                        last_term: summary.last_term,
-                        recent_terms: summary.recent_terms,
-                        recent_graded_per_year: summary.recent_graded_per_year,
-                        ..row(
-                            names::course(&c.id),
-                            c.code.clone(),
-                            c.title.clone(),
-                            page_filters::codes(c, &abbreviations),
-                            &c.grades,
-                        )?
-                    })
-                })
-                .collect::<Result<_, Status>>()?;
-            (rows, found.total_size)
-        }
-        Entity::Instructors => {
-            let list = list.any_of("subjects", &picked.subject_names);
-            let found = if picked.instructor_ids.is_empty() {
-                instructors::list(db, &list).await?
-            } else {
-                instructors::list_among(db, &list, &picked.instructor_ids).await?
-            };
-            let rows = found
-                .items
-                .into_iter()
-                .map(|i| {
-                    row(
-                        names::instructor(&i.id),
-                        i.code,
-                        i.display_name,
-                        Vec::new(),
-                        &i.grades,
-                    )
-                })
-                .collect::<Result<_, _>>()?;
-            (rows, found.total_size)
-        }
-        Entity::Subjects => {
-            let found = subjects::list(db, &list).await?;
-            let rows = found
-                .items
-                .into_iter()
-                .map(|s| {
-                    row(
-                        names::subject(&s.code),
-                        String::new(),
-                        s.display_name,
-                        Vec::new(),
-                        &s.grades,
-                    )
-                })
-                .collect::<Result<_, _>>()?;
-            (rows, found.total_size)
-        }
+        Entity::Courses => course_rows(db, &list, &picked).await?,
+        Entity::Instructors => instructor_rows(db, &list, &picked).await?,
+        Entity::Subjects => subject_rows(db, &list).await?,
     };
     let total = total.unwrap_or_default();
     Ok(ShowExplorePageResponse {
@@ -240,6 +173,109 @@ async fn show(db: &Database, page: &Page) -> Result<ShowExplorePageResponse, Sta
         instructors: picked.instructors,
         first_term,
     })
+}
+
+async fn course_rows(
+    db: &Database,
+    list: &ListRequest,
+    picked: &Picked,
+) -> Result<(Vec<ExploreRow>, Option<i64>), Status> {
+    let list = list
+        .clone()
+        .any_of("subjects", &picked.subject_names)
+        .any_of("instructors", &picked.instructor_names());
+    let found = courses::list(db, &list).await?;
+    let (abbreviations, summaries) = tokio::try_join!(
+        page_filters::abbreviations(db, found.items.iter()),
+        page_filters::summaries(db, found.items.iter()),
+    )?;
+    let rows = found
+        .items
+        .iter()
+        .map(|c| {
+            let summary = page_filters::wire_summary(&c.id, &summaries)?;
+            Ok(ExploreRow {
+                grades: summary.grades,
+                last_term: summary.last_term,
+                recent_terms: summary.recent_terms,
+                recent_graded_per_year: summary.recent_graded_per_year,
+                ..row(
+                    names::course(&c.id),
+                    c.code.clone(),
+                    c.title.clone(),
+                    page_filters::codes(c, &abbreviations),
+                    &c.grades,
+                )?
+            })
+        })
+        .collect::<Result<_, Status>>()?;
+    Ok((rows, found.total_size))
+}
+
+async fn instructor_rows(
+    db: &Database,
+    list: &ListRequest,
+    picked: &Picked,
+) -> Result<(Vec<ExploreRow>, Option<i64>), Status> {
+    let list = list.clone().any_of("subjects", &picked.subject_names);
+    let found = if picked.instructor_ids.is_empty() {
+        instructors::list(db, &list).await?
+    } else {
+        instructors::list_among(db, &list, &picked.instructor_ids).await?
+    };
+    let distributions =
+        instructors::distributions(db, found.items.iter().map(|i| i.id.as_str())).await?;
+    let rows = found
+        .items
+        .into_iter()
+        .map(|i| {
+            let distribution = distributions
+                .get(&i.id)
+                .map(grades::distribution)
+                .transpose()?;
+            Ok(ExploreRow {
+                grades: distribution,
+                ..row(
+                    names::instructor(&i.id),
+                    i.code,
+                    i.display_name,
+                    Vec::new(),
+                    &i.grades,
+                )?
+            })
+        })
+        .collect::<Result<_, Status>>()?;
+    Ok((rows, found.total_size))
+}
+
+async fn subject_rows(
+    db: &Database,
+    list: &ListRequest,
+) -> Result<(Vec<ExploreRow>, Option<i64>), Status> {
+    let found = subjects::list(db, list).await?;
+    let distributions =
+        subjects::distributions(db, found.items.iter().map(|s| s.code.as_str())).await?;
+    let rows = found
+        .items
+        .into_iter()
+        .map(|s| {
+            let distribution = distributions
+                .get(&s.code)
+                .map(grades::distribution)
+                .transpose()?;
+            Ok(ExploreRow {
+                grades: distribution,
+                ..row(
+                    names::subject(&s.code),
+                    String::new(),
+                    s.display_name,
+                    Vec::new(),
+                    &s.grades,
+                )?
+            })
+        })
+        .collect::<Result<_, Status>>()?;
+    Ok((rows, found.total_size))
 }
 
 fn row(

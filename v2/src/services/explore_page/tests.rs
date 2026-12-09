@@ -257,12 +257,15 @@ async fn rejects_a_request_without_an_entity_or_with_a_negative_minimum() {
 
 #[gtest]
 #[tokio::test]
-async fn shows_a_course_row_s_grades_and_terms_and_none_for_other_rows() {
+async fn shows_grade_distributions_for_all_rows_and_terms_only_for_courses() {
     let server = Server::start().await;
     let courses = show(&server, request(ExploreEntity::Courses))
         .await
         .unwrap();
     let instructors = show(&server, request(ExploreEntity::Instructors))
+        .await
+        .unwrap();
+    let subjects = show(&server, request(ExploreEntity::Subjects))
         .await
         .unwrap();
 
@@ -284,8 +287,13 @@ async fn shows_a_course_row_s_grades_and_terms_and_none_for_other_rows() {
         cs_252.recent_graded_per_year,
         eq(f64::from(cs_252.graded) / 3.0)
     );
-    expect_true!(instructors.rows.iter().all(|r| r.grades.is_none()
-        && r.last_term.is_none()
-        && r.recent_terms.is_empty()
-        && r.recent_graded_per_year == 0.0));
+    for rows in [&instructors.rows, &subjects.rows] {
+        expect_false!(rows.is_empty());
+        expect_true!(rows.iter().all(|r| {
+            r.grades.as_ref().is_some_and(|g| g.graded == r.graded)
+                && r.last_term.is_none()
+                && r.recent_terms.is_empty()
+                && r.recent_graded_per_year == 0.0
+        }));
+    }
 }
