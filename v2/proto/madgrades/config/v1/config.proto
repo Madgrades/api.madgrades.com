@@ -58,20 +58,6 @@ message Config {
   SiteLinks site_links = 10;
 }
 
-// The madgrades.com pages that links go to.
-enum SiteLinks {
-  // v2's pages, the default.
-  SITE_LINKS_UNSPECIFIED = 0;
-
-  // v2's pages, by v2's IDs.
-  SITE_LINKS_V2 = 1;
-
-  // v1's pages, by v1's IDs: a course by the legacy ID v1 knows it by, and
-  // an instructor or subject, which v1 has no page for, as a course search
-  // filtered to it.
-  SITE_LINKS_V1 = 2;
-}
-
 // Backups of `api.sqlite`, taken when the server starts and every day after.
 message Backups {
   // The directory the backups are in. Required.
@@ -104,4 +90,18 @@ message CourseData {
     // Stop checking once the server has a release, as when working offline.
     google.protobuf.Empty no_updates = 3;
   }
+}
+
+// The madgrades.com pages that links go to.
+enum SiteLinks {
+  // v2's pages, the default.
+  SITE_LINKS_UNSPECIFIED = 0;
+
+  // v2's pages, by v2's IDs.
+  SITE_LINKS_V2 = 1;
+
+  // v1's pages, by v1's IDs: a course by the legacy ID v1 knows it by, and
+  // an instructor or subject, which v1 has no page for, as a course search
+  // filtered to it.
+  SITE_LINKS_V1 = 2;
 }
