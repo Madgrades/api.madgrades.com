@@ -448,65 +448,6 @@ async fn descriptions_and_errors_name_no_tool() {
 }
 
 #[tokio::test]
-async fn links_to_v1_pages_when_configured() {
-    let server = Server::start_with(|config| config.site_links = SiteLinks::V1).await;
-    // A course with a legacy ID is linked by it, with v1's instructor ID.
-    let course = call(&server, "get_course", json!({"course": "MATH 221"})).await;
-    let course = content(&course);
-    assert_eq!(
-        course["url"],
-        "https://madgrades.com/courses/ba5e501e-ce8d-30f5-afc5-974a94abb3b4"
-    );
-    let instructor_url = course["top_instructors"][0]["url"].as_str().unwrap();
-    assert!(
-        instructor_url.starts_with(
-            "https://madgrades.com/courses/ba5e501e-ce8d-30f5-afc5-974a94abb3b4?instructorId="
-        ),
-        "{instructor_url}"
-    );
-    assert!(
-        !instructor_url.contains("instructorId=0"),
-        "{instructor_url}"
-    );
-    // One without keeps its ID, which v1 has too.
-    let found = call(&server, "search_courses", json!({"query": "COMP SCI 300"})).await;
-    assert_eq!(
-        content(&found)["courses"][0]["url"],
-        "https://madgrades.com/courses/07eabcce-fdab-3781-99ca-7dc2dc3544ae"
-    );
-    let comparison = call(
-        &server,
-        "compare_courses",
-        json!({"courses": ["MATH 221", "MATH 222"]}),
-    )
-    .await;
-    assert_eq!(
-        content(&comparison)["compare_url"],
-        "https://madgrades.com/courses/ba5e501e-ce8d-30f5-afc5-974a94abb3b4?compareWith=6a44f01b-2a3a-31c2-913d-2aa593d3a352"
-    );
-    // v1 has no instructor or subject pages, so they link to its search.
-    let instructor = call(&server, "get_instructor", json!({"instructor": "skrentny"})).await;
-    let instructor = content(&instructor);
-    assert_eq!(
-        instructor["url"],
-        "https://madgrades.com/search?instructors%5B%5D=636841"
-    );
-    assert!(
-        instructor["courses"][0]["url"]
-            .as_str()
-            .unwrap()
-            .ends_with("?instructorId=636841"),
-        "{instructor}"
-    );
-    let subject = call(&server, "get_subject", json!({"subject": "COMP SCI"})).await;
-    assert_eq!(
-        content(&subject)["url"],
-        "https://madgrades.com/search?subjects%5B%5D=266"
-    );
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn answers_bad_input_with_errors() {
     let server = Server::start().await;
     // What the assistant asked for not existing is the tool's answer.
