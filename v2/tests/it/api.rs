@@ -31,6 +31,11 @@ pub(crate) struct Server {
 
 impl Server {
     pub(crate) async fn start() -> Self {
+        Self::start_with(|_| {}).await
+    }
+
+    /// A server whose configuration `configure` changes from the tests'.
+    pub(crate) async fn start_with(configure: impl FnOnce(&mut Config)) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let data_dir = TempDir::new().unwrap();
@@ -38,7 +43,7 @@ impl Server {
             crate::support::write_release(data_dir.path()).await,
             VERSION
         );
-        let config = Config {
+        let mut config = Config {
             addr,
             updates: Updates {
                 data_dir: data_dir.path().to_owned(),
@@ -48,6 +53,7 @@ impl Server {
             api_db: ":memory:".into(),
             ..Config::default()
         };
+        configure(&mut config);
         let state = AppState::new(&config).await.unwrap();
         let (shutdown, shutdown_received) = oneshot::channel::<()>();
         let task = tokio::spawn(madgrades_api::serve(listener, state.clone(), async {

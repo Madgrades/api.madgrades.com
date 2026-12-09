@@ -48,6 +48,7 @@ fn defaults_without_a_file() {
             trusted_proxy: eq(&false),
             v1_url: none(),
             site_url: eq(&Url::parse("https://madgrades.com").unwrap()),
+            site_links: eq(&SiteLinks::V2),
         })
     );
 }
@@ -65,6 +66,7 @@ fn reads_every_field() {
             trusted_proxy: true
             v1_uri: "http://api-v1:80"
             site_uri: "https://staging.madgrades.com"
+            site_links: SITE_LINKS_V1
             course_data {
               dir: "/var/lib/madgrades"
               update_interval { seconds: 60 }
@@ -100,6 +102,7 @@ fn reads_every_field() {
             trusted_proxy: true,
             v1_url: Some(Url::parse("http://api-v1:80").unwrap()),
             site_url: Url::parse("https://staging.madgrades.com").unwrap(),
+            site_links: SiteLinks::V1,
         })
     );
 }

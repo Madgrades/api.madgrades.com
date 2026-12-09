@@ -131,7 +131,10 @@ pub(super) struct CompareInput {
 #[tool_router(vis = "pub(super)")]
 impl Madgrades {
     fn site(&self) -> Site<'_> {
-        Site(&self.state.site)
+        Site {
+            url: &self.state.site,
+            links: self.state.site_links,
+        }
     }
 
     fn lookup(&self) -> Lookup<'_> {

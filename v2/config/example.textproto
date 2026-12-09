@@ -26,6 +26,7 @@ github_app {
 trusted_proxy: true
 v1_uri: "http://api-v1:80"
 site_uri: "https://madgrades.com"
+site_links: SITE_LINKS_V2
 
 course_data {
   dir: "/data"

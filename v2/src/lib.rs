@@ -34,6 +34,7 @@ use tokio::net::TcpListener;
 pub use crate::{accounts::Accounts, config::Config, limits::Limits, v1::V1};
 use crate::{
     cache::ResponseCache,
+    config::SiteLinks,
     data::{
         CourseDb,
         github::{self, GitHubReleases},
@@ -56,6 +57,8 @@ pub struct AppState {
     /// The madgrades.com site the MCP server's results link to, without a
     /// trailing slash.
     site: Arc<str>,
+    /// Which of the site's pages the MCP server's results link to.
+    site_links: SiteLinks,
 }
 
 impl AppState {
@@ -103,6 +106,7 @@ impl AppState {
                 .then(|| config.base_url.host_str().map(Arc::from))
                 .flatten(),
             site: Arc::from(config.site_url.as_str().trim_end_matches('/')),
+            site_links: config.site_links,
         })
     }
 
