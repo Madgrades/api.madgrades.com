@@ -199,7 +199,17 @@ async fn the_site_key_counts_pages_not_calls() {
     )
     .await;
     assert_eq!(response.grpc_status(), Some("8"));
-    assert_eq!(response.headers[header::RETRY_AFTER], "16");
+    let retry_after: u64 = response.headers[header::RETRY_AFTER]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    // One page costs 16 tokens at 1/s; instrumented runs can take over a
+    // second across the 19 requests above.
+    assert!(
+        (10..=16).contains(&retry_after),
+        "expected Retry-After in 10..=16, got {retry_after}"
+    );
 }
 
 #[tokio::test]
