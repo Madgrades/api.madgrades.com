@@ -77,6 +77,20 @@
     }
     .token { display: block; word-break: break-all; user-select: all; }
     .muted { color: var(--muted); }
+    /* The home page's two ways to use the data, side by side when there's
+       room and stacked on phones. A card's min-width 0 keeps a long code
+       line scrolling inside its box instead of widening the page. */
+    .lede { font-size: 1.125rem; }
+    .ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1.25rem; margin: 2rem 0 1rem; }
+    .way { min-width: 0; display: flex; flex-direction: column; padding: 1.25rem 1.25rem 1rem; border: 1px solid var(--border); border-top: 4px solid var(--accent); border-radius: 8px; background: var(--background); }
+    .way h2 { margin: 0 0 0.25rem; }
+    .way > p:first-of-type { margin-top: 0; color: var(--muted); }
+    .way ul { padding-left: 1.25rem; margin: 0.5rem 0; }
+    .way li { margin: 0.25rem 0; }
+    .way pre { margin: 0.75rem 0; font-size: 0.8rem; }
+    /* A one-line command wraps so all of it shows; longer examples scroll. */
+    .way pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .way-actions { margin-top: auto; padding-top: 0.5rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .button {
       display: inline-block;
@@ -162,7 +176,7 @@
        account menu are at least 44px tall to tap. */
     @media (max-width: 36rem), (pointer: coarse) {
       header { padding-top: 0.75rem; }
-      header > a, nav a, .button, .menu summary, .links a { display: inline-flex; align-items: center; min-height: 44px; }
+      header > a, nav a, .button, .menu summary, .links a, .way-actions a { display: inline-flex; align-items: center; min-height: 44px; }
     }
     @media (max-width: 36rem) {
       header { flex-wrap: wrap; row-gap: 0; }
