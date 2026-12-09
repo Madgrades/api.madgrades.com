@@ -137,8 +137,8 @@ message ExploreRow {
   // pages' URLs use; empty for subjects.
   string code = 7;
 
-  // The course's grades in every term it was offered, unset for
-  // instructors and subjects.
+  // The course's, instructor's or subject's grade distribution across every
+  // term.
   GradeDistribution grades = 8;
 
   // The newest term the course was offered in, unset for instructors and

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use sqlx::FromRow;
 
 use super::{
-    GradeTotals, ids_json, in_order,
+    GradeTotals, grades, ids_json, in_order,
     list::{
         AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
         text,
@@ -168,6 +168,19 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Subject>>
     Ok(page.map(Subject::from))
 }
 
+/// The grade distributions of the subjects with `codes`, by code, from
+/// `mv_subject`.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn distributions<'a>(
+    db: &Database,
+    codes: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, grades::Distribution>> {
+    mv_distributions!("mv_subject", "subject_code", db, codes)
+}
+
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
@@ -242,5 +255,14 @@ mod tests {
             codes("graded >= 200 AND average_graded >= 100").await,
             elements_are![eq("266"), eq("448"), eq("600")]
         );
+    }
+
+    #[tokio::test]
+    async fn batches_subject_distributions() {
+        let db = database().await;
+        let dists = distributions(&db, ["266", "320"]).await.unwrap();
+        let cs = get(&db, "266").await.unwrap();
+        assert_eq!(dists["266"].graded(), cs.grades.graded);
+        assert_eq!(dists.len(), 2);
     }
 }
