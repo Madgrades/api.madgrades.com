@@ -153,7 +153,7 @@ pub(super) fn wire_summary(
     let term = |code| wire_term(DataTerm::new(code));
     Ok(WireSummary {
         grades: Some(grades::distribution(&summary.distribution)?),
-        last_term: summary.last_term_code.map(term).transpose()?,
+        last_term: Some(term(summary.last_term_code)?),
         recent_terms: summary
             .recent_term_codes
             .iter()
