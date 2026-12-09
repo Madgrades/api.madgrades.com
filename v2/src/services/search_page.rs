@@ -19,7 +19,7 @@ use crate::{
     AppState,
     data::{
         Database, Error,
-        queries::{ListRequest, courses},
+        queries::{ListRequest, course_summaries::CourseSummary, courses},
         search::{self, CourseSearchRequest},
     },
     proto::madgrades::v2::{
@@ -110,15 +110,18 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
         )?;
         (found, corrected)
     };
-    let abbreviations =
-        page_filters::abbreviations(db, found.items.iter().chain(compared.as_ref())).await?;
+    let shown = || found.items.iter().chain(compared.as_ref());
+    let (abbreviations, summaries) = tokio::try_join!(
+        page_filters::abbreviations(db, shown()),
+        page_filters::summaries(db, shown()),
+    )?;
     let total = found.total_size.unwrap_or_default();
     Ok(ShowSearchPageResponse {
         courses: found
             .items
             .iter()
-            .map(|c| card(c, &abbreviations))
-            .collect(),
+            .map(|c| card(c, &abbreviations, &summaries))
+            .collect::<Result<_, _>>()?,
         total_count: int32("total_count", total)?,
         page_count: int32(
             "page_count",
@@ -126,7 +129,10 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
         )?,
         subjects: picked.subjects,
         instructors: picked.instructors,
-        compare_course: compared.as_ref().map(|c| card(c, &abbreviations)),
+        compare_course: compared
+            .as_ref()
+            .map(|c| card(c, &abbreviations, &summaries))
+            .transpose()?,
         corrected_query: corrected.unwrap_or_default(),
     })
 }
@@ -147,11 +153,20 @@ async fn compared(
     }
 }
 
-fn card(course: &courses::Course, abbreviations: &HashMap<String, String>) -> SearchPageCourse {
-    SearchPageCourse {
+fn card(
+    course: &courses::Course,
+    abbreviations: &HashMap<String, String>,
+    summaries: &HashMap<String, CourseSummary>,
+) -> Result<SearchPageCourse, Status> {
+    let summary = page_filters::wire_summary(&course.id, summaries)?;
+    Ok(SearchPageCourse {
         course: names::course(&course.id),
         title: course.title.clone(),
         codes: page_filters::codes(course, abbreviations),
         code: course.code.clone(),
-    }
+        grades: summary.grades,
+        last_term: summary.last_term,
+        recent_terms: summary.recent_terms,
+        recent_graded_per_year: summary.recent_graded_per_year,
+    })
 }

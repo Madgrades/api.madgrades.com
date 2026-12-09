@@ -165,20 +165,30 @@ async fn show(db: &Database, page: &Page) -> Result<ShowExplorePageResponse, Sta
                 .any_of("subjects", &picked.subject_names)
                 .any_of("instructors", &picked.instructor_names());
             let found = courses::list(db, &list).await?;
-            let abbreviations = page_filters::abbreviations(db, found.items.iter()).await?;
+            let (abbreviations, summaries) = tokio::try_join!(
+                page_filters::abbreviations(db, found.items.iter()),
+                page_filters::summaries(db, found.items.iter()),
+            )?;
             let rows = found
                 .items
                 .iter()
                 .map(|c| {
-                    row(
-                        names::course(&c.id),
-                        c.code.clone(),
-                        c.title.clone(),
-                        page_filters::codes(c, &abbreviations),
-                        &c.grades,
-                    )
+                    let summary = page_filters::wire_summary(&c.id, &summaries)?;
+                    Ok(ExploreRow {
+                        grades: summary.grades,
+                        last_term: summary.last_term,
+                        recent_terms: summary.recent_terms,
+                        recent_graded_per_year: summary.recent_graded_per_year,
+                        ..row(
+                            names::course(&c.id),
+                            c.code.clone(),
+                            c.title.clone(),
+                            page_filters::codes(c, &abbreviations),
+                            &c.grades,
+                        )?
+                    })
                 })
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<_, Status>>()?;
             (rows, found.total_size)
         }
         Entity::Instructors => {
@@ -256,6 +266,7 @@ fn row(
         average_graded,
         gpa: grades.gpa,
         code,
+        ..ExploreRow::default()
     })
 }
 

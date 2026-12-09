@@ -4,7 +4,9 @@
 
 use googletest::prelude::*;
 
-use super::{ListRequest, courses, grades, instructors, offerings, subjects, terms};
+use super::{
+    ListRequest, course_summaries, courses, grades, instructors, offerings, subjects, terms,
+};
 use crate::data::{Database, testing::database};
 
 const CS_252: &str = "cac576c6-784e-3f56-8a53-6000c77c9a70";
@@ -93,6 +95,24 @@ async fn batch_gets_run_one_statement() {
         statements(&db, async || instructors::batch_get(&db, &ids)
             .await
             .unwrap())
+        .await,
+        eq(1)
+    );
+    let course_ids: Vec<String> = courses::list(&db, &page(100))
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|c| c.id)
+        .collect();
+    expect_that!(course_ids.len(), gt(1));
+    expect_that!(
+        statements(&db, async || course_summaries::batch_get(
+            &db,
+            course_ids.iter().map(String::as_str)
+        )
+        .await
+        .unwrap())
         .await,
         eq(1)
     );

@@ -5,6 +5,7 @@ package madgrades.v2;
 import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
+import "madgrades/v2/grades.proto";
 import "madgrades/v2/term.proto";
 
 option java_multiple_files = true;
@@ -135,6 +136,25 @@ message ExploreRow {
   // A course's or instructor's short code, such as `gxsj`, which their
   // pages' URLs use; empty for subjects.
   string code = 7;
+
+  // The course's grades in every term it was offered, unset for
+  // instructors and subjects.
+  GradeDistribution grades = 8;
+
+  // The newest term the course was offered in, unset for instructors and
+  // subjects.
+  Term last_term = 9;
+
+  // The terms the course was offered in during the data's last 3 academic
+  // years: the newest term in the data and the 8 terms before it, 3 falls,
+  // 3 springs and 3 summers. Oldest first; empty if it wasn't offered in
+  // any of them, and for instructors and subjects.
+  repeated Term recent_terms = 10;
+
+  // How many A to F grades the course gave a year on average over the same
+  // 3 years: its A to F grades in `recent_terms` divided by 3. 0 without
+  // any, and for instructors and subjects.
+  double recent_graded_per_year = 11;
 }
 
 // A picked filter's choice, as its chip shows it.

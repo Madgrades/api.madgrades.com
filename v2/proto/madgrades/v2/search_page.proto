@@ -6,6 +6,8 @@ import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "madgrades/v2/explore_page.proto";
+import "madgrades/v2/grades.proto";
+import "madgrades/v2/term.proto";
 
 option java_multiple_files = true;
 option java_outer_classname = "SearchPageProto";
@@ -119,6 +121,22 @@ message SearchPageCourse {
 
   // The course's short code, such as `gxsj`, which its page's URL uses.
   string code = 4;
+
+  // The course's grades in every term it was offered.
+  GradeDistribution grades = 5;
+
+  // The newest term the course was offered in, unset if it never was.
+  Term last_term = 6;
+
+  // The terms the course was offered in during the data's last 3 academic
+  // years: the newest term in the data and the 8 terms before it, 3 falls,
+  // 3 springs and 3 summers. Oldest first; empty if it wasn't offered in
+  // any of them.
+  repeated Term recent_terms = 7;
+
+  // How many A to F grades the course gave a year on average over the same
+  // 3 years: its A to F grades in `recent_terms` divided by 3, or 0 if none.
+  double recent_graded_per_year = 8;
 }
 
 // How the search page sorts its courses.
