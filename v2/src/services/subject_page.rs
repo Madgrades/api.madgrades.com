@@ -5,6 +5,8 @@
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
+
 use tonic::{Request, Response, Status};
 
 use super::{
@@ -12,7 +14,7 @@ use super::{
     course_page::{gpa_series, page_term, wire_counts},
     int32,
     names::SubjectName,
-    respond,
+    page_filters, respond,
     subject::subject as wire_subject,
 };
 use crate::{
@@ -22,7 +24,8 @@ use crate::{
         subject_page::{self, SubjectPageRows},
     },
     proto::madgrades::v2::{
-        ShowSubjectPageRequest, ShowSubjectPageResponse, subject_page_service_server,
+        ShowSubjectPageRequest, ShowSubjectPageResponse, SubjectPageCourse,
+        subject_page_service_server,
     },
 };
 
@@ -55,7 +58,9 @@ impl subject_page_service_server::SubjectPageService for SubjectPageService {
             &request,
             async |db| {
                 let rows = subject_page::read(db, &name.subject, &list).await?;
-                page(rows)
+                let abbreviations =
+                    page_filters::abbreviations(db, rows.courses.items.iter()).await?;
+                page(rows, &abbreviations)
             },
         )
         .await
@@ -63,14 +68,29 @@ impl subject_page_service_server::SubjectPageService for SubjectPageService {
 }
 
 /// The page for a subject's rows.
-fn page(rows: SubjectPageRows) -> Result<ShowSubjectPageResponse, Status> {
+fn page(
+    rows: SubjectPageRows,
+    abbreviations: &HashMap<String, String>,
+) -> Result<ShowSubjectPageResponse, Status> {
+    let mut courses = Vec::with_capacity(rows.courses.items.len());
+    let mut course_rows = Vec::with_capacity(rows.courses.items.len());
+    for course in rows.courses.items {
+        let codes = page_filters::codes(&course, abbreviations);
+        let summary = page_filters::wire_summary(&course.id, &rows.summaries)?;
+        let wire = wire_course(course)?;
+        course_rows.push(SubjectPageCourse {
+            course: Some(wire.clone()),
+            codes,
+            grades: summary.grades,
+            last_term: summary.last_term,
+            recent_terms: summary.recent_terms,
+            recent_graded_per_year: summary.recent_graded_per_year,
+        });
+        courses.push(wire);
+    }
     Ok(ShowSubjectPageResponse {
-        courses: rows
-            .courses
-            .items
-            .into_iter()
-            .map(wire_course)
-            .collect::<Result<_, _>>()?,
+        courses,
+        course_rows,
         next_page_token: rows.courses.next_page_token.unwrap_or_default(),
         total_size: int32("total_size", rows.courses.total_size.unwrap_or_default())?,
         subject: Some(wire_subject(rows.subject)?),

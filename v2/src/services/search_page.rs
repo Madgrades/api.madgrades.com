@@ -5,31 +5,54 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tonic::{Request, Response, Status};
 
 use super::{
     int32,
     names::{self, CourseName},
-    page_filters::{self, Filters},
+    page_filters::{self, Filters, Picked},
     respond,
+    subject::subject as wire_subject,
+    term::wire_term,
 };
 use crate::{
     AppState,
     data::{
         Database, Error,
-        queries::{ListRequest, course_summaries::CourseSummary, courses},
+        queries::{
+            ListRequest,
+            course_summaries::CourseSummary,
+            courses::{
+                self, Course, InstructorCourseMatch, OfferingPattern as DataOfferingPattern,
+                TaughtSort, WhenOffered,
+            },
+            instructors::{self, SearchInstructor},
+            subjects,
+            terms::Term as DataTerm,
+        },
         search::{self, CourseSearchRequest},
     },
     proto::madgrades::v2::{
-        SearchPageCourse, SearchPageSort, ShowSearchPageRequest, ShowSearchPageResponse,
+        MatchedInstructor, OfferingPattern, SearchPageCourse, SearchPageInstructor, SearchPageSort,
+        ShowSearchPageRequest, ShowSearchPageResponse, Subject, SuggestRequest, SuggestResponse,
         search_page_service_server,
     },
 };
 
 /// The courses a page, as madgrades.com shows them.
 const COURSES_PER_PAGE: usize = 25;
+
+/// Default and maximum course suggestions returned by `Suggest`.
+const DEFAULT_SUGGEST_COURSES: usize = 5;
+const MAX_SUGGEST_COURSES: usize = 10;
+
+/// How many subjects and instructors `Suggest` returns.
+const SUGGEST_ENTITY_LIMIT: usize = 3;
+
+/// How many matching instructors `ShowSearchPage` returns.
+const MATCHING_INSTRUCTORS_LIMIT: usize = 5;
 
 /// `SearchPageService`, which reads the current course data.
 pub(super) struct SearchPageService {
@@ -44,10 +67,28 @@ struct Page {
     filters: Filters,
     offset: usize,
     compare_course: Option<CourseName>,
+    when: WhenOffered,
 }
 
 impl Page {
     fn parse(request: &ShowSearchPageRequest) -> Result<Self, Status> {
+        let term_code = match request.term_code {
+            0 => None,
+            n if n > 0 => Some(i64::from(n)),
+            _ => return Err(Status::invalid_argument("term_code can't be negative.")),
+        };
+        let pattern = match OfferingPattern::try_from(request.offering_pattern) {
+            Ok(OfferingPattern::Unspecified) => DataOfferingPattern::Any,
+            Ok(OfferingPattern::EveryTerm) => DataOfferingPattern::EveryTerm,
+            Ok(OfferingPattern::Fall) => DataOfferingPattern::Fall,
+            Ok(OfferingPattern::Spring) => DataOfferingPattern::Spring,
+            Ok(OfferingPattern::Summer) => DataOfferingPattern::Summer,
+            Err(_) => {
+                return Err(Status::invalid_argument(
+                    "offering_pattern isn't an offering pattern.",
+                ));
+            }
+        };
         Ok(Self {
             query: request.query.trim().to_owned(),
             sort: SearchPageSort::try_from(request.sort)
@@ -57,6 +98,7 @@ impl Page {
             compare_course: (!request.compare_course.is_empty())
                 .then(|| CourseName::parse("compare_course", &request.compare_course))
                 .transpose()?,
+            when: WhenOffered { term_code, pattern },
         })
     }
 
@@ -70,6 +112,34 @@ impl Page {
             SearchPageSort::NumberDescending => "number desc",
         }
     }
+
+    fn taught_sort(&self) -> TaughtSort {
+        match self.sort {
+            SearchPageSort::Unspecified => TaughtSort::Recent,
+            SearchPageSort::Number => TaughtSort::Number,
+            SearchPageSort::NumberDescending => TaughtSort::NumberDescending,
+        }
+    }
+}
+
+/// A parsed `Suggest` request.
+struct Suggest {
+    query: search::Query,
+    limit: usize,
+}
+
+impl Suggest {
+    fn parse(request: &SuggestRequest) -> Result<Self, Status> {
+        let query = search::Query::parse(&request.query)?;
+        let limit = match request.limit {
+            0 => DEFAULT_SUGGEST_COURSES,
+            n if n > 0 => usize::try_from(n)
+                .unwrap_or(MAX_SUGGEST_COURSES)
+                .min(MAX_SUGGEST_COURSES),
+            _ => return Err(Status::invalid_argument("limit can't be negative.")),
+        };
+        Ok(Self { query, limit })
+    }
 }
 
 #[tonic::async_trait]
@@ -80,14 +150,91 @@ impl search_page_service_server::SearchPageService for SearchPageService {
     ) -> Result<Response<ShowSearchPageResponse>, Status> {
         let request = request.into_inner();
         let page = Page::parse(&request)?;
-        respond(
+        Box::pin(respond(
             &self.state,
             "madgrades.v2.SearchPageService/ShowSearchPage",
             &request,
             async |db| show(db, &page).await,
+        ))
+        .await
+    }
+
+    async fn suggest(
+        &self,
+        request: Request<SuggestRequest>,
+    ) -> Result<Response<SuggestResponse>, Status> {
+        let request = request.into_inner();
+        let req = Suggest::parse(&request)?;
+        respond(
+            &self.state,
+            "madgrades.v2.SearchPageService/Suggest",
+            &request,
+            async |db| suggest(db, &req).await,
         )
         .await
     }
+}
+
+async fn suggest(db: &Database, req: &Suggest) -> Result<SuggestResponse, Status> {
+    let (courses, subjects, instructors) = tokio::try_join!(
+        suggest_courses(db, &req.query, req.limit),
+        suggest_subjects(db, &req.query),
+        suggest_instructors(db, &req.query),
+    )?;
+    Ok(SuggestResponse {
+        courses,
+        subjects,
+        instructors,
+    })
+}
+
+async fn suggest_courses(
+    db: &Database,
+    query: &search::Query,
+    limit: usize,
+) -> Result<Vec<SearchPageCourse>, Status> {
+    let list = ListRequest::built(0, limit, "")?;
+    let found = courses::search(db, &CourseSearchRequest::from_query(query.clone(), list)).await?;
+    let (abbreviations, summaries) = tokio::try_join!(
+        page_filters::abbreviations(db, found.items.iter()),
+        page_filters::summaries(db, found.items.iter()),
+    )?;
+    found
+        .items
+        .iter()
+        .map(|c| card(c, &abbreviations, &summaries, None))
+        .collect()
+}
+
+async fn suggest_subjects(db: &Database, query: &search::Query) -> Result<Vec<Subject>, Status> {
+    let ids = search::subjects(db, query, SUGGEST_ENTITY_LIMIT).await?;
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    subjects::batch_get(db, &ids)
+        .await?
+        .into_iter()
+        .map(wire_subject)
+        .collect()
+}
+
+async fn suggest_instructors(
+    db: &Database,
+    query: &search::Query,
+) -> Result<Vec<SearchPageInstructor>, Status> {
+    let ids = search::instructors(db, query, SUGGEST_ENTITY_LIMIT).await?;
+    read_search_instructors(db, &ids).await
+}
+
+async fn read_search_instructors(
+    db: &Database,
+    ids: &[String],
+) -> Result<Vec<SearchPageInstructor>, Status> {
+    instructors::search_summaries(db, ids)
+        .await?
+        .into_iter()
+        .map(wire_search_instructor)
+        .collect()
 }
 
 async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Status> {
@@ -97,31 +244,291 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
         page.filters.read(db),
         compared(db, page.compare_course.as_ref())
     )?;
+    if page.query.is_empty() {
+        return Box::pin(show_unfiltered(db, page, picked, compared)).await;
+    }
+    Box::pin(show_query(db, page, picked, compared)).await
+}
+
+async fn show_unfiltered(
+    db: &Database,
+    page: &Page,
+    picked: Picked,
+    compared: Option<Course>,
+) -> Result<ShowSearchPageResponse, Status> {
     let list = ListRequest::built(page.offset, COURSES_PER_PAGE, page.order_by())?
         .any_of("subjects", &picked.subject_names)
         .any_of("instructors", &picked.instructor_names());
-    let (found, corrected) = if page.query.is_empty() {
-        (courses::list(db, &list).await?, None)
+    let found = courses::list_when(db, &list, page.when).await?;
+    let total = found.total_size.unwrap_or_default();
+    build_response(
+        db,
+        found.items,
+        total,
+        picked,
+        compared,
+        None,
+        Vec::new(),
+        None,
+        &HashMap::new(),
+    )
+    .await
+}
+
+async fn show_query(
+    db: &Database,
+    page: &Page,
+    picked: Picked,
+    compared: Option<Course>,
+) -> Result<ShowSearchPageResponse, Status> {
+    let parsed_query = search::Query::parse(&page.query)?;
+    let list = ListRequest::built(page.offset, COURSES_PER_PAGE, page.order_by())?
+        .any_of("subjects", &picked.subject_names)
+        .any_of("instructors", &picked.instructor_names());
+    let search_req = CourseSearchRequest::from_query(parsed_query.clone(), list);
+    let (text_result, corrected, matching_ids) = tokio::try_join!(
+        courses::search_when(db, &search_req, page.when, &[]),
+        search::corrected_course_query(db, &search_req),
+        search::instructors(db, &parsed_query, MATCHING_INSTRUCTORS_LIMIT),
+    )?;
+
+    let top_id = picked
+        .instructor_ids
+        .is_empty()
+        .then(|| matching_ids.first().map(String::as_str))
+        .flatten();
+    let (matching_instructors, taught) =
+        tokio::try_join!(read_search_instructors(db, &matching_ids), async {
+            match top_id {
+                Some(id) => {
+                    courses::taught_by(db, id, &picked.subject_codes, page.when, page.taught_sort())
+                        .await
+                        .map_err(Status::from)
+                }
+                None => Ok(Vec::new()),
+            }
+        })?;
+
+    if taught.is_empty() {
+        let total = text_result.page.total_size.unwrap_or_default();
+        return build_response(
+            db,
+            text_result.page.items,
+            total,
+            picked,
+            compared,
+            corrected,
+            matching_instructors,
+            None,
+            &HashMap::new(),
+        )
+        .await;
+    }
+
+    let taught_map: HashMap<String, (i64, i64)> = taught
+        .iter()
+        .map(|m| (m.course_id.clone(), (m.first_term_code, m.last_term_code)))
+        .collect();
+    let top_instructor = matching_instructors.first().cloned();
+    let (items, total, corrected) = merge_with_taught(
+        db,
+        page,
+        &picked,
+        &parsed_query,
+        text_result,
+        &taught,
+        &taught_map,
+        corrected,
+    )
+    .await?;
+
+    build_response(
+        db,
+        items,
+        total,
+        picked,
+        compared,
+        corrected,
+        matching_instructors,
+        top_instructor.as_ref(),
+        &taught_map,
+    )
+    .await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "combines course text results and instructor-taught matches in one place"
+)]
+async fn merge_with_taught(
+    db: &Database,
+    page: &Page,
+    picked: &Picked,
+    parsed_query: &search::Query,
+    text_result: courses::CourseSearchPage,
+    taught: &[InstructorCourseMatch],
+    taught_map: &HashMap<String, (i64, i64)>,
+    corrected: Option<String>,
+) -> Result<(Vec<Course>, i64, Option<String>), Status> {
+    let text_total = usize::try_from(text_result.page.total_size.unwrap_or_default()).unwrap_or(0);
+    let prefer_instructor = !text_result.has_all_words_match || !text_result.all_words_indexed;
+    let corrected = if prefer_instructor { None } else { corrected };
+
+    if text_total == 0 {
+        let items = batch_taught_slice(db, taught, page.offset, COURSES_PER_PAGE).await?;
+        let total = i64::try_from(taught.len()).unwrap_or(i64::MAX);
+        return Ok((items, total, corrected));
+    }
+
+    if prefer_instructor {
+        return Box::pin(merge_prefer_instructor(
+            db,
+            page,
+            picked,
+            parsed_query,
+            text_result,
+            text_total,
+            taught,
+            taught_map,
+            corrected,
+        ))
+        .await;
+    }
+
+    // Text matches come first, followed by any taught courses not already in
+    // the text search results.
+    let taught_ids: Vec<String> = taught.iter().map(|m| m.course_id.clone()).collect();
+    let in_text: HashSet<String> = if text_total <= COURSES_PER_PAGE && page.offset == 0 {
+        text_result
+            .page
+            .items
+            .iter()
+            .map(|c| c.id.clone())
+            .collect()
     } else {
-        let request = CourseSearchRequest::built(&page.query, list)?;
-        let (found, corrected) = tokio::try_join!(
-            courses::search(db, &request),
-            search::corrected_course_query(db, &request),
-        )?;
-        (found, corrected)
+        courses::matching_ids(
+            db,
+            parsed_query,
+            &picked.subject_names,
+            page.when,
+            &taught_ids,
+        )
+        .await?
+        .into_iter()
+        .collect()
     };
-    let shown = || found.items.iter().chain(compared.as_ref());
+    let extra_taught: Vec<InstructorCourseMatch> = taught
+        .iter()
+        .filter(|m| !in_text.contains(&m.course_id))
+        .cloned()
+        .collect();
+    let mut items = text_result.page.items;
+    let remaining = COURSES_PER_PAGE.saturating_sub(items.len());
+    if remaining > 0 && !extra_taught.is_empty() {
+        let extra_offset = page.offset.saturating_sub(text_total);
+        items.extend(batch_taught_slice(db, &extra_taught, extra_offset, remaining).await?);
+    }
+    let total = i64::try_from(text_total.saturating_add(extra_taught.len())).unwrap_or(i64::MAX);
+    Ok((items, total, corrected))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "merges instructor-first results with remaining text search matches"
+)]
+async fn merge_prefer_instructor(
+    db: &Database,
+    page: &Page,
+    picked: &Picked,
+    parsed_query: &search::Query,
+    text_result: courses::CourseSearchPage,
+    text_total: usize,
+    taught: &[InstructorCourseMatch],
+    taught_map: &HashMap<String, (i64, i64)>,
+    corrected: Option<String>,
+) -> Result<(Vec<Course>, i64, Option<String>), Status> {
+    let mut items = batch_taught_slice(db, taught, page.offset, COURSES_PER_PAGE).await?;
+    let remaining = COURSES_PER_PAGE.saturating_sub(items.len());
+    let text_offset = page.offset.saturating_sub(taught.len());
+    let filtered_total = if text_total <= COURSES_PER_PAGE && page.offset == 0 {
+        let kept: Vec<Course> = text_result
+            .page
+            .items
+            .into_iter()
+            .filter(|c| !taught_map.contains_key(&c.id))
+            .collect();
+        let count = kept.len();
+        items.extend(kept.into_iter().take(remaining));
+        count
+    } else {
+        let taught_ids: Vec<String> = taught.iter().map(|m| m.course_id.clone()).collect();
+        let list = ListRequest::built(text_offset, remaining.max(1), page.order_by())?
+            .any_of("subjects", &picked.subject_names)
+            .any_of("instructors", &picked.instructor_names());
+        let req = CourseSearchRequest::from_query(parsed_query.clone(), list);
+        let extra = courses::search_when(db, &req, page.when, &taught_ids).await?;
+        let count = usize::try_from(extra.page.total_size.unwrap_or_default()).unwrap_or(0);
+        if remaining > 0 {
+            items.extend(extra.page.items.into_iter().take(remaining));
+        }
+        count
+    };
+    let total = i64::try_from(taught.len().saturating_add(filtered_total)).unwrap_or(i64::MAX);
+    Ok((items, total, corrected))
+}
+
+async fn batch_taught_slice(
+    db: &Database,
+    taught: &[InstructorCourseMatch],
+    offset: usize,
+    limit: usize,
+) -> Result<Vec<Course>, Status> {
+    let ids: Vec<&str> = taught
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .map(|m| m.course_id.as_str())
+        .collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(courses::batch_get(db, &ids).await?)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "assembles ShowSearchPageResponse from fetched parts"
+)]
+async fn build_response(
+    db: &Database,
+    items: Vec<Course>,
+    total: i64,
+    picked: Picked,
+    compared: Option<Course>,
+    corrected: Option<String>,
+    matching_instructors: Vec<SearchPageInstructor>,
+    top_instructor: Option<&SearchPageInstructor>,
+    taught_map: &HashMap<String, (i64, i64)>,
+) -> Result<ShowSearchPageResponse, Status> {
+    let shown = || items.iter().chain(compared.as_ref());
     let (abbreviations, summaries) = tokio::try_join!(
         page_filters::abbreviations(db, shown()),
         page_filters::summaries(db, shown()),
     )?;
-    let total = found.total_size.unwrap_or_default();
+    let courses = items
+        .iter()
+        .map(|c| {
+            let matched = top_instructor.and_then(|inst| {
+                taught_map
+                    .get(&c.id)
+                    .map(|&(first, last)| wire_matched_instructor(inst, first, last))
+            });
+            let matched = matched.transpose()?;
+            card(c, &abbreviations, &summaries, matched)
+        })
+        .collect::<Result<_, _>>()?;
     Ok(ShowSearchPageResponse {
-        courses: found
-            .items
-            .iter()
-            .map(|c| card(c, &abbreviations, &summaries))
-            .collect::<Result<_, _>>()?,
+        courses,
         total_count: int32("total_count", total)?,
         page_count: int32(
             "page_count",
@@ -131,9 +538,10 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
         instructors: picked.instructors,
         compare_course: compared
             .as_ref()
-            .map(|c| card(c, &abbreviations, &summaries))
+            .map(|c| card(c, &abbreviations, &summaries, None))
             .transpose()?,
         corrected_query: corrected.unwrap_or_default(),
+        matching_instructors,
     })
 }
 
@@ -153,10 +561,41 @@ async fn compared(
     }
 }
 
+fn wire_search_instructor(instructor: SearchInstructor) -> Result<SearchPageInstructor, Status> {
+    Ok(SearchPageInstructor {
+        instructor: names::instructor(&instructor.id),
+        code: instructor.code,
+        display_name: instructor.display_name,
+        first_term: instructor
+            .first_term_code
+            .map(|code| wire_term(DataTerm::new(code)))
+            .transpose()?,
+        last_term: instructor
+            .last_term_code
+            .map(|code| wire_term(DataTerm::new(code)))
+            .transpose()?,
+    })
+}
+
+fn wire_matched_instructor(
+    instructor: &SearchPageInstructor,
+    first_term_code: i64,
+    last_term_code: i64,
+) -> Result<MatchedInstructor, Status> {
+    Ok(MatchedInstructor {
+        instructor: instructor.instructor.clone(),
+        display_name: instructor.display_name.clone(),
+        code: instructor.code.clone(),
+        first_year: int32("first_year", DataTerm::new(first_term_code).year)?,
+        last_year: int32("last_year", DataTerm::new(last_term_code).year)?,
+    })
+}
+
 fn card(
     course: &courses::Course,
     abbreviations: &HashMap<String, String>,
     summaries: &HashMap<String, CourseSummary>,
+    matched_instructor: Option<MatchedInstructor>,
 ) -> Result<SearchPageCourse, Status> {
     let summary = page_filters::wire_summary(&course.id, summaries)?;
     Ok(SearchPageCourse {
@@ -168,5 +607,6 @@ fn card(
         last_term: summary.last_term,
         recent_terms: summary.recent_terms,
         recent_graded_per_year: summary.recent_graded_per_year,
+        matched_instructor,
     })
 }

@@ -1,0 +1,64 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT i.instructor_id AS \"id!\",\n               coalesce(i.name, '') AS \"display_name!: String\",\n               coalesce(i.code, '') AS \"code!: String\",\n               m.first_term_code AS \"first_term_code?: i64\",\n               m.last_term_code AS \"last_term_code?: i64\"\n           FROM instructors i\n           LEFT JOIN mv_instructor m USING (instructor_id)\n           WHERE i.instructor_id IN (SELECT value FROM json_each(?1))",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "instructors",
+            "name": "instructor_id"
+          }
+        }
+      },
+      {
+        "name": "display_name!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "code!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "first_term_code?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "first_term_code"
+          }
+        }
+      },
+      {
+        "name": "last_term_code?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_instructor",
+            "name": "last_term_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "e462a9976345fc33cefe59891bc0566b0f825fe9aeadb7abd55ed453b4ebe575"
+}

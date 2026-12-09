@@ -47,6 +47,27 @@ impl Server {
         Self::serving(state, Some(fixture)).await
     }
 
+    pub(crate) async fn start_with_sql(sql: &str) -> Self {
+        let config = Config {
+            api_db: ":memory:".into(),
+            ..Config::default()
+        };
+        let state = AppState::new(&config).await.unwrap();
+        let fixture = Fixture::new().await;
+        let pool = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new().filename(fixture.path()),
+        )
+        .await
+        .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        state.course_db().swap(fixture.database().await);
+        Self::serving(state, Some(fixture)).await
+    }
+
     /// A server of `state`, whatever course data it has.
     pub(crate) async fn serve(state: AppState) -> Self {
         Self::serving(state, None).await

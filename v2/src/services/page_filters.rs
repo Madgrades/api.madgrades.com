@@ -35,6 +35,8 @@ pub(super) struct Picked {
     /// Every subject asked for, as resource names: one that doesn't exist
     /// matches nothing, as in v1.
     pub(super) subject_names: Vec<String>,
+    /// Every subject asked for, as subject codes.
+    pub(super) subject_codes: Vec<String>,
     /// The IDs of the instructors asked for that exist: one that doesn't is
     /// left out, as v1 ignored it.
     pub(super) instructor_ids: Vec<String>,
@@ -77,6 +79,7 @@ impl Filters {
         )?;
         Ok(Picked {
             subject_names: self.subjects.iter().map(|s| names::subject(s)).collect(),
+            subject_codes: self.subjects.clone(),
             instructor_ids: instructors.iter().map(|i| i.id.clone()).collect(),
             subjects: subjects
                 .into_iter()

@@ -12,6 +12,20 @@ use crate::data::{Database, Result};
 /// How many academic years count as recent, back from the newest term.
 pub const RECENT_YEARS: i64 = 3;
 
+/// The term code threshold for recent terms: terms strictly greater than this
+/// fall within the last [`RECENT_YEARS`] academic years, or `None` if there
+/// are no offerings.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn recent_term_cutoff(db: &Database) -> Result<Option<i64>> {
+    let newest: Option<i64> = sqlx::query_scalar!("SELECT max(term_code) FROM course_offerings")
+        .fetch_one(db.pool())
+        .await?;
+    Ok(newest.map(|code| code - 10 * RECENT_YEARS))
+}
+
 /// A course's grades and the terms it was offered in, as a list shows them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CourseSummary {

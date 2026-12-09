@@ -3,10 +3,13 @@
 //! key-prefix range, and a page of the subject's courses is one range of the
 //! index for its sort.
 
+use std::collections::HashMap;
+
 use sqlx::FromRow;
 
 use super::{
     course_page::{CountsRow, GpaCounts, TermCounts},
+    course_summaries::{self, CourseSummary},
     courses::{self, Course},
     list::{ListRequest, Page, Plan},
     subjects::{self, Subject},
@@ -27,6 +30,8 @@ pub struct SubjectPageRows {
     pub terms: Vec<TermCounts>,
     /// A page of the courses with an offering listed under it.
     pub courses: Page<Course>,
+    /// The grade distributions and offering cues for `courses`, by course ID.
+    pub summaries: HashMap<String, CourseSummary>,
 }
 
 struct TotalRow {
@@ -77,7 +82,10 @@ pub async fn read(db: &Database, code: &str, request: &ListRequest) -> Result<Su
         plan.page::<CourseIdRow>(db, "SELECT course_id AS id FROM mv_subject_courses"),
     )?;
     let course_ids: Vec<&str> = ids.items.iter().map(|row| row.id.as_str()).collect();
-    let courses = courses::batch_get(db, &course_ids).await?;
+    let (courses, summaries) = tokio::try_join!(
+        courses::batch_get(db, &course_ids),
+        course_summaries::batch_get(db, course_ids.iter().copied()),
+    )?;
     Ok(SubjectPageRows {
         subject,
         total: total.as_ref().map_or_default(|row| GpaCounts {
@@ -96,6 +104,7 @@ pub async fn read(db: &Database, code: &str, request: &ListRequest) -> Result<Su
             next_page_token: ids.next_page_token,
             total_size: ids.total_size,
         },
+        summaries,
     })
 }
 
