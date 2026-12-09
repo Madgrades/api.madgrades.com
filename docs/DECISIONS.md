@@ -262,6 +262,14 @@ a new entry, not an edit.
   question). Sources: [MCP transports](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports),
   [rmcp](https://github.com/modelcontextprotocol/rust-sdk). #189.
 
+- **The Docker image job runs madgrades.com's Playwright suite against the
+  image it built** (2026-12-08). The site is the API's main client and its
+  suite is hermetic (a committed course-db fixture, `no_updates`, the
+  browser reaching only the site), so it runs on every PR here as well as
+  on the site's. It uses the site's main branch built from source, the
+  same code its image is built from, so no site image is pulled. The repo
+  is public, so the hosted minutes are free.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's

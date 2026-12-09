@@ -17,6 +17,7 @@ production or to GitHub.
 | Search parity | v2's search ranking the same as course-db's | `cd v2 && cargo test data::search` | every PR |
 | Typo suite | a typo losing the course it names | see [Typo suite](#typo-suite) | CI's Budget job, every PR |
 | Coverage floor | untested code | `cd v2 && cargo llvm-cov --fail-under-lines 90` | every PR |
+| Site end-to-end | a change that breaks a madgrades.com page | madgrades.com's `npm run e2e:hermetic` with `E2E_API_IMAGE` set to a local image (see [CI](#ci)) | CI's Docker image job, every PR and main |
 
 ## Time budget
 
@@ -96,5 +97,18 @@ Read-only. Never create accounts or data in production.
 
 `.github/workflows/v2.yml` runs on every PR that touches `v2/`: Rust (fmt,
 clippy, tests with coverage), Protos (lint, breaking, descriptor freshness)
-and the Docker image build. Read a failed run with
+and the Docker image build. The Docker image job then runs madgrades.com's
+Playwright suite (its main branch, desktop and Pixel 7) against the image it
+built: the site's `npm run e2e:hermetic` with `E2E_API_IMAGE` set to the
+image, serving the site's committed course-db fixture (madgrades.com
+`v2/e2e/fixture/`) with `no_updates`, so nothing calls staging, production
+or GitHub's releases. A failure uploads the `site-playwright-report`
+artifact. To run it locally: `docker build -t madgrades-api-v2:e2e v2`, then
+in a madgrades.com checkout's `v2/`, `npm ci && npm run build &&
+E2E_API_IMAGE=madgrades-api-v2:e2e npm run e2e:hermetic`.
+
+A change the site has to follow (a renamed field, a newer `mv_schema` the
+site's fixture lacks) fails it until the site catches up: refresh the
+fixture or change the site first (madgrades.com docs/TESTING.md, "The
+fixture"), then rerun. Read a failed run with
 `gh run view --job <id> --log-failed`.
