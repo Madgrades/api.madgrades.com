@@ -94,11 +94,7 @@ async fn migrate(State(state): State<AppState>, jar: SignedCookieJar) -> Respons
 }
 
 async fn mcp(State(state): State<AppState>, jar: SignedCookieJar) -> Response {
-    let mcp_url = state
-        .accounts()
-        .base_url()
-        .join(crate::services::mcp::PATH)
-        .map_or_else(|_| crate::services::mcp::PATH.to_owned(), String::from);
+    let mcp_url = crate::services::mcp::url(&state);
     match nav(&state, &jar).await {
         Ok(nav) => page(StatusCode::OK, &McpPage { nav, mcp_url }),
         Err(response) => response,
