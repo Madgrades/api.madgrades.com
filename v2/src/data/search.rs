@@ -222,6 +222,12 @@ impl Query {
         let prefix = i == self.last || (word.chars().count() >= 3 && !is_number(word));
         vocabulary.has(word, prefix)
     }
+
+    /// Whether every word in the query matches an indexed word in `vocabulary`
+    /// without typo fallback.
+    pub(crate) fn all_words_indexed(&self, vocabulary: &Vocabulary) -> bool {
+        !self.words.is_empty() && (0..self.words.len()).all(|i| self.is_indexed(i, vocabulary))
+    }
 }
 
 /// Subjects whose abbreviation or name match all of `query`'s words, up to
@@ -330,24 +336,26 @@ impl CourseSearchRequest {
 }
 
 impl CourseSearchRequest {
-    /// A course search a page method builds: `query`'s words, parsed as
-    /// [`Query::parse`] parses them, with `list`'s page, order and filter.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::InvalidArgument`] if the query isn't valid.
-    pub(crate) fn built(query: &str, list: ListRequest) -> Result<Self> {
-        Ok(Self {
-            query: Query::parse(query)?,
-            list,
-        })
+    /// A course search from an already-parsed `query` and `list`.
+    pub(crate) fn from_query(query: Query, list: ListRequest) -> Self {
+        Self { query, list }
     }
+}
+
+/// The result of a course search, including whether any match came from
+/// matching every word of the query (as typed or with typos) and whether
+/// every word of the query was indexed without typo correction.
+pub(crate) struct CourseSearchResult<T> {
+    pub(crate) page: Page<T>,
+    pub(crate) has_all_words_match: bool,
+    pub(crate) all_words_indexed: bool,
 }
 
 /// The page of courses that match `request`'s query, its filter by
 /// `filters`, those that match every word first, each group best match
 /// first unless it sorts them by `order`, with how
-/// many match in all. Each row is a `T` read from `select`, which must
+/// many match in all, plus extra fixed `(condition, value)` clauses applied
+/// to the search plan. Each row is a `T` read from `select`, which must
 /// select from `course_search s` and join the course's grade totals as `g`,
 /// for the ranking.
 ///
@@ -355,13 +363,14 @@ impl CourseSearchRequest {
 ///
 /// Returns [`Error::InvalidArgument`] if `request`'s order or filter isn't
 /// valid for `order` and `filters`, or an error if SQLite fails.
-pub(crate) async fn courses<T>(
+pub(crate) async fn courses_where<T>(
     db: &Database,
     request: &CourseSearchRequest,
     select: &'static str,
     order: &[(&str, &str)],
     filters: &[FilterField],
-) -> Result<Page<T>>
+    extra: &[(&'static str, super::queries::list::Value)],
+) -> Result<CourseSearchResult<T>>
 where
     T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
 {
@@ -372,7 +381,7 @@ where
         exact_title(&request.query, &vocabulary)
     );
     let relevance = [("relevance", rank.as_str())];
-    let plan = if request.list.is_ordered() {
+    let mut plan = if request.list.is_ordered() {
         Plan::new(&request.list, order, filters, "", "s.course_id")?
     } else {
         Plan::new(
@@ -383,22 +392,31 @@ where
             "s.course_id",
         )?
     };
+    for (condition, value) in extra {
+        plan = plan.and(condition, value.clone());
+    }
     // Without a filter, the FTS5 table alone counts the matches, without
     // reading each one's course.
-    let plan = if request.list.is_filtered() {
+    let plan = if plan.has_conditions() {
         plan
     } else {
         plan.counting_from("SELECT 1 FROM course_search s")
     };
     let plan = plan.in_one_query();
+    let all_words_indexed = request.query.all_words_indexed(&vocabulary);
     if request.query.words.is_empty() {
-        return Ok(Page {
-            items: Vec::new(),
-            next_page_token: None,
-            total_size: Some(0),
+        return Ok(CourseSearchResult {
+            page: Page {
+                items: Vec::new(),
+                next_page_token: None,
+                total_size: Some(0),
+            },
+            has_all_words_match: false,
+            all_words_indexed: false,
         });
     }
     let matches = Match::new(&request.query, &vocabulary);
+    let every_count = matches.every_count();
     // The results are the parts' in order: courses that match every word
     // first, then every word with typos, then some words, then some with
     // typos, so a typo match never outranks an exact one. When sorted, each
@@ -406,10 +424,13 @@ where
     // courses that only match "sci". Each part is counted, and read from
     // where the page starts in it until the page is full.
     let paging = request.list.paging();
-    let (mut total, mut items) = (0, Vec::new());
-    for part in matches.parts() {
+    let (mut total, mut items, mut has_all_words_match) = (0, Vec::new(), false);
+    for (i, part) in matches.parts().into_iter().enumerate() {
         let part_plan = plan.clone().and("course_search MATCH ?", part);
         let count = usize::try_from(part_plan.count(db, select).await?).unwrap_or(usize::MAX);
+        if i < every_count && count > 0 {
+            has_all_words_match = true;
+        }
         // The page's rows and one more, to tell whether there's a next page.
         let wanted = paging.limit + 1 - items.len();
         let start = paging.offset.saturating_sub(total);
@@ -422,9 +443,13 @@ where
         }
         total = total.saturating_add(count);
     }
-    Ok(Page {
-        total_size: Some(i64::try_from(total).unwrap_or(i64::MAX)),
-        ..paging.page(items)
+    Ok(CourseSearchResult {
+        page: Page {
+            total_size: Some(i64::try_from(total).unwrap_or(i64::MAX)),
+            ..paging.page(items)
+        },
+        has_all_words_match,
+        all_words_indexed,
     })
 }
 

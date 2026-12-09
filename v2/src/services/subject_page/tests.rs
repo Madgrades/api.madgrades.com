@@ -71,6 +71,29 @@ async fn shows_a_subjects_grades_terms_and_courses() {
         (page.courses[0].graded, page.courses[0].grade_reports),
         eq((1555, 8))
     );
+    expect_that!(page.course_rows, len(eq(4)));
+    for (course, row) in page.courses.iter().zip(&page.course_rows) {
+        expect_that!(row.course.as_ref(), some(eq(course)));
+        expect_that!(row.codes, not(is_empty()));
+        let graded = row.grades.as_ref().map_or(0, |g| g.graded);
+        expect_that!(graded, eq(course.graded));
+        expect_that!(
+            row.last_term.as_ref().map(|t| t.name.as_str()),
+            some(eq("terms/1252"))
+        );
+        expect_that!(
+            row.recent_terms
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>(),
+            elements_are![eq(&"terms/1244"), eq(&"terms/1252")]
+        );
+        expect_that!(row.recent_graded_per_year, eq(f64::from(graded) / 3.0));
+    }
+    expect_that!(
+        page.course_rows[2].codes,
+        unordered_elements_are![eq("COMP SCI 252"), eq("E C E 252")]
+    );
     expect_that!(page.total_size, eq(4));
     expect_that!(page.next_page_token, eq(""));
 }

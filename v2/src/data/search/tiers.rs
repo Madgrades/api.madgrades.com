@@ -115,7 +115,7 @@ impl Match {
     }
 
     /// How many tiers match every word.
-    fn every_count(&self) -> usize {
+    pub(super) fn every_count(&self) -> usize {
         1 + usize::from(self.every_typos.is_some())
     }
 }

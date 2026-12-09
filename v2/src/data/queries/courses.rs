@@ -2,13 +2,14 @@
 
 use std::collections::HashMap;
 
-use sqlx::FromRow;
+use sqlx::{FromRow, QueryBuilder, Sqlite};
 
 use super::{
-    GradeTotals, Kind, current_id, grouped, ids_json, in_order, is_code, legacy_ids_of,
+    GradeTotals, Kind, course_summaries, current_id, grouped, ids_json, in_order, is_code,
+    legacy_ids_of,
     list::{
         AVERAGE_GRADED, AVERAGE_GRADED_ORDER, FilterField, GRADED, ListRequest, Op, Page, Plan,
-        instructor, subject, text,
+        Value, instructor, subject, text,
     },
 };
 use crate::data::{
@@ -339,12 +340,284 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Course>> 
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn search(db: &Database, request: &CourseSearchRequest) -> Result<Page<Course>> {
-    let page = search::courses::<Row>(db, request, SEARCH_SELECT, SEARCH_ORDER, FILTERS).await?;
+    Ok(search_when(db, request, WhenOffered::default(), &[])
+        .await?
+        .page)
+}
+
+/// How regularly a course was offered over the last 3 academic years.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OfferingPattern {
+    /// No offering pattern restriction.
+    #[default]
+    Any,
+    /// Offered in at least 2 of the last 3 falls and 2 of the last 3 springs.
+    EveryTerm,
+    /// Offered in at least 2 of the last 3 falls and fewer than 2 springs.
+    Fall,
+    /// Offered in at least 2 of the last 3 springs and fewer than 2 falls.
+    Spring,
+    /// Offered in at least 2 of the last 3 summers and fewer than 2 falls or
+    /// springs.
+    Summer,
+}
+
+/// Extra offering filters on courses beyond the public AIP-160 `filter`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WhenOffered {
+    /// Filter to courses offered in this specific term code.
+    pub term_code: Option<i64>,
+    /// Filter to courses matching this offering pattern.
+    pub pattern: OfferingPattern,
+}
+
+/// The result of a course search with [`WhenOffered`] filters, including match
+/// tier metadata.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CourseSearchPage {
+    /// The matching page of courses.
+    pub page: Page<Course>,
+    /// Whether any match came from matching every word of the query.
+    pub has_all_words_match: bool,
+    /// Whether every word of the query was indexed without typo correction.
+    pub all_words_indexed: bool,
+}
+
+/// A course taught by a matching instructor, with their first and last term
+/// codes teaching it.
+#[derive(Clone, Debug, PartialEq, Eq, FromRow)]
+pub struct InstructorCourseMatch {
+    /// The course's ID.
+    pub course_id: String,
+    /// The first term code the instructor taught the course in.
+    pub first_term_code: i64,
+    /// The last term code the instructor taught the course in.
+    pub last_term_code: i64,
+}
+
+/// How [`taught_by`] sorts an instructor's courses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TaughtSort {
+    /// Most recently taught first, then most graded.
+    Recent,
+    /// By course number, smallest first.
+    Number,
+    /// By course number, largest first.
+    NumberDescending,
+}
+
+const TERM_CODE_CONDITION: &str =
+    "g.course_id IN (SELECT course_id FROM course_offerings WHERE term_code = ?)";
+const EVERY_TERM_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
+    WHERE t.course_id = g.course_id AND t.term_code > ? \
+    GROUP BY t.course_id \
+    HAVING coalesce(sum(t.term_code % 10 = 2), 0) >= 2 \
+    AND coalesce(sum(t.term_code % 10 = 4), 0) >= 2)";
+const FALL_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
+    WHERE t.course_id = g.course_id AND t.term_code > ? \
+    GROUP BY t.course_id \
+    HAVING coalesce(sum(t.term_code % 10 = 2), 0) >= 2 \
+    AND coalesce(sum(t.term_code % 10 = 4), 0) < 2)";
+const SPRING_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
+    WHERE t.course_id = g.course_id AND t.term_code > ? \
+    GROUP BY t.course_id \
+    HAVING coalesce(sum(t.term_code % 10 = 4), 0) >= 2 \
+    AND coalesce(sum(t.term_code % 10 = 2), 0) < 2)";
+const SUMMER_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
+    WHERE t.course_id = g.course_id AND t.term_code > ? \
+    GROUP BY t.course_id \
+    HAVING coalesce(sum(t.term_code % 10 = 6), 0) >= 2 \
+    AND coalesce(sum(t.term_code % 10 = 2), 0) < 2 \
+    AND coalesce(sum(t.term_code % 10 = 4), 0) < 2)";
+
+fn pattern_condition(pattern: OfferingPattern) -> Option<&'static str> {
+    match pattern {
+        OfferingPattern::Any => None,
+        OfferingPattern::EveryTerm => Some(EVERY_TERM_CONDITION),
+        OfferingPattern::Fall => Some(FALL_CONDITION),
+        OfferingPattern::Spring => Some(SPRING_CONDITION),
+        OfferingPattern::Summer => Some(SUMMER_CONDITION),
+    }
+}
+
+async fn when_conditions(
+    db: &Database,
+    when: WhenOffered,
+    exclude_ids: &[String],
+) -> Result<Vec<(&'static str, Value)>> {
+    let mut conditions = Vec::new();
+    if let Some(term_code) = when.term_code {
+        conditions.push((TERM_CODE_CONDITION, Value::Integer(term_code)));
+    }
+    if let Some(sql) = pattern_condition(when.pattern) {
+        let cutoff = course_summaries::recent_term_cutoff(db)
+            .await?
+            .unwrap_or(i64::MAX);
+        conditions.push((sql, Value::Integer(cutoff)));
+    }
+    if !exclude_ids.is_empty() {
+        conditions.push((
+            "g.course_id NOT IN (SELECT value FROM json_each(?))",
+            Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
+        ));
+    }
+    Ok(conditions)
+}
+
+/// Lists courses with additional [`WhenOffered`] filters.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if `request` isn't valid, or an error
+/// if SQLite fails.
+pub async fn list_when(
+    db: &Database,
+    request: &ListRequest,
+    when: WhenOffered,
+) -> Result<Page<Course>> {
+    let mut plan = Plan::new(request, ORDER, FILTERS, "", "g.course_id")?.counting_from(COUNT);
+    for (condition, value) in when_conditions(db, when, &[]).await? {
+        plan = plan.and(condition, value);
+    }
+    let page = plan.page::<Row>(db, SELECT).await?;
     Ok(Page {
         items: with_details(db, page.items).await?,
         next_page_token: page.next_page_token,
         total_size: page.total_size,
     })
+}
+
+/// Searches courses with [`WhenOffered`] filters and optional excluded IDs.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if `request` isn't valid, or an error
+/// if SQLite fails.
+pub async fn search_when(
+    db: &Database,
+    request: &CourseSearchRequest,
+    when: WhenOffered,
+    exclude_ids: &[String],
+) -> Result<CourseSearchPage> {
+    let extra = when_conditions(db, when, exclude_ids).await?;
+    let found =
+        search::courses_where::<Row>(db, request, SEARCH_SELECT, SEARCH_ORDER, FILTERS, &extra)
+            .await?;
+    let items = with_details(db, found.page.items).await?;
+    Ok(CourseSearchPage {
+        page: Page {
+            items,
+            next_page_token: found.page.next_page_token,
+            total_size: found.page.total_size,
+        },
+        has_all_words_match: found.has_all_words_match,
+        all_words_indexed: found.all_words_indexed,
+    })
+}
+
+/// Which of `candidate_ids` match `query`, `subject_names`, and `when` filters.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if the query or filters aren't valid,
+/// or an error if SQLite fails.
+pub async fn matching_ids(
+    db: &Database,
+    query: &search::Query,
+    subject_names: &[String],
+    when: WhenOffered,
+    candidate_ids: &[String],
+) -> Result<Vec<String>> {
+    if candidate_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list =
+        ListRequest::built(0, candidate_ids.len().min(100), "")?.any_of("subjects", subject_names);
+    let request = CourseSearchRequest::from_query(query.clone(), list);
+    let mut extra = when_conditions(db, when, &[]).await?;
+    extra.push((
+        "g.course_id IN (SELECT value FROM json_each(?))",
+        Value::Text(ids_json(candidate_ids.iter().map(String::as_str))),
+    ));
+    let found =
+        search::courses_where::<Row>(db, &request, SEARCH_SELECT, SEARCH_ORDER, FILTERS, &extra)
+            .await?;
+    Ok(found.page.items.into_iter().map(|r| r.id).collect())
+}
+
+/// Courses taught by `instructor_id`, filtered by `subject_codes` and
+/// `when`, sorted by `sort`, with the instructor's first and last term codes.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn taught_by(
+    db: &Database,
+    instructor_id: &str,
+    subject_codes: &[String],
+    when: WhenOffered,
+    sort: TaughtSort,
+) -> Result<Vec<InstructorCourseMatch>> {
+    let mut query = QueryBuilder::<Sqlite>::new(
+        "SELECT ic.course_id, ic.first_term_code, ic.last_term_code \
+         FROM mv_instructor_courses ic \
+         JOIN courses c ON c.course_id = ic.course_id \
+         LEFT JOIN course_grades g ON g.course_id = ic.course_id \
+         WHERE ic.instructor_id = ",
+    );
+    query.push_bind(instructor_id.to_owned());
+    if !subject_codes.is_empty() {
+        query.push(" AND (");
+        for (i, code) in subject_codes.iter().enumerate() {
+            if i > 0 {
+                query.push(" OR ");
+            }
+            query.push(concat!(
+                "ic.course_id IN (SELECT co.course_id FROM offerings o \
+                 JOIN course_offerings co USING (course_offering_id) \
+                 WHERE o.term_code IN (",
+                term_codes!(),
+                ") AND o.subject_code = "
+            ));
+            query.push_bind(code.clone());
+            query.push(")");
+        }
+        query.push(")");
+    }
+    if let Some(term_code) = when.term_code {
+        query.push(
+            " AND ic.course_id IN (SELECT course_id FROM course_offerings WHERE term_code = ",
+        );
+        query.push_bind(term_code);
+        query.push(")");
+    }
+    if let Some(sql) = pattern_condition(when.pattern) {
+        let cutoff = course_summaries::recent_term_cutoff(db)
+            .await?
+            .unwrap_or(i64::MAX);
+        // `sql` references `g.course_id`; replace with `ic.course_id` so a
+        // course without a `course_grades` row still matches.
+        let (before, after) = sql.split_once('?').unwrap_or((sql, ""));
+        query.push(" AND ");
+        query.push(before.replace("g.course_id", "ic.course_id"));
+        query.push_bind(cutoff);
+        query.push(after);
+    }
+    query.push(match sort {
+        TaughtSort::Recent => {
+            " ORDER BY ic.last_term_code DESC, coalesce(g.graded, 0) DESC, ic.course_id"
+        }
+        TaughtSort::Number => {
+            " ORDER BY CAST(c.course_number AS INTEGER) ASC NULLS LAST, ic.course_id"
+        }
+        TaughtSort::NumberDescending => {
+            " ORDER BY CAST(c.course_number AS INTEGER) DESC NULLS LAST, ic.course_id"
+        }
+    });
+    Ok(query
+        .build_query_as::<InstructorCourseMatch>()
+        .fetch_all(db.pool())
+        .await?)
 }
 
 #[cfg(test)]

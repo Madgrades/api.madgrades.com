@@ -7,6 +7,7 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "madgrades/v2/explore_page.proto";
 import "madgrades/v2/grades.proto";
+import "madgrades/v2/subject.proto";
 import "madgrades/v2/term.proto";
 
 option java_multiple_files = true;
@@ -38,6 +39,28 @@ service SearchPageService {
   // corrected_query: "theatre 100"
   // ```
   rpc ShowSearchPage(ShowSearchPageRequest) returns (ShowSearchPageResponse) {
+    option (google.api.method_signature) = "query";
+  }
+
+  // Returns autocomplete suggestions across courses, subjects, and
+  // instructors in a single call.
+  //
+  // Request to `madgrades.v2.SearchPageService/Suggest`:
+  //
+  // ```textproto
+  // query: "comp sci 252"
+  // ```
+  //
+  // Response, a `madgrades.v2.SuggestResponse`:
+  //
+  // ```textproto
+  // courses { course: "courses/cac576c6-784e-3f56-8a53-6000c77c9a70" title: "Introduction to Computer Engineering" codes: "COMP SCI 252" }
+  // ```
+  //
+  // (-- api-linter: core::0136::verb-noun=disabled
+  //     aip.dev/not-precedent: Suggest returns mixed resource kinds (courses,
+  //     subjects, and instructors) for the search box in one call. --)
+  rpc Suggest(SuggestRequest) returns (SuggestResponse) {
     option (google.api.method_signature) = "query";
   }
 }
@@ -75,6 +98,14 @@ message ShowSearchPageRequest {
     (google.api.field_behavior) = OPTIONAL,
     (google.api.resource_reference).type = "api.madgrades.com/Course"
   ];
+
+  // Only courses offered in this term, by its term code such as `1272` for
+  // Fall 2026, or 0 for any term.
+  int32 term_code = 7 [(google.api.field_behavior) = OPTIONAL];
+
+  // Only courses with this offering pattern over the last 3 academic years,
+  // or unspecified for any.
+  OfferingPattern offering_pattern = 8 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Everything madgrades.com's search page shows, shaped as it shows it.
@@ -105,6 +136,10 @@ message ShowSearchPageResponse {
   // in their place, such as `theatre 100` for `theatrre 100`, or empty when
   // no word was misspelled.
   string corrected_query = 7;
+
+  // Instructors whose names match the query, best match first, when a query
+  // was given.
+  repeated SearchPageInstructor matching_instructors = 8;
 }
 
 // A course as a search result's card shows it.
@@ -137,6 +172,88 @@ message SearchPageCourse {
   // How many A to F grades the course gave a year on average over the same
   // 3 years: its A to F grades in `recent_terms` divided by 3, or 0 if none.
   double recent_graded_per_year = 8;
+
+  // When the course matched through a matching instructor, that instructor
+  // and the years they taught it; unset otherwise.
+  MatchedInstructor matched_instructor = 9;
+}
+
+// Why a course matched a search via an instructor who taught it.
+message MatchedInstructor {
+  // The instructor's resource name, such as `instructors/0006043085`.
+  string instructor = 1 [(google.api.resource_reference).type = "api.madgrades.com/Instructor"];
+
+  // The instructor's current name, such as `JIM SKRENTNY`.
+  string display_name = 2;
+
+  // The instructor's short code, such as `kyud`, which their page's URL uses.
+  string code = 3;
+
+  // The year of the first term the instructor taught the course in.
+  int32 first_year = 4;
+
+  // The year of the last term the instructor taught the course in.
+  int32 last_year = 5;
+}
+
+// An instructor matching a search query, with their active term span.
+message SearchPageInstructor {
+  // The instructor's resource name, such as `instructors/0006043085`.
+  string instructor = 1 [(google.api.resource_reference).type = "api.madgrades.com/Instructor"];
+
+  // The instructor's short code, such as `vzghw`, which their page's URL uses.
+  string code = 2;
+
+  // The instructor's current name, such as `MARC RENAULT`.
+  string display_name = 3;
+
+  // The first term the instructor taught a section in, unset when none.
+  Term first_term = 4;
+
+  // The last term the instructor taught a section in, unset when none.
+  Term last_term = 5;
+}
+
+// The request message for `Suggest`.
+message SuggestRequest {
+  // The words to suggest matches for, at most 200 bytes and 10 different
+  // words.
+  string query = 1 [(google.api.field_behavior) = REQUIRED];
+
+  // How many courses to return, 5 by default and at most 10.
+  int32 limit = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Suggestions matching a query across courses, subjects, and instructors.
+message SuggestResponse {
+  // Up to `limit` matching courses, best match first, with grade
+  // distributions and offering cues.
+  repeated SearchPageCourse courses = 1;
+
+  // Up to 3 matching subjects, best match first.
+  repeated Subject subjects = 2;
+
+  // Up to 3 matching instructors, best match first.
+  repeated SearchPageInstructor instructors = 3;
+}
+
+// How regularly a course was offered over the last 3 academic years.
+enum OfferingPattern {
+  // No offering pattern filter.
+  OFFERING_PATTERN_UNSPECIFIED = 0;
+
+  // Offered in at least 2 of the last 3 falls and 2 of the last 3 springs.
+  OFFERING_PATTERN_EVERY_TERM = 1;
+
+  // Offered in at least 2 of the last 3 falls and fewer than 2 springs.
+  OFFERING_PATTERN_FALL = 2;
+
+  // Offered in at least 2 of the last 3 springs and fewer than 2 falls.
+  OFFERING_PATTERN_SPRING = 3;
+
+  // Offered in at least 2 of the last 3 summers and fewer than 2 falls or
+  // springs.
+  OFFERING_PATTERN_SUMMER = 4;
 }
 
 // How the search page sorts its courses.

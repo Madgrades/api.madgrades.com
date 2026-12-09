@@ -7,6 +7,7 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "madgrades/v2/course.proto";
 import "madgrades/v2/course_page.proto";
+import "madgrades/v2/grades.proto";
 import "madgrades/v2/subject.proto";
 import "madgrades/v2/term.proto";
 
@@ -105,4 +106,35 @@ message ShowSubjectPageResponse {
   // The subject's GPA over time, oldest first: a point for each term with A
   // to F grades.
   repeated GpaPoint gpa_series = 8;
+
+  // The page's courses with their full grade distributions and offering
+  // cues, in the same order as `courses`.
+  repeated SubjectPageCourse course_rows = 9;
+}
+
+// A course on the subject page, with its grade distribution and offering
+// cues for the course table.
+message SubjectPageCourse {
+  // The course, with its current ID.
+  Course course = 1;
+
+  // The course's codes, one per subject it's listed under, such as
+  // `COMP SCI 577`, by abbreviation.
+  repeated string codes = 2;
+
+  // The course's grades in every term it was offered.
+  GradeDistribution grades = 3;
+
+  // The newest term the course was offered in, unset if it never was.
+  Term last_term = 4;
+
+  // The terms the course was offered in during the data's last 3 academic
+  // years: the newest term in the data and the 8 terms before it, 3 falls,
+  // 3 springs and 3 summers. Oldest first; empty if it wasn't offered in
+  // any of them.
+  repeated Term recent_terms = 5;
+
+  // How many A to F grades the course gave a year on average over the same
+  // 3 years: its A to F grades in `recent_terms` divided by 3, or 0 if none.
+  double recent_graded_per_year = 6;
 }

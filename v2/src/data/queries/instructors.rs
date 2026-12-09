@@ -26,6 +26,31 @@ pub struct Instructor {
     pub code: String,
 }
 
+/// An instructor with their active term span, for search results and
+/// suggestions.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchInstructor {
+    /// The instructor's ID, their employee ID.
+    pub id: String,
+    /// The instructor's name.
+    pub display_name: String,
+    /// The instructor's short code, which their URL uses.
+    pub code: String,
+    /// The first term code they taught in, or `None` if they taught none.
+    pub first_term_code: Option<i64>,
+    /// The last term code they taught in, or `None` if they taught none.
+    pub last_term_code: Option<i64>,
+}
+
+#[derive(Clone, FromRow)]
+struct SearchInstructorRow {
+    id: String,
+    display_name: String,
+    code: String,
+    first_term_code: Option<i64>,
+    last_term_code: Option<i64>,
+}
+
 /// A row of [`SELECT`].
 #[derive(FromRow)]
 struct Row {
@@ -145,6 +170,52 @@ pub async fn get(db: &Database, id: &str) -> Result<Instructor> {
 /// Returns [`Error::NotFound`] if any of them doesn't exist.
 pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Instructor>> {
     let found = found(db, ids).await?;
+    in_order(ids, &found, |id| format!("instructors/{id}"))
+}
+
+/// Gets the instructors with `ids` and their active term spans, in their
+/// order.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if any of them doesn't exist, or an error if
+/// SQLite fails.
+pub async fn search_summaries(
+    db: &Database,
+    ids: &[impl AsRef<str>],
+) -> Result<Vec<SearchInstructor>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let json = ids_json(ids.iter().map(AsRef::as_ref));
+    let found: HashMap<String, SearchInstructor> = sqlx::query_as!(
+        SearchInstructorRow,
+        r#"SELECT i.instructor_id AS "id!",
+               coalesce(i.name, '') AS "display_name!: String",
+               coalesce(i.code, '') AS "code!: String",
+               m.first_term_code AS "first_term_code?: i64",
+               m.last_term_code AS "last_term_code?: i64"
+           FROM instructors i
+           LEFT JOIN mv_instructor m USING (instructor_id)
+           WHERE i.instructor_id IN (SELECT value FROM json_each(?1))"#,
+        json
+    )
+    .fetch_all(db.pool())
+    .await?
+    .into_iter()
+    .map(|row| {
+        (
+            row.id.clone(),
+            SearchInstructor {
+                id: row.id,
+                display_name: row.display_name,
+                code: row.code,
+                first_term_code: row.first_term_code,
+                last_term_code: row.last_term_code,
+            },
+        )
+    })
+    .collect();
     in_order(ids, &found, |id| format!("instructors/{id}"))
 }
 

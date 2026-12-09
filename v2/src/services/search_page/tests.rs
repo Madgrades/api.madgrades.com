@@ -1,23 +1,43 @@
 //! `SearchPageService` over gRPC, against the course-db fixture.
 
 use googletest::prelude::*;
+use tonic::Code;
 
 use crate::{
     proto::madgrades::v2::{
-        SearchPageSort, ShowSearchPageRequest, ShowSearchPageResponse,
+        MatchedInstructor, OfferingPattern, SearchPageSort, ShowSearchPageRequest,
+        ShowSearchPageResponse, SuggestRequest, SuggestResponse,
         search_page_service_client::SearchPageServiceClient,
     },
     services::testing::Server,
 };
 
 const CS_252: &str = "cac576c6-784e-3f56-8a53-6000c77c9a70";
+const CS_300: &str = "07eabcce-fdab-3781-99ca-7dc2dc3544ae";
+const CS_400: &str = "e449f054-a344-3556-b18a-5333e51ceb82";
+const CS_540: &str = "9c6bf9c7-02b9-3540-af32-ca0fce138f07";
+const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
 /// Taught CS 252 in 1244 and 1252.
 const SKRENTNY: &str = "0000636841";
+/// Taught CS 300 in 1244 and 1252.
+const HOBBES: &str = "0003467904";
 
 async fn show(server: &Server, request: ShowSearchPageRequest) -> ShowSearchPageResponse {
     let mut client = SearchPageServiceClient::new(server.channel().await);
     client
         .show_search_page(server.site_request(request))
+        .await
+        .unwrap()
+        .into_inner()
+}
+
+async fn suggest(server: &Server, query: &str, limit: i32) -> SuggestResponse {
+    let mut client = SearchPageServiceClient::new(server.channel().await);
+    client
+        .suggest(server.site_request(SuggestRequest {
+            query: query.to_owned(),
+            limit,
+        }))
         .await
         .unwrap()
         .into_inner()
@@ -179,4 +199,300 @@ async fn shows_a_course_s_grades_and_when_it_was_offered() {
         elements_are![eq(&"terms/1244"), eq(&"terms/1252")]
     );
     expect_that!(cs_252.recent_graded_per_year, eq(f64::from(graded) / 3.0));
+}
+
+#[gtest]
+#[tokio::test]
+async fn suggest_returns_courses_subjects_and_instructors_in_parallel() {
+    let server = Server::start().await;
+
+    let comp_sci = suggest(&server, "comp sci", 0).await;
+    expect_that!(comp_sci.courses, not(is_empty()));
+    expect_that!(comp_sci.courses.len(), le(5));
+    expect_that!(comp_sci.courses[0].grades, some(anything()));
+    expect_that!(comp_sci.courses[0].last_term, some(anything()));
+    expect_that!(comp_sci.courses[0].recent_terms, not(is_empty()));
+    expect_that!(comp_sci.courses[0].recent_graded_per_year, gt(0.0));
+    expect_that!(
+        comp_sci
+            .subjects
+            .iter()
+            .map(|s| s.abbreviation.as_str())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&"COMP SCI")]
+    );
+    expect_that!(comp_sci.instructors, is_empty());
+
+    let limited = suggest(&server, "comp sci", 2).await;
+    expect_that!(limited.courses, len(eq(2)));
+
+    let skrentny = suggest(&server, "skrentny", 0).await;
+    expect_that!(skrentny.courses, is_empty());
+    expect_that!(skrentny.subjects, is_empty());
+    expect_that!(skrentny.instructors, len(eq(1)));
+    let inst = &skrentny.instructors[0];
+    expect_that!(inst.instructor, eq(&format!("instructors/{SKRENTNY}")));
+    expect_that!(inst.code, eq("kyud"));
+    expect_that!(inst.display_name, eq("JIM SKRENTNY"));
+    expect_that!(
+        inst.first_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1244"))
+    );
+    expect_that!(
+        inst.last_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1252"))
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn suggest_validates_requests_and_requires_site_key() {
+    let server = Server::start().await;
+    let mut client = SearchPageServiceClient::new(server.channel().await);
+
+    let err = client
+        .suggest(server.request(SuggestRequest {
+            query: "comp sci".to_owned(),
+            limit: 5,
+        }))
+        .await
+        .unwrap_err();
+    expect_that!(err.code(), eq(Code::PermissionDenied));
+
+    for bad in [
+        SuggestRequest {
+            query: "   ".to_owned(),
+            limit: 0,
+        },
+        SuggestRequest {
+            query: "comp sci".to_owned(),
+            limit: -1,
+        },
+    ] {
+        let err = client.suggest(server.site_request(bad)).await.unwrap_err();
+        expect_that!(err.code(), eq(Code::InvalidArgument));
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn unified_search_finds_instructors_and_attaches_matched_instructor_note() {
+    let server = Server::start().await;
+    let page = show(&server, query("Jim Skrentny")).await;
+
+    expect_that!(page.corrected_query, eq(""));
+    expect_that!(page.matching_instructors, len(eq(1)));
+    expect_that!(
+        page.matching_instructors[0].instructor,
+        eq(&format!("instructors/{SKRENTNY}"))
+    );
+    expect_that!(page.matching_instructors[0].code, eq("kyud"));
+    expect_that!(
+        page.matching_instructors[0].display_name,
+        eq("JIM SKRENTNY")
+    );
+    expect_that!(
+        page.matching_instructors[0]
+            .first_term
+            .as_ref()
+            .map(|t| t.name.as_str()),
+        some(eq("terms/1244"))
+    );
+    expect_that!(
+        page.matching_instructors[0]
+            .last_term
+            .as_ref()
+            .map(|t| t.name.as_str()),
+        some(eq("terms/1252"))
+    );
+    expect_that!(page.total_count, eq(1));
+    expect_that!(page.courses, len(eq(1)));
+    expect_that!(page.courses[0].course, eq(&format!("courses/{CS_252}")));
+    expect_that!(
+        page.courses[0].matched_instructor,
+        some(eq(&MatchedInstructor {
+            instructor: format!("instructors/{SKRENTNY}"),
+            display_name: "JIM SKRENTNY".to_owned(),
+            code: "kyud".to_owned(),
+            first_year: 2024,
+            last_year: 2024,
+        }))
+    );
+
+    // Subject filter narrows the instructor's courses too.
+    let ece_only = show(
+        &server,
+        ShowSearchPageRequest {
+            subjects: vec!["subjects/320".to_owned()],
+            ..query("skrentny")
+        },
+    )
+    .await;
+    expect_that!(ece_only.courses, len(eq(1)));
+    let math_only = show(
+        &server,
+        ShowSearchPageRequest {
+            subjects: vec!["subjects/600".to_owned()],
+            ..query("skrentny")
+        },
+    )
+    .await;
+    expect_that!(math_only.courses, is_empty());
+    expect_that!(math_only.matching_instructors, len(eq(1)));
+
+    // Explicit instructor filter disables implicit instructor-course injection.
+    let filtered = show(
+        &server,
+        ShowSearchPageRequest {
+            instructors: vec![format!("instructors/{SKRENTNY}")],
+            ..query("hobbes")
+        },
+    )
+    .await;
+    expect_that!(filtered.courses, is_empty());
+    expect_that!(filtered.matching_instructors, len(eq(1)));
+}
+
+#[gtest]
+#[tokio::test]
+async fn unified_search_merges_instructor_courses_with_text_matches() {
+    // Inject a course title containing "legault" (partial match for "hobbes legault")
+    // and verify "hobbes" puts Hobbes's CS 300 first with matched_instructor.
+    let server = Server::start_with_sql(&format!(
+        "INSERT INTO course_search (course_id, number, subjects, titles, aliases)
+         VALUES ('{MATH_221}', '221', 'MATH', 'Hobbes Seminar', '');"
+    ))
+    .await;
+
+    // "hobbes" matches both the injected MATH 221 title (all words!) and
+    // instructor HOBBES LEGAULT (who taught CS 300). Both appear, and CS 300
+    // carries matched_instructor.
+    let both = show(&server, query("hobbes")).await;
+    expect_that!(both.matching_instructors, len(eq(1)));
+    expect_that!(
+        both.matching_instructors[0].instructor,
+        eq(&format!("instructors/{HOBBES}"))
+    );
+    let ids: Vec<&str> = both.courses.iter().map(|c| c.course.as_str()).collect();
+    expect_that!(
+        ids,
+        unordered_elements_are![
+            eq(&format!("courses/{MATH_221}")),
+            eq(&format!("courses/{CS_300}"))
+        ]
+    );
+    let cs_300 = both
+        .courses
+        .iter()
+        .find(|c| c.course == format!("courses/{CS_300}"))
+        .unwrap();
+    expect_that!(
+        cs_300
+            .matched_instructor
+            .as_ref()
+            .map(|m| m.display_name.as_str()),
+        some(eq("HOBBES LEGAULT"))
+    );
+
+    // "hobbes extra" only partially matches MATH 221 ("hobbes"), while
+    // "hobbes" + "legault" matches instructor HOBBES LEGAULT on every word:
+    // here "hobbes legault" has 0 all-words course matches so CS 300 comes first.
+    let prefer = show(&server, query("hobbes legault")).await;
+    expect_that!(prefer.courses[0].course, eq(&format!("courses/{CS_300}")));
+    expect_that!(prefer.courses[0].matched_instructor, some(anything()));
+    expect_that!(prefer.corrected_query, eq(""));
+}
+
+#[gtest]
+#[tokio::test]
+async fn filters_by_term_code_including_upcoming_ungraded_terms_and_offering_pattern() {
+    // Set Spring 2027 (1274) as newest, with 3 academic years of offerings:
+    // - CS 252: Fall + Spring in 2024-2026 => EVERY_TERM
+    // - CS 300: Fall only (1252, 1262, 1272 - including upcoming ungraded 1272!) => FALL
+    // - CS 400: Spring only (1254, 1264) => SPRING
+    // - CS 540: Summer only (1256, 1266) => SUMMER
+    let sql = format!(
+        "INSERT INTO course_offerings VALUES ('up-300', '{CS_300}', 1272, '300', 'Programming II');
+         INSERT INTO course_offerings VALUES ('up-400', '{CS_400}', 1274, '400', 'Programming III');
+         INSERT INTO mv_course_terms (course_id, term_code, a_count, ab_count, b_count,
+             bc_count, c_count, d_count, f_count, s_count, u_count, cr_count, n_count,
+             p_count, i_count, nw_count, nr_count, other_count, grade_reports)
+         VALUES
+             ('{CS_252}', 1254, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+             ('{CS_252}', 1262, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+             ('{CS_252}', 1264, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+             ('{CS_300}', 1262, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+             ('{CS_300}', 1272, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
+             ('{CS_400}', 1254, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+             ('{CS_400}', 1264, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+             ('{CS_540}', 1256, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+             ('{CS_540}', 1266, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);"
+    );
+    let server = Server::start_with_sql(&sql).await;
+
+    // Specific upcoming ungraded term filter (Fall 2026 = 1272).
+    let fall_2026 = show(
+        &server,
+        ShowSearchPageRequest {
+            term_code: 1272,
+            ..ShowSearchPageRequest::default()
+        },
+    )
+    .await;
+    expect_that!(
+        fall_2026
+            .courses
+            .iter()
+            .map(|c| c.course.as_str())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&format!("courses/{CS_300}"))]
+    );
+
+    // Offering patterns (tested both without query and with query "comp sci").
+    for (pattern, expected) in [
+        (OfferingPattern::EveryTerm, CS_252),
+        (OfferingPattern::Fall, CS_300),
+        (OfferingPattern::Spring, CS_400),
+        (OfferingPattern::Summer, CS_540),
+    ] {
+        for q in ["", "comp sci"] {
+            let page = show(
+                &server,
+                ShowSearchPageRequest {
+                    query: q.to_owned(),
+                    offering_pattern: pattern.into(),
+                    ..ShowSearchPageRequest::default()
+                },
+            )
+            .await;
+            expect_that!(
+                page.courses
+                    .iter()
+                    .map(|c| c.course.as_str())
+                    .collect::<Vec<_>>(),
+                elements_are![eq(&format!("courses/{expected}"))],
+                "pattern={pattern:?} query={q:?}"
+            );
+        }
+    }
+
+    // Invalid term_code or offering_pattern are rejected.
+    let mut client = SearchPageServiceClient::new(server.channel().await);
+    let bad_term = client
+        .show_search_page(server.site_request(ShowSearchPageRequest {
+            term_code: -1,
+            ..ShowSearchPageRequest::default()
+        }))
+        .await
+        .unwrap_err();
+    expect_that!(bad_term.code(), eq(Code::InvalidArgument));
+
+    let bad_pattern = client
+        .show_search_page(server.site_request(ShowSearchPageRequest {
+            offering_pattern: 99,
+            ..ShowSearchPageRequest::default()
+        }))
+        .await
+        .unwrap_err();
+    expect_that!(bad_pattern.code(), eq(Code::InvalidArgument));
 }

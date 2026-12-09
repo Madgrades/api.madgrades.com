@@ -130,11 +130,6 @@ impl ListRequest {
         self
     }
 
-    /// Whether the request has a `filter`.
-    pub(crate) fn is_filtered(&self) -> bool {
-        !self.filter.is_empty()
-    }
-
     /// The page the request asks for.
     pub(crate) fn paging(&self) -> Paging {
         self.paging
@@ -471,6 +466,11 @@ impl Plan {
     pub fn counting_from(mut self, select: &'static str) -> Self {
         self.count_select = Some(select);
         self
+    }
+
+    /// Whether the plan has any `WHERE` conditions.
+    pub fn has_conditions(&self) -> bool {
+        !self.conditions.is_empty()
     }
 
     /// Reads the page in one query, its rows with their `LIMIT` and `OFFSET`,
