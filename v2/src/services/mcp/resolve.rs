@@ -62,7 +62,8 @@ impl CourseRef {
         let input = input.trim();
         if input.is_empty() {
             return Err(Failure::NoMatch(
-                "The course is empty. Pass a code such as \"COMP SCI 300\" or a title.".to_owned(),
+                "The course is empty. A course is a code such as \"COMP SCI 300\", a title or a course ID."
+                    .to_owned(),
             ));
         }
         if input.starts_with("courses/") {
@@ -265,7 +266,7 @@ impl Lookup<'_> {
         match found.next() {
             Some(best) => Ok((best.name, found.collect())),
             None => Err(Failure::NoMatch(format!(
-                "No instructor matches \"{}\". Try search_instructors with part of the name.",
+                "No instructor matches \"{}\". An instructor is a name, part of one, or an instructor ID.",
                 input.trim()
             ))),
         }
@@ -305,7 +306,7 @@ impl Lookup<'_> {
         .map(tonic::Response::into_inner)
         .map_err(|status| match status.code() {
             Code::NotFound | Code::InvalidArgument => Failure::NoMatch(format!(
-                "There's no instructor {name}. Find one with search_instructors."
+                "There's no instructor {name}. Instructor IDs are such as instructors/0000636841."
             )),
             _ => status.into(),
         })
@@ -355,8 +356,8 @@ impl Lookup<'_> {
             .map(|s| s.name)
             .ok_or_else(|| {
                 Failure::NoMatch(format!(
-                    "No subject matches \"{input}\". Pass an abbreviation such as \"COMP SCI\", a \
-                 name such as \"Computer Sciences\" or a code such as 266."
+                    "No subject matches \"{input}\". A subject is an abbreviation such as \"COMP SCI\", \
+                 a name such as \"Computer Sciences\" or a code such as 266."
                 ))
             })
     }
@@ -397,7 +398,7 @@ fn no_course(query: &str, found: &[Course], subjects: &HashMap<String, Subject>)
         })
         .collect();
     if closest.is_empty() {
-        format!("No course matches \"{query}\". Try search_courses with other words.")
+        format!("No course matches \"{query}\", by code, title or topic.")
     } else {
         format!(
             "No course matches \"{query}\" exactly. The closest: {}.",
@@ -410,7 +411,7 @@ fn no_course(query: &str, found: &[Course], subjects: &HashMap<String, Subject>)
 fn course_not_found(status: Status, name: &str) -> Failure {
     match status.code() {
         Code::NotFound | Code::InvalidArgument => Failure::NoMatch(format!(
-            "There's no course {name}. Find one with search_courses."
+            "There's no course {name}. Course IDs are such as courses/07eabcce-fdab-3781-99ca-7dc2dc3544ae."
         )),
         _ => status.into(),
     }

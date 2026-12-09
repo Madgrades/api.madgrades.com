@@ -22,7 +22,7 @@ use axum::{
 use rmcp::{
     ServerHandler,
     handler::server::router::tool::ToolRouter,
-    model::{Implementation, ServerCapabilities, ServerConfig},
+    model::{Icon, Implementation, ServerCapabilities, ServerConfig},
     tool_handler,
     transport::streamable_http_server::{
         StreamableHttpServerConfig, StreamableHttpService, session::never::NeverSessionManager,
@@ -31,19 +31,20 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 
 use super::MAX_REQUEST_BYTES;
-use crate::AppState;
+use crate::{AppState, icons};
 
 /// The MCP server's path.
 pub(crate) const PATH: &str = "/mcp";
 
 /// What the data is, said in the server's instructions and every tool's
 /// description, as the API's pages say it (`templates/data_terms.html`).
+/// Descriptions state facts only, so what to tell people is in the
+/// instructions alone.
 macro_rules! data_terms {
     () => {
         "Data: UW–Madison's public grade distribution reports, parsed by \
          Madgrades, which isn't affiliated with or endorsed by UW–Madison. It's \
-         not an official record and parsing can go wrong, so point people to \
-         the registrar's reports for anything important."
+         not an official record, and parsing can go wrong."
     };
 }
 pub(crate) use data_terms;
@@ -59,13 +60,16 @@ const INSTRUCTIONS: &str = concat!(
      only; `graded` is how many A to F grades it rests on, so weigh a GPA \
      from a handful of students lightly. Every result has a `url` to its \
      madgrades.com page: link it when you cite the numbers. ",
-    data_terms!()
+    data_terms!(),
+    " Point people to the registrar's reports for anything important."
 );
 
 /// The MCP server, made once and cloned for each request.
 #[derive(Clone)]
 pub(crate) struct Madgrades {
     state: AppState,
+    /// The server's icon, at the server's own URL.
+    icon: Icon,
     tool_router: ToolRouter<Self>,
 }
 
@@ -80,7 +84,8 @@ impl ServerHandler for Madgrades {
             .with_server_info(
                 Implementation::new("madgrades", env!("CARGO_PKG_VERSION"))
                     .with_title("Madgrades")
-                    .with_website_url("https://madgrades.com"),
+                    .with_website_url("https://madgrades.com")
+                    .with_icons(vec![self.icon.clone()]),
             )
             .with_instructions(INSTRUCTIONS)
     }
@@ -92,8 +97,12 @@ impl ServerHandler for Madgrades {
 /// [`require_host`](crate::require_host), so rmcp's check, which by default
 /// admits only `localhost`, is off.
 pub(crate) fn routes(state: &AppState) -> Router<AppState> {
+    let base_url = state.accounts().base_url().as_str().trim_end_matches('/');
     let server = Madgrades {
         state: state.clone(),
+        icon: Icon::new(format!("{base_url}{}", icons::PNG_PATH))
+            .with_mime_type("image/png")
+            .with_sizes(vec![icons::PNG_SIZE.to_owned()]),
         tool_router: Madgrades::tool_router(),
     };
     let config = StreamableHttpServerConfig::default()
