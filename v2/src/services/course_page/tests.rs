@@ -335,12 +335,14 @@ fn builds_canonical_term_source_urls() {
     expect_that!(
         single.clean_csv_url,
         eq(
-            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1264.csv#L42"
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1264.csv?plain=1#L42"
         )
     );
     expect_that!(
         single.raw_csv_url,
-        eq("https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1264-PDGR.csv#L88")
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1264-PDGR.csv?plain=1#L88"
+        )
     );
 
     let range = wire_term_source(&TermSource {
@@ -362,13 +364,13 @@ fn builds_canonical_term_source_urls() {
     expect_that!(
         range.clean_csv_url,
         eq(
-            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv#L100-L105"
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv?plain=1#L100-L105"
         )
     );
     expect_that!(
         range.raw_csv_url,
         eq(
-            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv#L210-L216"
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv?plain=1#L210-L216"
         )
     );
 
@@ -433,12 +435,14 @@ async fn returns_term_sources_when_provenance_columns_exist() {
     expect_that!(
         first.clean_csv_url,
         eq(
-            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1244.csv#L15"
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1244.csv?plain=1#L15"
         )
     );
     expect_that!(
         first.raw_csv_url,
-        eq("https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1244-PDGR.csv#L31")
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1244-PDGR.csv?plain=1#L31"
+        )
     );
 
     let second = &page.term_sources[1];
@@ -454,13 +458,13 @@ async fn returns_term_sources_when_provenance_columns_exist() {
     expect_that!(
         second.clean_csv_url,
         eq(
-            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv#L100-L105"
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv?plain=1#L100-L105"
         )
     );
     expect_that!(
         second.raw_csv_url,
         eq(
-            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv#L210-L216"
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv?plain=1#L210-L216"
         )
     );
 }

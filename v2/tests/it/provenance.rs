@@ -215,11 +215,11 @@ async fn serves_provenance_urls_on_course_page_and_mcp() {
     );
     assert_eq!(
         sources[0].clean_csv_url,
-        "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1244.csv#L15"
+        "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1244.csv?plain=1#L15"
     );
     assert_eq!(
         sources[0].raw_csv_url,
-        "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1244-PDGR.csv#L31"
+        "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1244-PDGR.csv?plain=1#L31"
     );
     assert_eq!(sources[1].term_code, 1252);
     assert_eq!(
@@ -228,11 +228,11 @@ async fn serves_provenance_urls_on_course_page_and_mcp() {
     );
     assert_eq!(
         sources[1].clean_csv_url,
-        "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv#L100-L105"
+        "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv?plain=1#L100-L105"
     );
     assert_eq!(
         sources[1].raw_csv_url,
-        "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv#L210-L216"
+        "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv?plain=1#L210-L216"
     );
 
     // 2. MCP get_course_grades for a specific term
@@ -253,11 +253,11 @@ async fn serves_provenance_urls_on_course_page_and_mcp() {
     );
     assert_eq!(
         term_sources[0]["clean_csv_url"],
-        "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv#L100-L105"
+        "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/1252.csv?plain=1#L100-L105"
     );
     assert_eq!(
         term_sources[0]["raw_csv_url"],
-        "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv#L210-L216"
+        "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv?plain=1#L210-L216"
     );
 
     // 3. MCP get_course_grades without a term (newest first)

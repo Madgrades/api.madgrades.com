@@ -293,9 +293,9 @@ fn github_line_url(base: &str, start: i32, end: i32) -> String {
     if start <= 0 {
         String::new()
     } else if end > start {
-        format!("{base}#L{start}-L{end}")
+        format!("{base}?plain=1#L{start}-L{end}")
     } else {
-        format!("{base}#L{start}")
+        format!("{base}?plain=1#L{start}")
     }
 }
 
