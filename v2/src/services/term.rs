@@ -3,18 +3,19 @@
 use tonic::{Request, Response, Status};
 
 use super::{
-    int32,
+    grades as wire_grades, int32,
     names::{self, TermName},
     respond,
 };
 use crate::{
     AppState,
     data::queries::{
-        ListRequest,
+        ListRequest, grades,
         terms::{self, Season},
     },
     proto::madgrades::v2::{
-        GetTermRequest, ListTermsRequest, ListTermsResponse, Term, term, term_service_server,
+        GetTermGradesRequest, GetTermRequest, ListTermsRequest, ListTermsResponse, Term,
+        TermGrades, term, term_service_server,
     },
 };
 
@@ -69,6 +70,24 @@ impl term_service_server::TermService for TermService {
         )
         .await
     }
+
+    async fn get_term_grades(
+        &self,
+        request: Request<GetTermGradesRequest>,
+    ) -> Result<Response<TermGrades>, Status> {
+        let request = request.into_inner();
+        let name = TermName::parse_grades("name", &request.name)?;
+        respond(
+            &self.state,
+            "madgrades.v2.TermService/GetTermGrades",
+            &request,
+            async |db| {
+                let dist = grades::term(db, name.term).await?;
+                wire_grades::term(name.term, &dist)
+            },
+        )
+        .await
+    }
 }
 
 /// A term as its wire message.
@@ -94,7 +113,7 @@ mod tests {
 
     use crate::{
         proto::madgrades::v2::{
-            GetTermRequest, ListTermsRequest, Term, term::Season,
+            GetTermGradesRequest, GetTermRequest, ListTermsRequest, Term, term::Season,
             term_service_client::TermServiceClient,
         },
         services::testing::Server,
@@ -179,5 +198,38 @@ mod tests {
             .await
             .unwrap_err();
         expect_that!(status.code(), eq(Code::InvalidArgument));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn gets_term_grades() {
+        let server = Server::start().await;
+        let mut client = TermServiceClient::new(server.channel().await);
+        let response = client
+            .get_term_grades(server.request(GetTermGradesRequest {
+                name: "terms/1252/grades".to_owned(),
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        expect_that!(response.name, eq("terms/1252/grades"));
+        let dist = response.distribution.unwrap();
+        expect_that!(dist.graded, gt(0));
+        expect_that!(dist.gpa, some(gt(0.0)));
+
+        for (name, code) in [
+            ("terms/1262/grades", Code::NotFound),
+            ("terms/fall/grades", Code::InvalidArgument),
+            ("terms/1252", Code::InvalidArgument),
+            ("", Code::InvalidArgument),
+        ] {
+            let status = client
+                .get_term_grades(server.request(GetTermGradesRequest {
+                    name: name.to_owned(),
+                }))
+                .await
+                .unwrap_err();
+            expect_that!(status.code(), eq(code), "{name}");
+        }
     }
 }

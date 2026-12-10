@@ -5,6 +5,7 @@ package madgrades.v2;
 import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
+import "madgrades/v2/grades.proto";
 
 option java_multiple_files = true;
 option java_outer_classname = "TermProto";
@@ -61,6 +62,34 @@ service TermService {
   // total_size: 75
   // ```
   rpc ListTerms(ListTermsRequest) returns (ListTermsResponse) {}
+
+  // Gets the campus-wide grade distribution for a term.
+  //
+  // Request to `madgrades.v2.TermService/GetTermGrades`:
+  //
+  // ```textproto
+  // name: "terms/1252/grades"
+  // ```
+  //
+  // Response, a `madgrades.v2.TermGrades`:
+  //
+  // ```textproto
+  // name: "terms/1252/grades"
+  // distribution {
+  //   a_count: 68240
+  //   ab_count: 25110
+  //   b_count: 18420
+  //   bc_count: 6120
+  //   c_count: 4210
+  //   d_count: 1180
+  //   f_count: 910
+  //   graded: 124190
+  //   gpa: 3.55
+  // }
+  // ```
+  rpc GetTermGrades(GetTermGradesRequest) returns (TermGrades) {
+    option (google.api.method_signature) = "name";
+  }
 }
 
 // A term in which UW–Madison offers courses. Its ID is the registrar's term
@@ -151,4 +180,13 @@ message ListTermsResponse {
 
   // How many terms match the filter, across all pages.
   int32 total_size = 3;
+}
+
+// The request message for `GetTermGrades`.
+message GetTermGradesRequest {
+  // The resource name of the term's grades, such as `terms/1252/grades`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/TermGrades"}
+  ];
 }

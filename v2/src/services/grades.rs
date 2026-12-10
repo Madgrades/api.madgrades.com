@@ -127,6 +127,14 @@ pub(super) fn instructor(
     })
 }
 
+/// A term's campus-wide grades as their wire message.
+pub(super) fn term(code: i64, grades: &data::Distribution) -> Result<wire::TermGrades, Status> {
+    Ok(wire::TermGrades {
+        name: names::grades(&names::term(code)),
+        distribution: Some(distribution(grades)?),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;

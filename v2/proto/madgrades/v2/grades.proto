@@ -199,3 +199,19 @@ message InstructorGrades {
   // first, with only the sections they taught.
   repeated CourseOfferingGradeTotal course_offerings = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
+
+// The grades given across all courses in a term.
+message TermGrades {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/TermGrades"
+    pattern: "terms/{term}/grades"
+    singular: "termGrades"
+    plural: "termGrades"
+  };
+
+  // The resource name of the term's grades, such as `terms/1252/grades`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The grades in every non-redacted section of the term.
+  GradeDistribution distribution = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

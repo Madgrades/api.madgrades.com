@@ -116,6 +116,14 @@ impl TermName {
             .map_err(|_| invalid(field, value, &["terms", "1252"]))?;
         Ok(Self { term })
     }
+
+    pub(super) fn parse_grades(field: &str, value: &str) -> Result<Self, Status> {
+        let [term] = ids(field, value, ["terms", "*", "grades"])?;
+        let term = term
+            .parse()
+            .map_err(|_| invalid(field, value, &["terms", "1252", "grades"]))?;
+        Ok(Self { term })
+    }
 }
 
 /// The IDs in `value`, the request's `field`, which must be a resource name
@@ -235,6 +243,10 @@ mod tests {
             ok(eq(&TermName { term: 1252 }))
         );
         expect_that!(
+            TermName::parse_grades("name", "terms/1252/grades"),
+            ok(eq(&TermName { term: 1252 }))
+        );
+        expect_that!(
             InstructorName::parse_grades("name", "instructors/1/grades"),
             ok(eq(&InstructorName {
                 instructor: "1".to_owned()
@@ -267,6 +279,10 @@ mod tests {
         expect_that!(
             message(TermName::parse("name", "terms/fall")),
             eq("name must be a resource name like `terms/1252`, not \"terms/fall\".")
+        );
+        expect_that!(
+            message(TermName::parse_grades("name", "terms/fall/grades")),
+            eq("name must be a resource name like `terms/1252/grades`, not \"terms/fall/grades\".")
         );
     }
 
