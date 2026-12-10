@@ -449,12 +449,17 @@ async fn filters_by_term_code_including_upcoming_ungraded_terms_and_offering_pat
     );
 
     // Offering patterns (tested both without query and with query "comp sci").
+    // Fall, Spring, and Summer include Fall & Spring courses that regularly run
+    // in that season, not only single-season courses.
     for (pattern, expected) in [
-        (OfferingPattern::EveryTerm, CS_252),
-        (OfferingPattern::Fall, CS_300),
-        (OfferingPattern::Spring, CS_400),
-        (OfferingPattern::Summer, CS_540),
+        (OfferingPattern::EveryTerm, vec![CS_252]),
+        (OfferingPattern::Fall, vec![CS_252, CS_300]),
+        (OfferingPattern::Spring, vec![CS_252, CS_400]),
+        (OfferingPattern::Summer, vec![CS_540]),
     ] {
+        let mut expected_names: Vec<String> =
+            expected.iter().map(|id| format!("courses/{id}")).collect();
+        expected_names.sort();
         for q in ["", "comp sci"] {
             let page = show(
                 &server,
@@ -465,16 +470,31 @@ async fn filters_by_term_code_including_upcoming_ungraded_terms_and_offering_pat
                 },
             )
             .await;
-            expect_that!(
-                page.courses
-                    .iter()
-                    .map(|c| c.course.as_str())
-                    .collect::<Vec<_>>(),
-                elements_are![eq(&format!("courses/{expected}"))],
-                "pattern={pattern:?} query={q:?}"
-            );
+            let mut got: Vec<String> = page.courses.iter().map(|c| c.course.clone()).collect();
+            got.sort();
+            assert_eq!(got, expected_names, "pattern={pattern:?} query={q:?}");
         }
     }
+
+    // Combining a level filter (200s) with Usually Fall still returns Fall & Spring courses.
+    let cs_200_fall = show(
+        &server,
+        ShowSearchPageRequest {
+            query: "comp sci".to_owned(),
+            levels: vec![200],
+            offering_pattern: OfferingPattern::Fall.into(),
+            ..ShowSearchPageRequest::default()
+        },
+    )
+    .await;
+    expect_that!(
+        cs_200_fall
+            .courses
+            .iter()
+            .map(|c| c.course.as_str())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&format!("courses/{CS_252}"))]
+    );
 
     // Invalid term_code or offering_pattern are rejected.
     let mut client = SearchPageServiceClient::new(server.channel().await);

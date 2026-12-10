@@ -472,19 +472,15 @@ const EVERY_TERM_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
 const FALL_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
     WHERE t.course_id = g.course_id AND t.term_code > ? \
     GROUP BY t.course_id \
-    HAVING coalesce(sum(t.term_code % 10 = 2), 0) >= 2 \
-    AND coalesce(sum(t.term_code % 10 = 4), 0) < 2)";
+    HAVING coalesce(sum(t.term_code % 10 = 2), 0) >= 2)";
 const SPRING_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
     WHERE t.course_id = g.course_id AND t.term_code > ? \
     GROUP BY t.course_id \
-    HAVING coalesce(sum(t.term_code % 10 = 4), 0) >= 2 \
-    AND coalesce(sum(t.term_code % 10 = 2), 0) < 2)";
+    HAVING coalesce(sum(t.term_code % 10 = 4), 0) >= 2)";
 const SUMMER_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
     WHERE t.course_id = g.course_id AND t.term_code > ? \
     GROUP BY t.course_id \
-    HAVING coalesce(sum(t.term_code % 10 = 6), 0) >= 2 \
-    AND coalesce(sum(t.term_code % 10 = 2), 0) < 2 \
-    AND coalesce(sum(t.term_code % 10 = 4), 0) < 2)";
+    HAVING coalesce(sum(t.term_code % 10 = 6), 0) >= 2)";
 
 fn pattern_condition(pattern: OfferingPattern) -> Option<&'static str> {
     match pattern {
