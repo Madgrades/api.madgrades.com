@@ -10,14 +10,15 @@ use super::{
 use crate::{
     AppState,
     data::{
+        Database,
         queries::{ListRequest, grades as data_grades, instructors, list::MAX_PAGE_SIZE},
         search::{self, SearchRequest},
     },
     proto::madgrades::v2::{
         BatchGetInstructorsRequest, BatchGetInstructorsResponse, GetInstructorGradesRequest,
-        GetInstructorRequest, Instructor, InstructorGrades, ListInstructorsRequest,
-        ListInstructorsResponse, SearchInstructorsRequest, SearchInstructorsResponse,
-        instructor_service_server,
+        GetInstructorRequest, GradeDistribution, Instructor, InstructorGrades,
+        ListInstructorsRequest, ListInstructorsResponse, SearchInstructorsRequest,
+        SearchInstructorsResponse, instructor_service_server,
     },
 };
 
@@ -38,7 +39,15 @@ impl instructor_service_server::InstructorService for InstructorService {
             &self.state,
             "madgrades.v2.InstructorService/GetInstructor",
             &request,
-            async |db| instructor(instructors::get(db, &name.instructor).await?),
+            async |db| {
+                let found = instructors::get(db, &name.instructor).await?;
+                let distributions = instructors::distributions(db, [found.id.as_str()]).await?;
+                let distribution = distributions
+                    .get(&found.id)
+                    .map(grades::distribution)
+                    .transpose()?;
+                instructor_with_grades(found, distribution)
+            },
         )
         .await
     }
@@ -63,11 +72,7 @@ impl instructor_service_server::InstructorService for InstructorService {
             async |db| {
                 let page = instructors::list(db, &list).await?;
                 Ok(ListInstructorsResponse {
-                    instructors: page
-                        .items
-                        .into_iter()
-                        .map(instructor)
-                        .collect::<Result<_, _>>()?,
+                    instructors: instructors_with_grades(db, page.items).await?,
                     next_page_token: page.next_page_token.unwrap_or_default(),
                     total_size: int32("total_size", page.total_size.unwrap_or_default())?,
                 })
@@ -99,12 +104,9 @@ impl instructor_service_server::InstructorService for InstructorService {
             "madgrades.v2.InstructorService/BatchGetInstructors",
             &request,
             async |db| {
+                let items = instructors::batch_get(db, &ids).await?;
                 Ok(BatchGetInstructorsResponse {
-                    instructors: instructors::batch_get(db, &ids)
-                        .await?
-                        .into_iter()
-                        .map(instructor)
-                        .collect::<Result<_, _>>()?,
+                    instructors: instructors_with_grades(db, items).await?,
                 })
             },
         )
@@ -131,12 +133,9 @@ impl instructor_service_server::InstructorService for InstructorService {
                     search::instructors(db, query, limit).await
                 })
                 .await?;
+                let items = instructors::batch_get(db, &page.items).await?;
                 Ok(SearchInstructorsResponse {
-                    instructors: instructors::batch_get(db, &page.items)
-                        .await?
-                        .into_iter()
-                        .map(instructor)
-                        .collect::<Result<_, _>>()?,
+                    instructors: instructors_with_grades(db, items).await?,
                     next_page_token: page.next_page_token.unwrap_or_default(),
                 })
             },
@@ -163,8 +162,15 @@ impl instructor_service_server::InstructorService for InstructorService {
     }
 }
 
-/// An instructor as their wire message.
+/// An instructor as their wire message, without cumulative grades.
 pub(super) fn instructor(instructor: instructors::Instructor) -> Result<Instructor, Status> {
+    instructor_with_grades(instructor, None)
+}
+
+fn instructor_with_grades(
+    instructor: instructors::Instructor,
+    grades: Option<GradeDistribution>,
+) -> Result<Instructor, Status> {
     Ok(Instructor {
         name: names::instructor(&instructor.id),
         display_name: instructor.display_name,
@@ -172,7 +178,28 @@ pub(super) fn instructor(instructor: instructors::Instructor) -> Result<Instruct
         grade_reports: int32("grade_reports", instructor.grades.grade_reports)?,
         gpa: instructor.grades.gpa,
         code: instructor.code,
+        grades,
     })
+}
+
+async fn instructors_with_grades(
+    db: &Database,
+    items: Vec<instructors::Instructor>,
+) -> Result<Vec<Instructor>, Status> {
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let distributions = instructors::distributions(db, items.iter().map(|i| i.id.as_str())).await?;
+    items
+        .into_iter()
+        .map(|item| {
+            let distribution = distributions
+                .get(&item.id)
+                .map(grades::distribution)
+                .transpose()?;
+            instructor_with_grades(item, distribution)
+        })
+        .collect()
 }
 
 #[cfg(test)]

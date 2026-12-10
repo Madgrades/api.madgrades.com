@@ -184,7 +184,7 @@ async fn searches_instructors() {
         .unwrap()
         .into_inner();
 
-    // Their own name finds them first.
+    // Their own name finds them first, with their cumulative grade distribution.
     let found = client
         .search_instructors(server.request(SearchInstructorsRequest {
             query: instructor.display_name.clone(),
@@ -194,6 +194,14 @@ async fn searches_instructors() {
         .unwrap()
         .into_inner();
     expect_that!(found.instructors.first(), some(eq(&instructor)));
+    expect_that!(
+        found
+            .instructors
+            .first()
+            .and_then(|i| i.grades.as_ref())
+            .map(|g| g.graded),
+        some(eq(853))
+    );
 
     let none = client
         .search_instructors(server.request(SearchInstructorsRequest {
