@@ -98,7 +98,11 @@ impl Page {
             compare_course: (!request.compare_course.is_empty())
                 .then(|| CourseName::parse("compare_course", &request.compare_course))
                 .transpose()?,
-            when: WhenOffered { term_code, pattern },
+            when: WhenOffered {
+                term_code,
+                pattern,
+                ..WhenOffered::default()
+            },
         })
     }
 

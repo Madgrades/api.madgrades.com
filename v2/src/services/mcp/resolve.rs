@@ -7,12 +7,24 @@ use std::collections::HashMap;
 use tonic::{Code, Request, Status};
 
 use super::super::{
-    course::CourseService, course_page::CoursePageService, instructor::InstructorService,
-    instructor_page::InstructorPageService, subject::SubjectService,
+    course::{self, CourseService},
+    course_page::CoursePageService,
+    instructor::InstructorService,
+    instructor_page::InstructorPageService,
+    int32,
+    subject::SubjectService,
     subject_page::SubjectPageService,
 };
 use crate::{
     AppState,
+    data::{
+        queries::{
+            ListRequest,
+            course_summaries::{self, CourseSummary},
+            courses::{self, WhenOffered},
+        },
+        search::CourseSearchRequest,
+    },
     proto::madgrades::v2::{
         Course, CoursePageCourse, CoursePageSelection, Instructor, ListSubjectsRequest,
         SearchCoursesRequest, SearchInstructorsRequest, SearchSubjectsRequest,
@@ -136,6 +148,41 @@ fn has_words(name: &str, query: &str) -> bool {
     wanted.peek().is_some() && wanted.all(|word| words.contains(&word))
 }
 
+/// A course level filter, parsed from a 100-level band ("100".."900",
+/// "100-level", "100s") or a named level ("intro", "intermediate",
+/// "advanced", "undergrad", "grad"), returning an inclusive course number
+/// range.
+pub(super) fn parse_level(input: &str) -> Result<(i64, i64), Failure> {
+    let normalized = input.trim().to_ascii_lowercase();
+    let trimmed = normalized
+        .strip_suffix("-level")
+        .or_else(|| normalized.strip_suffix(" level"))
+        .or_else(|| normalized.strip_suffix('s'))
+        .unwrap_or(&normalized)
+        .trim();
+    match trimmed {
+        "100" => Ok((100, 199)),
+        "200" => Ok((200, 299)),
+        "300" => Ok((300, 399)),
+        "400" => Ok((400, 499)),
+        "500" => Ok((500, 599)),
+        "600" => Ok((600, 699)),
+        "700" => Ok((700, 799)),
+        "800" => Ok((800, 899)),
+        "900" => Ok((900, 999)),
+        "intro" | "introductory" | "elementary" => Ok((100, 299)),
+        "intermediate" => Ok((300, 499)),
+        "advanced" => Ok((500, 699)),
+        "undergrad" | "undergraduate" => Ok((100, 699)),
+        "grad" | "graduate" => Ok((700, 999)),
+        _ => Err(Failure::NoMatch(format!(
+            "Unrecognized level \"{}\". Use a 100-level band (100 through 900) \
+             or one of: intro, intermediate, advanced, undergrad, grad.",
+            input.trim()
+        ))),
+    }
+}
+
 /// Reads the course data through the services, as the MCP server's tools
 /// need it.
 pub(super) struct Lookup<'a> {
@@ -166,6 +213,148 @@ impl Lookup<'_> {
             }
             page_token = page.next_page_token;
         }
+    }
+
+    /// Courses matching `query` (or largest courses when `query` is empty)
+    /// filtered by optional `subject_name`, `level`, and `recent_only`.
+    pub(super) async fn search_courses_filtered(
+        &self,
+        query: &str,
+        subject_name: Option<&str>,
+        level: Option<(i64, i64)>,
+        recent_only: bool,
+        limit: i32,
+    ) -> Result<(Vec<Course>, i32), Failure> {
+        let query = query.trim();
+        let filter = subject_name.map_or_default(|name| format!("subjects:{name}"));
+        if !query.is_empty() && level.is_none() && !recent_only {
+            return Ok(self.search_courses(query, &filter, limit).await?);
+        }
+        let db = self
+            .state
+            .course_db()
+            .current()
+            .ok_or_else(|| Status::unavailable("Course data is not loaded yet."))?;
+        let when = WhenOffered {
+            recent_only,
+            level_range: level,
+            ..WhenOffered::default()
+        };
+        let page = if query.is_empty() {
+            let list = ListRequest::parse("", limit, "", 0, "graded desc", &filter)
+                .map_err(Status::from)?;
+            courses::list_when(&db, &list, when)
+                .await
+                .map_err(Status::from)?
+        } else {
+            let req = CourseSearchRequest::parse(query, limit, "", 0, "", &filter)
+                .map_err(Status::from)?;
+            courses::search_when(&db, &req, when, &[])
+                .await
+                .map_err(Status::from)?
+                .page
+        };
+        let items = page
+            .items
+            .into_iter()
+            .map(course::course)
+            .collect::<Result<Vec<_>, _>>()?;
+        let total = int32("total_size", page.total_size.unwrap_or_default())?;
+        Ok((items, total))
+    }
+
+    /// Reads recency and yearly graded summaries for `courses` in one query,
+    /// keyed by course resource name (`courses/{id}`).
+    pub(super) async fn course_summaries(
+        &self,
+        courses: &[Course],
+    ) -> Result<HashMap<String, CourseSummary>, Status> {
+        if courses.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let db = self
+            .state
+            .course_db()
+            .current()
+            .ok_or_else(|| Status::unavailable("Course data is not loaded yet."))?;
+        let raw = course_summaries::batch_get(
+            &db,
+            courses
+                .iter()
+                .map(|c| c.name.trim_start_matches("courses/")),
+        )
+        .await
+        .map_err(Status::from)?;
+        Ok(raw
+            .into_iter()
+            .map(|(id, summary)| (format!("courses/{id}"), summary))
+            .collect())
+    }
+
+    /// Lists subjects, optionally filtered by `query`, sorted by abbreviation.
+    pub(super) async fn filter_subjects(
+        &self,
+        query: Option<&str>,
+        subjects: &HashMap<String, Subject>,
+        limit: usize,
+    ) -> Result<(Vec<Subject>, usize), Failure> {
+        let query = query.map(str::trim).filter(|q| !q.is_empty());
+        let mut all: Vec<Subject> = subjects.values().cloned().collect();
+        all.sort_by(|a, b| {
+            a.abbreviation
+                .cmp(&b.abbreviation)
+                .then_with(|| a.display_name.cmp(&b.display_name))
+        });
+        let Some(query) = query else {
+            let total = all.len();
+            all.truncate(limit);
+            return Ok((all, total));
+        };
+        let q_lower = query.to_ascii_lowercase();
+        let q_folded = folded(query);
+        let mut matched: Vec<Subject> = all
+            .into_iter()
+            .filter(|s| {
+                s.abbreviation.to_ascii_lowercase().contains(&q_lower)
+                    || s.display_name.to_ascii_lowercase().contains(&q_lower)
+                    || (!q_folded.is_empty()
+                        && (folded(&s.abbreviation).contains(&q_folded)
+                            || folded(&s.display_name).contains(&q_folded)))
+                    || s.name.trim_start_matches("subjects/") == query
+            })
+            .collect();
+        if matched.is_empty() {
+            let found = SubjectService {
+                state: self.state.clone(),
+            }
+            .search_subjects(Request::new(SearchSubjectsRequest {
+                query: query.to_owned(),
+                page_size: i32::try_from(limit).unwrap_or(25),
+                ..SearchSubjectsRequest::default()
+            }))
+            .await
+            .map_err(|status| match status.code() {
+                Code::InvalidArgument => Failure::NoMatch(status.message().to_owned()),
+                _ => status.into(),
+            })?
+            .into_inner();
+            let total = found.subjects.len();
+            return Ok((found.subjects, total));
+        }
+        matched.sort_by_key(|s| {
+            let abbr = folded(&s.abbreviation);
+            let rank = if abbr == q_folded {
+                0_u8
+            } else if abbr.starts_with(&q_folded) {
+                1
+            } else {
+                2
+            };
+            (rank, s.abbreviation.clone())
+        });
+        let total = matched.len();
+        matched.truncate(limit);
+        Ok((matched, total))
     }
 
     /// The courses that best match `query`, best first, of those `filter`
@@ -527,6 +716,19 @@ mod tests {
         );
         expect_that!(instructor_name("Renault"), none());
         expect_that!(instructor_name("12345678901"), none());
+    }
+
+    #[gtest]
+    fn parses_levels() {
+        expect_that!(parse_level("100").ok(), some(eq((100, 199))));
+        expect_that!(parse_level("300-level").ok(), some(eq((300, 399))));
+        expect_that!(parse_level("500s").ok(), some(eq((500, 599))));
+        expect_that!(parse_level("intro").ok(), some(eq((100, 299))));
+        expect_that!(parse_level("Intermediate").ok(), some(eq((300, 499))));
+        expect_that!(parse_level("advanced").ok(), some(eq((500, 699))));
+        expect_that!(parse_level("undergrad").ok(), some(eq((100, 699))));
+        expect_that!(parse_level("grad").ok(), some(eq((700, 999))));
+        expect_that!(parse_level("bogus").is_err(), eq(true));
     }
 
     #[gtest]

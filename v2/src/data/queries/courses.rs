@@ -369,6 +369,11 @@ pub struct WhenOffered {
     pub term_code: Option<i64>,
     /// Filter to courses matching this offering pattern.
     pub pattern: OfferingPattern,
+    /// When true, only keep courses offered in the last [`course_summaries::RECENT_YEARS`]
+    /// academic years.
+    pub recent_only: bool,
+    /// Inclusive course number range (e.g. `(100, 299)` for introductory).
+    pub level_range: Option<(i64, i64)>,
 }
 
 /// The result of a course search with [`WhenOffered`] filters, including match
@@ -454,6 +459,28 @@ async fn when_conditions(
             .await?
             .unwrap_or(i64::MAX);
         conditions.push((sql, Value::Integer(cutoff)));
+    }
+    if when.recent_only {
+        let cutoff = course_summaries::recent_term_cutoff(db)
+            .await?
+            .unwrap_or(i64::MAX);
+        conditions.push((
+            "EXISTS (SELECT 1 FROM mv_course_terms t \
+             WHERE t.course_id = g.course_id AND t.term_code > ?)",
+            Value::Integer(cutoff),
+        ));
+    }
+    if let Some((min, max)) = when.level_range {
+        conditions.push((
+            "g.course_id IN (SELECT course_id FROM courses \
+             WHERE CAST(course_number AS INTEGER) >= ?)",
+            Value::Integer(min),
+        ));
+        conditions.push((
+            "g.course_id IN (SELECT course_id FROM courses \
+             WHERE CAST(course_number AS INTEGER) <= ?)",
+            Value::Integer(max),
+        ));
     }
     if !exclude_ids.is_empty() {
         conditions.push((

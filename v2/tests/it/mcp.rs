@@ -123,6 +123,7 @@ async fn initializes_and_lists_its_tools() {
             "get_course_grades",
             "get_instructor",
             "get_subject",
+            "list_subjects",
             "search_courses",
             "search_instructors",
         ]
@@ -130,8 +131,13 @@ async fn initializes_and_lists_its_tools() {
     for tool in tools {
         let description = tool["description"].as_str().unwrap();
         assert!(description.contains("not an official record"), "{tool}");
+        assert!(
+            !description.contains("parsing can go wrong"),
+            "tool description should not repeat full INSTRUCTIONS boilerplate: {tool}"
+        );
         assert_eq!(tool["annotations"]["readOnlyHint"], true, "{tool}");
         assert_eq!(tool["annotations"]["destructiveHint"], false, "{tool}");
+        assert_eq!(tool["annotations"]["idempotentHint"], true, "{tool}");
         assert_eq!(tool["inputSchema"]["type"], "object", "{tool}");
     }
     server.stop().await;
@@ -154,11 +160,105 @@ async fn searches_courses() {
         first["url"],
         "https://madgrades.com/courses/07eabcce-fdab-3781-99ca-7dc2dc3544ae"
     );
+    assert!(first["last_term"].is_string(), "{first}");
+    assert!(first["recent_graded_per_year"].is_number(), "{first}");
     assert!(found["courses"].as_array().unwrap().len() <= 3);
     let summary = result["content"][0]["text"].as_str().unwrap();
     assert!(
         summary.contains("COMP SCI 300 (Programming II)"),
         "{summary}"
+    );
+
+    // Filtered search without a text query: introductory COMP SCI courses.
+    let filtered = call(
+        &server,
+        "search_courses",
+        json!({"subject": "COMP SCI", "level": "intro", "recent_only": true, "limit": 5}),
+    )
+    .await;
+    let filtered = content(&filtered);
+    let courses = filtered["courses"].as_array().unwrap();
+    assert!(!courses.is_empty(), "{filtered}");
+    for course in courses {
+        let codes = course["codes"].as_array().unwrap();
+        assert!(
+            codes
+                .iter()
+                .any(|c| c.as_str().unwrap().starts_with("COMP SCI ")),
+            "{course}"
+        );
+        let num: i64 = codes[0]
+            .as_str()
+            .unwrap()
+            .split_whitespace()
+            .last()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!((100..=299).contains(&num), "{course}");
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn lists_subjects() {
+    let server = Server::start().await;
+    let all = call(&server, "list_subjects", json!({"limit": 10})).await;
+    let all = content(&all);
+    assert!(all["total"].as_u64().unwrap() >= 2, "{all}");
+    assert!(!all["subjects"].as_array().unwrap().is_empty(), "{all}");
+
+    let filtered = call(&server, "list_subjects", json!({"query": "comp"})).await;
+    let filtered = content(&filtered);
+    let subjects = filtered["subjects"].as_array().unwrap();
+    assert!(
+        subjects.iter().any(|s| s["abbreviation"] == "COMP SCI"),
+        "{filtered}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn serves_server_card_and_cors() {
+    let server = Server::start().await;
+    let client = reqwest::Client::new();
+
+    let preflight = client
+        .request(reqwest::Method::OPTIONS, server.url("/mcp"))
+        .header(header::ORIGIN, "https://inspector.modelcontextprotocol.io")
+        .header(header::ACCESS_CONTROL_REQUEST_METHOD, "POST")
+        .header(
+            header::ACCESS_CONTROL_REQUEST_HEADERS,
+            "content-type, accept, mcp-protocol-version, mcp-session-id",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        preflight.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "*"
+    );
+
+    let card_resp = client
+        .get(server.url("/.well-known/mcp/server-card.json"))
+        .header(header::ORIGIN, "https://example.com")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(card_resp.status(), StatusCode::OK);
+    assert_eq!(
+        card_resp.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+        "*"
+    );
+    let card: Value = card_resp.json().await.unwrap();
+    assert_eq!(card["serverInfo"]["name"], "madgrades", "{card}");
+    assert_eq!(card["transport"]["type"], "streamable-http", "{card}");
+    assert_eq!(card["transport"]["endpoint"], "/mcp", "{card}");
+    assert_eq!(card["authentication"]["required"], false, "{card}");
+    assert_eq!(
+        card["privacyPolicyUrl"], "https://madgrades.com/privacy",
+        "{card}"
     );
     server.stop().await;
 }
@@ -318,6 +418,11 @@ async fn compares_courses() {
     let courses = comparison["courses"].as_array().unwrap();
     assert_eq!(courses[0]["codes"], json!(["MATH 221"]), "{comparison}");
     assert_eq!(courses[1]["codes"], json!(["MATH 222"]));
+    assert!(courses[0]["last_term"].is_string(), "{comparison}");
+    assert!(
+        courses[0]["recent_graded_per_year"].is_number(),
+        "{comparison}"
+    );
     assert_eq!(
         comparison["compare_url"],
         "https://madgrades.com/courses/2c825f2f-8ffd-32eb-b4a5-5ae0b15642db?compareWith=ddd2b9ef-a078-3410-a9fc-57703c32e571"
@@ -389,12 +494,13 @@ async fn links_to_v1_pages_when_configured() {
 
 /// The tools' names, which descriptions and results never mention: each
 /// tool's text states facts about itself, not what to call next.
-const TOOLS: [&str; 7] = [
+const TOOLS: [&str; 8] = [
     "compare_courses",
     "get_course",
     "get_course_grades",
     "get_instructor",
     "get_subject",
+    "list_subjects",
     "search_courses",
     "search_instructors",
 ];
@@ -431,6 +537,8 @@ async fn descriptions_and_errors_name_no_tool() {
         ("get_instructor", json!({"instructor": "9999999999"})),
         ("get_instructor", json!({"instructor": "qqqqxxxxzzzz"})),
         ("get_subject", json!({"subject": "qqqqxxxxzzzz"})),
+        ("search_courses", json!({})),
+        ("search_courses", json!({"level": "bogus"})),
         ("compare_courses", json!({"courses": ["MATH 221"]})),
         (
             "get_course_grades",
