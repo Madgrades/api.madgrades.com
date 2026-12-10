@@ -555,6 +555,11 @@ fn search_calls(subject: &str, instructor: &str) -> Vec<Call> {
 async fn every_method_is_within_its_budget() {
     let path = std::env::var("MADGRADES_BUDGET_DB")
         .expect("MADGRADES_BUDGET_DB names a course-db release to time the methods against");
+    // The server redacts a release's small grade reports before it serves it;
+    // so does this, in place.
+    crate::data::redact::redact(std::path::Path::new(&path))
+        .await
+        .unwrap();
     let db = Database::open(&path, "budget-a").await.unwrap();
     let worst = worst(&db).await;
     // Two handles on the same connections, so each call can be made to a

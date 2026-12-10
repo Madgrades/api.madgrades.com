@@ -5,8 +5,11 @@
 //! downloads the latest release if there's none, trying again every minute
 //! until one opens; until then it has no data to serve. Then it checks for a new
 //! release every so often, and when there is one, downloads and gunzips it to
-//! a temporary file beside the others, checks that it opens and has the
-//! expected tables, renames it into place and swaps it in. The release it
+//! a temporary file beside the others, redacts its small grade reports (see
+//! [`redact`]), checks that it opens and has the expected tables, renames it
+//! into place and swaps it in. A release on disk with small reports that
+//! aren't redacted, from before the server redacted them, is redacted in a
+//! copy that replaces it. The release it
 //! replaced stays until the next one, so requests that started on it can
 //! still open connections to it.
 
@@ -25,6 +28,7 @@ use super::{
     CourseDb, Database,
     db::OpenError,
     github::{self, GitHubReleases, Release},
+    redact,
 };
 
 /// An error updating the database.
@@ -44,6 +48,14 @@ pub enum UpdateError {
     /// The release's database can't be served.
     #[error(transparent)]
     Open(#[from] OpenError),
+    /// Redacting the release's small grade reports failed.
+    #[error("redacting release {tag}: {source}")]
+    Redact {
+        /// The release.
+        tag: String,
+        /// Why.
+        source: sqlx::Error,
+    },
     /// The release's tag can't be a file name.
     #[error("release tag {0:?} isn't a valid file name")]
     Tag(String),
@@ -218,12 +230,60 @@ impl Updater {
         })
         .await??;
         for (_, tag, path) in releases {
-            match Database::open(&path, tag).await {
+            let opened = match Database::open(&path, &tag).await {
+                Err(OpenError::Unredacted { .. }) => self.redact_on_disk(&path, &tag).await,
+                opened => opened.map_err(UpdateError::from),
+            };
+            match opened {
                 Ok(db) => return Ok(Some(db)),
                 Err(error) => tracing::warn!(%error, "skipping a release on disk"),
             }
         }
         Ok(None)
+    }
+
+    /// Redacts the release `tag` at `path` in a copy, which replaces it, and
+    /// opens it. The copy leaves the file a running server may still read as
+    /// it is.
+    async fn redact_on_disk(&self, path: &Path, tag: &str) -> Result<Database, UpdateError> {
+        let copy = temporary_file(&self.dir)?;
+        let (from, to) = (path.to_owned(), copy.path().to_owned());
+        spawn_blocking(move || fs::copy(&from, &to))
+            .await?
+            .map_err(io_error(format!("copying release {tag}")))?;
+        self.redacted(copy, path, tag).await
+    }
+
+    /// Redacts the release `tag` in the temporary file `sqlite`, checks that
+    /// it opens, and renames it to `path`.
+    async fn redacted(
+        &self,
+        sqlite: NamedTempFile,
+        path: &Path,
+        tag: &str,
+    ) -> Result<Database, UpdateError> {
+        let redacted =
+            redact::redact(sqlite.path())
+                .await
+                .map_err(|source| UpdateError::Redact {
+                    tag: tag.to_owned(),
+                    source,
+                })?;
+        if redacted > 0 {
+            tracing::error!(
+                version = tag,
+                redacted,
+                "redacted small grade reports the release has counts for"
+            );
+        }
+        // Check the file before it takes a release's name, and close it, since
+        // its connections would open the old name.
+        Database::open(sqlite.path(), tag).await?.close().await;
+        sqlite
+            .persist(path)
+            .map_err(|e| e.error)
+            .map_err(io_error(format!("renaming release {tag} into place")))?;
+        Ok(Database::open(path, tag).await?)
     }
 
     /// Downloads `release`, checks that it opens, and renames it into place.
@@ -267,15 +327,8 @@ impl Updater {
             Ok::<_, UpdateError>(sqlite)
         })
         .await??;
-        // Check the file before it takes a release's name, and close it, since
-        // its connections would open the old name.
-        Database::open(sqlite.path(), &tag).await?.close().await;
-        let path = dir.join(format!("{tag}.sqlite"));
-        sqlite
-            .persist(&path)
-            .map_err(|e| e.error)
-            .map_err(io_error(format!("renaming release {tag} into place")))?;
-        Ok(Database::open(path, tag).await?)
+        self.redacted(sqlite, &dir.join(format!("{tag}.sqlite")), &tag)
+            .await
     }
 }
 
@@ -470,6 +523,80 @@ mod tests {
         assert_eq!(files(&dir), ["db-2.sqlite", "db-3.sqlite"]);
     }
 
+    /// How many of the database's small grade reports aren't redacted.
+    async fn small_reports(db: &Database) -> i64 {
+        let mut connection = db.pool().acquire().await.unwrap();
+        redact::count_small_reports(&mut connection).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn redacts_a_downloaded_release() {
+        let fake = FakeGitHub::default();
+        let data = tempfile::tempdir().unwrap();
+        let updater = updater(&fake, data.path()).await;
+        let dir = updater.dir().to_owned();
+        put_release(&dir, "db-1", Duration::ZERO).await;
+        let course_db = CourseDb::new(updater.open_or_download().await.unwrap());
+        let leaky = testing::Fixture::leaky().await;
+
+        fake.release("db-2", Some(gzip(&fs::read(leaky.path()).unwrap())));
+        assert!(updater.check(&course_db).await.unwrap());
+
+        let db = course_db.current().unwrap();
+        assert_eq!(db.version(), "db-2");
+        assert_eq!(small_reports(&db).await, 0);
+        assert_eq!(files(&dir), ["db-1.sqlite", "db-2.sqlite"]);
+    }
+
+    #[tokio::test]
+    async fn redacts_a_release_on_disk_in_a_copy() {
+        let fake = FakeGitHub::default();
+        fake.fail(StatusCode::INTERNAL_SERVER_ERROR);
+        let data = tempfile::tempdir().unwrap();
+        let updater = updater(&fake, data.path()).await;
+        let dir = updater.dir().to_owned();
+        fs::create_dir_all(&dir).unwrap();
+        let leaky = testing::Fixture::leaky().await;
+        let path = dir.join("db-1.sqlite");
+        fs::copy(leaky.path(), &path).unwrap();
+        // A server still serving the release keeps reading the file it has.
+        let before = fs::File::open(&path).unwrap();
+
+        let db = updater.open_or_download().await.unwrap();
+
+        assert_eq!(db.version(), "db-1");
+        assert_eq!(small_reports(&db).await, 0);
+        assert_eq!(files(&dir), ["db-1.sqlite"]);
+        assert_eq!(
+            before.metadata().unwrap().len(),
+            fs::metadata(leaky.path()).unwrap().len()
+        );
+    }
+
+    #[tokio::test]
+    async fn skips_a_release_on_disk_it_cant_redact() {
+        let fake = FakeGitHub::default();
+        fake.fail(StatusCode::INTERNAL_SERVER_ERROR);
+        let data = tempfile::tempdir().unwrap();
+        let updater = updater(&fake, data.path()).await;
+        let dir = updater.dir().to_owned();
+        put_release(&dir, "db-old", Duration::from_secs(3600)).await;
+        let leaky = testing::Fixture::leaky().await;
+        let path = dir.join("db-new.sqlite");
+        fs::copy(leaky.path(), &path).unwrap();
+        // A file it can read but not write can't be redacted in place, and a
+        // folder it can't write in can't hold a copy.
+        let writable = fs::metadata(&dir).unwrap().permissions();
+        let mut readonly = writable.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&dir, readonly).unwrap();
+
+        let opened = updater.open_or_download().await;
+
+        fs::set_permissions(&dir, writable).unwrap();
+        assert_eq!(opened.unwrap().version(), "db-old");
+    }
+
     async fn failed_check(asset: Vec<u8>, tag: &str) -> (UpdateError, Vec<String>) {
         let fake = FakeGitHub::default();
         let data = tempfile::tempdir().unwrap();
@@ -497,7 +624,8 @@ mod tests {
     #[tokio::test]
     async fn keeps_the_current_release_when_a_download_isnt_a_database() {
         let (error, files) = failed_check(gzip(b"not a database"), "db-2").await;
-        assert!(matches!(error, UpdateError::Open(_)), "{error}");
+        // Redacting reads it first.
+        assert!(matches!(error, UpdateError::Redact { .. }), "{error}");
         assert_eq!(files, ["db-1.sqlite"]);
     }
 
