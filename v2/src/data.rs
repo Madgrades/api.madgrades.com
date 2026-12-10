@@ -5,12 +5,15 @@
 //!   in a [`CourseDb`], which swaps in new releases.
 //! - [`update`] finds the newest release, on disk or on GitHub through
 //!   [`github`], and swaps it in.
+//! - [`redact`] enforces the registrar's redaction of small sections on a
+//!   release before it's served.
 //! - [`queries`] gets and lists the API's resources, and [`search`] searches
 //!   them, each as plain Rust types.
 
 pub mod db;
 pub mod github;
 pub mod queries;
+pub mod redact;
 pub mod search;
 pub mod update;
 

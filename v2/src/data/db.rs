@@ -24,7 +24,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
 
-use super::search;
+use super::{redact, search};
 
 /// The schema version of course-db's materialized views (`mv_*` tables) that
 /// this server reads: course-db's `MaterializedViews.SCHEMA_VERSION`. A
@@ -125,6 +125,11 @@ const SCHEMA: &[(&str, &[&str])] = &[
             "course_number",
             "section",
             "course_offering_id",
+            "section_extra",
+            "occurrence",
+            "num_grades",
+            "redacted",
+            "ave_gpa",
             "a_count",
             "ab_count",
             "b_count",
@@ -346,13 +351,30 @@ const PROVENANCE_COLUMNS: &[&str] = &[
     "raw_csv_line_end",
 ];
 
-/// A file that can't be served: it doesn't open, or lacks a table or column
-/// the server reads.
+/// A file that can't be served.
 #[derive(Debug, thiserror::Error)]
-#[error("{} isn't a course-db database: {source}", path.display())]
-pub struct OpenError {
-    path: PathBuf,
-    source: sqlx::Error,
+pub enum OpenError {
+    /// It doesn't open, or lacks a table or column the server reads.
+    #[error("{} isn't a course-db database: {source}", path.display())]
+    Invalid {
+        /// The file.
+        path: PathBuf,
+        /// Why it can't be read.
+        source: sqlx::Error,
+    },
+    /// It has grade reports small enough that the registrar redacts them, with
+    /// their counts, which [`redact::redact`] redacts.
+    #[error(
+        "{} has {count} grade reports of {} or fewer students that aren't redacted",
+        path.display(),
+        redact::MAX_REDACTED_STUDENTS
+    )]
+    Unredacted {
+        /// The file.
+        path: PathBuf,
+        /// How many such reports it has.
+        count: i64,
+    },
 }
 
 /// One release of course-db's database, opened read-only.
@@ -395,10 +417,25 @@ impl Database {
             .pragma("mmap_size", MMAP_SIZE);
         // Check the file with one connection first: a pool would retry a file
         // that isn't a database until it timed out.
-        let has_term_sources = check(&options).await.map_err(|source| OpenError {
+        let checked = check(&options).await.map_err(|source| OpenError::Invalid {
             path: path.clone(),
             source,
         })?;
+        if checked.small_reports > 0 {
+            // A release course-db should have redacted: refuse it, so the
+            // server keeps serving the one it has.
+            tracing::error!(
+                path = %path.display(),
+                small_reports = checked.small_reports,
+                "a course-db release has small grade reports that aren't redacted; \
+                 refusing to serve it as it is"
+            );
+            return Err(OpenError::Unredacted {
+                path,
+                count: checked.small_reports,
+            });
+        }
+        let has_term_sources = checked.has_term_sources;
         let statements = Arc::new(AtomicU64::new(0));
         let (connected, acquired) = (Arc::clone(&statements), Arc::clone(&statements));
         let pool = SqlitePoolOptions::new()
@@ -428,7 +465,7 @@ impl Database {
         db.vocabularies
             .load(db.pool())
             .await
-            .map_err(|error| OpenError {
+            .map_err(|error| OpenError::Invalid {
                 path,
                 source: sqlx::Error::Protocol(error.to_string()),
             })?;
@@ -501,10 +538,18 @@ impl fmt::Debug for Database {
     }
 }
 
+/// What [`check`] found in a file.
+struct Checked {
+    /// Whether `mv_course_terms` includes the optional provenance columns.
+    has_term_sources: bool,
+    /// How many grade reports small enough to be redacted have counts.
+    small_reports: i64,
+}
+
 /// Checks that the database `options` opens is intact, has the tables and
-/// columns the server reads, and that a connection can be configured.
-/// Returns whether `mv_course_terms` includes the optional provenance columns.
-async fn check(options: &SqliteConnectOptions) -> sqlx::Result<bool> {
+/// columns the server reads, and that a connection can be configured, and
+/// counts its small grade reports that aren't redacted.
+async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
     let mut connection = SqliteConnection::connect_with(options).await?;
     // A truncated or corrupt download fails here, before it's swapped in,
     // rather than in the middle of requests. quick_check reads every page
@@ -545,9 +590,13 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<bool> {
     let has_term_sources = PROVENANCE_COLUMNS
         .iter()
         .all(|column| term_columns.contains(*column));
+    let small_reports = redact::count_small_reports(&mut connection).await?;
     configure(&mut connection).await?;
     connection.close().await?;
-    Ok(has_term_sources)
+    Ok(Checked {
+        has_term_sources,
+        small_reports,
+    })
 }
 
 /// Prepares a connection for searching, then makes it read-only for queries

@@ -31,3 +31,21 @@ pub async fn write_release(data_dir: &Path) -> &'static str {
     connection.close().await.unwrap();
     tag
 }
+
+/// Runs `sql` on the release `tag` in `data_dir`, then recomputes its totals
+/// from its grade rows, as course-db computes them.
+pub async fn change_grades(data_dir: &Path, tag: &str, sql: &str) {
+    let path = data_dir.join("course-db").join(format!("{tag}.sqlite"));
+    let mut connection =
+        SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(path))
+            .await
+            .unwrap();
+    sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
+        .execute(&mut connection)
+        .await
+        .unwrap();
+    madgrades_api::data::redact::recompute_totals(&mut connection)
+        .await
+        .unwrap();
+    connection.close().await.unwrap();
+}

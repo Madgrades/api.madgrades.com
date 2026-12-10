@@ -36,6 +36,16 @@ impl Server {
 
     /// A server whose configuration `configure` changes from the tests'.
     pub(crate) async fn start_with(configure: impl FnOnce(&mut Config)) -> Self {
+        Self::start_changed(configure, None).await
+    }
+
+    /// A server of the fixture after `sql` changes its grade rows and the
+    /// totals are recomputed from them, as course-db would compute them.
+    pub(crate) async fn start_with_grades(sql: &str) -> Self {
+        Self::start_changed(|_| {}, Some(sql)).await
+    }
+
+    async fn start_changed(configure: impl FnOnce(&mut Config), sql: Option<&str>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let data_dir = TempDir::new().unwrap();
@@ -43,6 +53,9 @@ impl Server {
             crate::support::write_release(data_dir.path()).await,
             VERSION
         );
+        if let Some(sql) = sql {
+            crate::support::change_grades(data_dir.path(), VERSION, sql).await;
+        }
         let mut config = Config {
             addr,
             updates: Updates {
