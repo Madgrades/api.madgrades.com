@@ -178,6 +178,10 @@ message Instructor {
   // letters, given once and never changed or reused, which madgrades.com's
   // instructor URLs use.
   string code = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The instructor's cumulative grade distribution across every section they
+  // taught, or unset if none were given.
+  GradeDistribution grades = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // The request message for `GetInstructor`.
