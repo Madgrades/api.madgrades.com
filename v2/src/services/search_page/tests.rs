@@ -496,3 +496,169 @@ async fn filters_by_term_code_including_upcoming_ungraded_terms_and_offering_pat
         .unwrap_err();
     expect_that!(bad_pattern.code(), eq(Code::InvalidArgument));
 }
+
+#[gtest]
+#[tokio::test]
+async fn filters_by_course_level_bands_with_and_without_query() {
+    // Add a sub-100 course (99) and two graduate courses (700 and 850) so every
+    // boundary is exercised: <100 matches no band, 100..=600 match N..=N+99,
+    // and 700 matches >= 700.
+    let c99 = "00000000-0000-0000-0000-000000000099";
+    let c700 = "00000000-0000-0000-0000-000000000700";
+    let c850 = "00000000-0000-0000-0000-000000000850";
+    let sql = format!(
+        "INSERT INTO courses (course_id, course_number, title, full_title, code) VALUES
+             ('{c99}', '99', 'Prep Seminar', 'Prep Seminar', 't099'),
+             ('{c700}', '700', 'Grad Core', 'Grad Core', 't700'),
+             ('{c850}', '850', 'Advanced Seminar', 'Advanced Seminar', 't850');
+         INSERT INTO course_grades (course_id, graded, grade_reports, gpa) VALUES
+             ('{c99}', 10, 1, 3.5),
+             ('{c700}', 20, 1, 3.8),
+             ('{c850}', 15, 1, 3.9);
+         INSERT INTO course_offerings (course_offering_id, course_id, term_code, course_number, title) VALUES
+             ('co-99', '{c99}', 1252, '99', 'Prep Seminar'),
+             ('co-700', '{c700}', 1252, '700', 'Grad Core'),
+             ('co-850', '{c850}', 1252, '850', 'Advanced Seminar');
+         INSERT INTO offerings (term_code, subject_code, course_number, offer, title, cross_listing, cross_listing_basis, course_offering_id) VALUES
+             (1252, '266', '99', 1, 'Prep Seminar', '', '', 'co-99'),
+             (1252, '266', '700', 1, 'Grad Core', '', '', 'co-700'),
+             (1252, '266', '850', 1, 'Advanced Seminar', '', '', 'co-850');
+         INSERT INTO course_search (course_id, number, subjects, titles, aliases) VALUES
+             ('{c99}', '99', 'COMP SCI', 'Prep Seminar', ''),
+             ('{c700}', '700', 'COMP SCI', 'Grad Core', ''),
+             ('{c850}', '850', 'COMP SCI', 'Advanced Seminar', '');"
+    );
+    let server = Server::start_with_sql(&sql).await;
+
+    // Single level without a query: 300s returns CS 300, MATH 340, and 365.
+    let level_300 = show(
+        &server,
+        ShowSearchPageRequest {
+            levels: vec![300],
+            sort: SearchPageSort::Number.into(),
+            ..ShowSearchPageRequest::default()
+        },
+    )
+    .await;
+    expect_that!(level_300.total_count, eq(3));
+    expect_that!(
+        codes(&level_300),
+        elements_are![
+            eq(&"COMP SCI 300"),
+            eq(&"MATH 340"),
+            eq(&"INTL BUS 365"),
+            eq(&"M H R 365")
+        ]
+    );
+
+    // 100s excludes course number 99.
+    let level_100 = show(
+        &server,
+        ShowSearchPageRequest {
+            levels: vec![100],
+            sort: SearchPageSort::Number.into(),
+            ..ShowSearchPageRequest::default()
+        },
+    )
+    .await;
+    expect_that!(
+        level_100
+            .courses
+            .iter()
+            .any(|c| c.course == format!("courses/{c99}")),
+        eq(false)
+    );
+    expect_that!(level_100.total_count, ge(1));
+
+    // Multiple level bands without a query.
+    let multi = show(
+        &server,
+        ShowSearchPageRequest {
+            levels: vec![300, 500],
+            sort: SearchPageSort::Number.into(),
+            ..ShowSearchPageRequest::default()
+        },
+    )
+    .await;
+    expect_that!(multi.total_count, eq(4));
+    expect_that!(
+        codes(&multi),
+        elements_are![
+            eq(&"COMP SCI 300"),
+            eq(&"MATH 340"),
+            eq(&"INTL BUS 365"),
+            eq(&"M H R 365"),
+            eq(&"COMP SCI 540")
+        ]
+    );
+
+    // 700 matches both 700 and 850 (700+).
+    let grad = show(
+        &server,
+        ShowSearchPageRequest {
+            levels: vec![700],
+            sort: SearchPageSort::Number.into(),
+            ..ShowSearchPageRequest::default()
+        },
+    )
+    .await;
+    expect_that!(grad.total_count, eq(2));
+    expect_that!(
+        codes(&grad),
+        elements_are![eq(&"COMP SCI 700"), eq(&"COMP SCI 850")]
+    );
+
+    // Text query combined with level bands.
+    let queried = show(
+        &server,
+        ShowSearchPageRequest {
+            query: "comp sci".to_owned(),
+            levels: vec![300, 700],
+            sort: SearchPageSort::Number.into(),
+            ..ShowSearchPageRequest::default()
+        },
+    )
+    .await;
+    expect_that!(queried.total_count, eq(3));
+    expect_that!(
+        codes(&queried),
+        elements_are![
+            eq(&"COMP SCI 300"),
+            eq(&"COMP SCI 700"),
+            eq(&"COMP SCI 850")
+        ]
+    );
+
+    // Instructor-name query respects level filters too.
+    let skrentny_200 = show(
+        &server,
+        ShowSearchPageRequest {
+            levels: vec![200],
+            ..query("skrentny")
+        },
+    )
+    .await;
+    expect_that!(skrentny_200.courses, len(eq(1)));
+    let skrentny_300 = show(
+        &server,
+        ShowSearchPageRequest {
+            levels: vec![300],
+            ..query("skrentny")
+        },
+    )
+    .await;
+    expect_that!(skrentny_300.courses, is_empty());
+
+    // Invalid level values are rejected.
+    let mut client = SearchPageServiceClient::new(server.channel().await);
+    for bad in [0, -100, 150, 800] {
+        let err = client
+            .show_search_page(server.site_request(ShowSearchPageRequest {
+                levels: vec![bad],
+                ..ShowSearchPageRequest::default()
+            }))
+            .await
+            .unwrap_err();
+        expect_that!(err.code(), eq(Code::InvalidArgument));
+    }
+}

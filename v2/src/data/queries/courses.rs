@@ -362,6 +362,55 @@ pub enum OfferingPattern {
     Summer,
 }
 
+/// A set of course level bands (`100` through `600` for `N..=N+99`, and `700`
+/// for `>= 700`). Empty means no level restriction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LevelBands(u8);
+
+impl LevelBands {
+    /// Adds a level band (`100`, `200`, `300`, `400`, `500`, `600`, or `700`).
+    /// Returns `false` if `level` is not a valid band.
+    pub fn insert(&mut self, level: i32) -> bool {
+        let Some(bit) = Self::bit(level) else {
+            return false;
+        };
+        self.0 |= bit;
+        true
+    }
+
+    /// Whether no level bands are selected.
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    fn bit(level: i32) -> Option<u8> {
+        match level {
+            100 => Some(1 << 0),
+            200 => Some(1 << 1),
+            300 => Some(1 << 2),
+            400 => Some(1 << 3),
+            500 => Some(1 << 4),
+            600 => Some(1 << 5),
+            700 => Some(1 << 6),
+            _ => None,
+        }
+    }
+
+    fn as_json(self) -> String {
+        let mut out = String::from("[");
+        for (i, band) in [100, 200, 300, 400, 500, 600, 700].into_iter().enumerate() {
+            if self.0 & (1 << i) != 0 {
+                if out.len() > 1 {
+                    out.push(',');
+                }
+                out.push_str(&band.to_string());
+            }
+        }
+        out.push(']');
+        out
+    }
+}
+
 /// Extra offering filters on courses beyond the public AIP-160 `filter`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct WhenOffered {
@@ -374,6 +423,8 @@ pub struct WhenOffered {
     pub recent_only: bool,
     /// Inclusive course number range (e.g. `(100, 299)` for introductory).
     pub level_range: Option<(i64, i64)>,
+    /// Filter to courses in any of these level bands (`100`..`600`, `700` for 700+).
+    pub levels: LevelBands,
 }
 
 /// The result of a course search with [`WhenOffered`] filters, including match
@@ -480,6 +531,14 @@ async fn when_conditions(
             "g.course_id IN (SELECT course_id FROM courses \
              WHERE CAST(course_number AS INTEGER) <= ?)",
             Value::Integer(max),
+        ));
+    }
+    if !when.levels.is_empty() {
+        conditions.push((
+            "g.course_id IN (SELECT course_id FROM courses \
+             WHERE min(CAST(course_number AS INTEGER) / 100, 7) * 100 \
+             IN (SELECT value FROM json_each(?)))",
+            Value::Text(when.levels.as_json()),
         ));
     }
     if !exclude_ids.is_empty() {
@@ -629,6 +688,14 @@ pub async fn taught_by(
         query.push(before.replace("g.course_id", "ic.course_id"));
         query.push_bind(cutoff);
         query.push(after);
+    }
+    if !when.levels.is_empty() {
+        query.push(
+            " AND min(CAST(c.course_number AS INTEGER) / 100, 7) * 100 \
+             IN (SELECT value FROM json_each(",
+        );
+        query.push_bind(when.levels.as_json());
+        query.push("))");
     }
     query.push(match sort {
         TaughtSort::Recent => {

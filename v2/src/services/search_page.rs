@@ -25,8 +25,8 @@ use crate::{
             ListRequest,
             course_summaries::CourseSummary,
             courses::{
-                self, Course, InstructorCourseMatch, OfferingPattern as DataOfferingPattern,
-                TaughtSort, WhenOffered,
+                self, Course, InstructorCourseMatch, LevelBands,
+                OfferingPattern as DataOfferingPattern, TaughtSort, WhenOffered,
             },
             instructors::{self, SearchInstructor},
             subjects,
@@ -89,6 +89,14 @@ impl Page {
                 ));
             }
         };
+        let mut levels = LevelBands::default();
+        for &level in &request.levels {
+            if !levels.insert(level) {
+                return Err(Status::invalid_argument(
+                    "levels must be 100, 200, 300, 400, 500, 600, or 700.",
+                ));
+            }
+        }
         Ok(Self {
             query: request.query.trim().to_owned(),
             sort: SearchPageSort::try_from(request.sort)
@@ -101,6 +109,7 @@ impl Page {
             when: WhenOffered {
                 term_code,
                 pattern,
+                levels,
                 ..WhenOffered::default()
             },
         })
