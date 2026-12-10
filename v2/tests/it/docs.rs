@@ -84,9 +84,14 @@ async fn mcp_page_shows_how_to_connect() {
     assert_eq!(content_type, "text/html; charset=utf-8");
     assert!(html.contains("claude mcp add --transport http madgrades http://localhost:8080/mcp"));
     assert!(html.contains(r#""url": "http://localhost:8080/mcp""#));
+    assert!(html.contains(r#""httpUrl": "http://localhost:8080/mcp""#));
+    assert!(html.contains(r#""server_url": "http://localhost:8080/mcp""#));
+    assert!(html.contains(r#"<h2 id="groq">Groq API</h2>"#));
+    assert!(html.contains("<code>list_subjects(query, limit)</code>"));
     assert!(html.contains("<code>compare_courses(courses)</code>"));
     assert!(html.contains("not affiliated with or endorsed by UW–Madison"));
     assert!(html.contains(r#"<a href="/docs/mcp" aria-current="page">MCP</a>"#));
+    assert!(!html.contains('\u{2014}'), "no em-dashes");
 }
 
 #[tokio::test]

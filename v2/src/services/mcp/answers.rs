@@ -2,6 +2,8 @@
 //! sentence that sums it up, and links to madgrades.com, made from the
 //! services' messages.
 
+mod grades;
+
 use std::collections::HashMap;
 
 use rmcp::{
@@ -11,13 +13,14 @@ use rmcp::{
 use serde::Serialize;
 use tonic::Code;
 
+pub(super) use self::grades::Site;
+use self::grades::{Grades, grades, round};
 use super::resolve::Failure;
 use crate::{
-    config::SiteLinks,
-    data::queries::course_page::GpaCounts,
+    data::queries::{course_summaries::CourseSummary, terms::Term as DataTerm},
     proto::madgrades::v2::{
-        Course, CoursePageCourse, CoursePageInstructor, GpaGradeCounts, GpaPoint, Instructor,
-        Subject, Term, TermSource,
+        Course, CoursePageCourse, CoursePageInstructor, GpaPoint, Instructor, Subject, Term,
+        TermSource,
     },
 };
 
@@ -57,178 +60,6 @@ pub(super) fn failure(failure: Failure) -> Result<CallToolResult, ErrorData> {
     Ok(CallToolResult::error(vec![ContentBlock::text(message)]))
 }
 
-/// Something by each A to F grade.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-pub(super) struct Letters<T> {
-    #[serde(rename = "A")]
-    a: T,
-    #[serde(rename = "AB")]
-    ab: T,
-    #[serde(rename = "B")]
-    b: T,
-    #[serde(rename = "BC")]
-    bc: T,
-    #[serde(rename = "C")]
-    c: T,
-    #[serde(rename = "D")]
-    d: T,
-    #[serde(rename = "F")]
-    f: T,
-}
-
-/// An A to F grade distribution.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub(super) struct Grades {
-    /// How many A to F grades there are.
-    graded: i64,
-    gpa: Option<f64>,
-    counts: Letters<i64>,
-    /// Each grade's share of `graded`, in percent.
-    percent: Letters<f64>,
-}
-
-impl Grades {
-    fn new(counts: &GpaGradeCounts) -> Option<Self> {
-        let counts = GpaCounts {
-            a: counts.a,
-            ab: counts.ab,
-            b: counts.b,
-            bc: counts.bc,
-            c: counts.c,
-            d: counts.d,
-            f: counts.f,
-        };
-        let graded = counts.graded();
-        #[expect(clippy::cast_precision_loss, reason = "a percentage to show")]
-        let percent = |count: i64| round(100.0 * count as f64 / graded as f64, 1);
-        (graded > 0).then(|| Self {
-            graded,
-            gpa: counts.gpa().map(|gpa| round(gpa, 2)),
-            counts: Letters {
-                a: counts.a,
-                ab: counts.ab,
-                b: counts.b,
-                bc: counts.bc,
-                c: counts.c,
-                d: counts.d,
-                f: counts.f,
-            },
-            percent: Letters {
-                a: percent(counts.a),
-                ab: percent(counts.ab),
-                b: percent(counts.b),
-                bc: percent(counts.bc),
-                c: percent(counts.c),
-                d: percent(counts.d),
-                f: percent(counts.f),
-            },
-        })
-    }
-
-    /// "GPA 3.19 from 1555 A to F grades (33% A)".
-    fn describe(&self) -> String {
-        match self.gpa {
-            Some(gpa) => format!(
-                "GPA {gpa:.2} from {} A to F grades ({:.0}% A)",
-                self.graded, self.percent.a
-            ),
-            None => "no A to F grades".to_owned(),
-        }
-    }
-}
-
-fn grades(counts: Option<&GpaGradeCounts>) -> Option<Grades> {
-    counts.and_then(Grades::new)
-}
-
-/// `value` rounded to `places` decimal places, to keep answers short.
-fn round(value: f64, places: i32) -> f64 {
-    let scale = 10_f64.powi(places);
-    (value * scale).round() / scale
-}
-
-/// The links an answer gives, to madgrades.com's pages, in the style of the
-/// site's version.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Site<'a> {
-    pub(super) url: &'a str,
-    pub(super) links: SiteLinks,
-}
-
-impl Site<'_> {
-    /// The ID the site's course pages know `course` by: v1 knows a course
-    /// that has legacy IDs by the oldest of them.
-    fn course_id<'c>(&self, course: &'c Course) -> &'c str {
-        let id = course.name.trim_start_matches("courses/");
-        match self.links {
-            SiteLinks::V2 => id,
-            SiteLinks::V1 => course.legacy_ids.first().map_or(id, String::as_str),
-        }
-    }
-
-    /// The ID the site knows an instructor by: v1's are numbers, without
-    /// v2's leading zeros.
-    fn instructor_id(&self, name: &str) -> String {
-        let id = name.trim_start_matches("instructors/");
-        match self.links {
-            SiteLinks::V2 => id.to_owned(),
-            SiteLinks::V1 => id
-                .parse::<u64>()
-                .map_or_else(|_| id.to_owned(), |n| n.to_string()),
-        }
-    }
-
-    /// A course's page, showing `instructor` and `term` if they're given.
-    pub(super) fn course(
-        &self,
-        course: &Course,
-        instructor: Option<&str>,
-        term: Option<&str>,
-    ) -> String {
-        let mut query = Vec::new();
-        if let Some(instructor) = instructor {
-            query.push(format!("instructorId={}", self.instructor_id(instructor)));
-        }
-        if let Some(term) = term {
-            query.push(format!("termCode={}", term.trim_start_matches("terms/")));
-        }
-        let query = if query.is_empty() {
-            String::new()
-        } else {
-            format!("?{}", query.join("&"))
-        };
-        format!("{}/courses/{}{query}", self.url, self.course_id(course))
-    }
-
-    /// Two courses side by side.
-    fn comparison(&self, first: &Course, second: &Course) -> String {
-        format!(
-            "{}?compareWith={}",
-            self.course(first, None, None),
-            self.course_id(second)
-        )
-    }
-
-    /// An instructor's page, or in v1, which has none, the courses they
-    /// taught.
-    fn instructor(&self, name: &str) -> String {
-        let id = self.instructor_id(name);
-        match self.links {
-            SiteLinks::V2 => format!("{}/instructors/{id}", self.url),
-            SiteLinks::V1 => format!("{}/search?instructors%5B%5D={id}", self.url),
-        }
-    }
-
-    /// A subject's page, or in v1, which has none, its courses.
-    fn subject(&self, name: &str) -> String {
-        let code = name.trim_start_matches("subjects/");
-        match self.links {
-            SiteLinks::V2 => format!("{}/subjects/{code}", self.url),
-            SiteLinks::V1 => format!("{}/search?subjects%5B%5D={code}", self.url),
-        }
-    }
-}
-
 /// A course's codes, one per subject it's listed under, such as
 /// `["COMP SCI 252", "E C E 252"]`.
 pub(super) fn codes(course: &Course, subjects: &HashMap<String, Subject>) -> Vec<String> {
@@ -256,17 +87,28 @@ pub(super) struct CourseItem {
     id: String,
     gpa: Option<f64>,
     graded: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_term: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recent_graded_per_year: Option<f64>,
     url: String,
 }
 
 impl CourseItem {
-    pub(super) fn new(course: &Course, subjects: &HashMap<String, Subject>, site: Site) -> Self {
+    pub(super) fn new(
+        course: &Course,
+        subjects: &HashMap<String, Subject>,
+        summary: Option<&CourseSummary>,
+        site: Site,
+    ) -> Self {
         Self {
             codes: codes(course, subjects),
             title: course.title.clone(),
             id: course.name.clone(),
             gpa: course.gpa.map(|gpa| round(gpa, 2)),
             graded: course.graded,
+            last_term: summary.map(|s| DataTerm::new(s.last_term_code).display_name),
+            recent_graded_per_year: summary.map(|s| round(s.recent_graded_per_year, 1)),
             url: site.course(course, None, None),
         }
     }
@@ -275,8 +117,12 @@ impl CourseItem {
         let gpa = self
             .gpa
             .map_or_else(|| "no GPA".to_owned(), |gpa| format!("GPA {gpa:.2}"));
+        let recency = self
+            .last_term
+            .as_deref()
+            .map_or_default(|term| format!(", last {term}"));
         format!(
-            "{} ({}): {gpa}, {} graded",
+            "{} ({}): {gpa}, {} graded{recency}",
             self.codes.join(" / "),
             self.title,
             self.graded
@@ -303,16 +149,29 @@ impl CourseSearch {
 
     pub(super) fn summary(&self) -> String {
         if self.courses.is_empty() {
-            return format!("No courses match \"{}\".", self.query);
+            return if self.query.is_empty() {
+                "No courses match those filters.".to_owned()
+            } else {
+                format!("No courses match \"{}\".", self.query)
+            };
         }
         let lines: Vec<String> = self.courses.iter().map(CourseItem::line).collect();
-        format!(
-            "{} courses match \"{}\"; the best {}:\n{}",
-            self.total,
-            self.query,
-            self.courses.len(),
-            lines.join("\n")
-        )
+        if self.query.is_empty() {
+            format!(
+                "{} courses match; top {}:\n{}",
+                self.total,
+                self.courses.len(),
+                lines.join("\n")
+            )
+        } else {
+            format!(
+                "{} courses match \"{}\"; the best {}:\n{}",
+                self.total,
+                self.query,
+                self.courses.len(),
+                lines.join("\n")
+            )
+        }
     }
 }
 
@@ -781,6 +640,7 @@ impl SubjectDetail {
         page: &crate::proto::madgrades::v2::ShowSubjectPageResponse,
         sorted_by: &'static str,
         subjects: &HashMap<String, Subject>,
+        summaries: &HashMap<String, CourseSummary>,
         site: Site,
     ) -> Self {
         let subject = page.subject.clone().unwrap_or_default();
@@ -797,7 +657,7 @@ impl SubjectDetail {
             courses: page
                 .courses
                 .iter()
-                .map(|c| CourseItem::new(c, subjects, site))
+                .map(|c| CourseItem::new(c, subjects, summaries.get(&c.name), site))
                 .collect(),
         }
     }
@@ -820,6 +680,76 @@ impl SubjectDetail {
     }
 }
 
+/// A subject in `list_subjects`' answer.
+#[derive(Debug, Serialize)]
+pub(super) struct SubjectItem {
+    abbreviation: String,
+    name: String,
+    id: String,
+    url: String,
+}
+
+impl SubjectItem {
+    pub(super) fn new(subject: &Subject, site: Site) -> Self {
+        Self {
+            abbreviation: subject.abbreviation.clone(),
+            name: subject.display_name.clone(),
+            id: subject.name.clone(),
+            url: site.subject(&subject.name),
+        }
+    }
+}
+
+/// `list_subjects`' answer.
+#[derive(Debug, Serialize)]
+pub(super) struct SubjectList {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    query: Option<String>,
+    total: usize,
+    subjects: Vec<SubjectItem>,
+}
+
+impl SubjectList {
+    pub(super) fn new(query: Option<&str>, total: usize, subjects: Vec<SubjectItem>) -> Self {
+        Self {
+            query: query
+                .map(str::trim)
+                .filter(|q| !q.is_empty())
+                .map(str::to_owned),
+            total,
+            subjects,
+        }
+    }
+
+    pub(super) fn summary(&self) -> String {
+        if self.subjects.is_empty() {
+            return match &self.query {
+                Some(query) => format!("No subjects match \"{query}\"."),
+                None => "No subjects found.".to_owned(),
+            };
+        }
+        let lines: Vec<String> = self
+            .subjects
+            .iter()
+            .map(|s| format!("{} ({})", s.abbreviation, s.name))
+            .collect();
+        match &self.query {
+            Some(query) => format!(
+                "{} subjects match \"{query}\"; showing {}:\n{}",
+                self.total,
+                self.subjects.len(),
+                lines.join("\n")
+            ),
+            None => format!(
+                "{} subjects total; showing {}:\n{}",
+                self.total,
+                self.subjects.len(),
+                lines.join("\n")
+            ),
+        }
+    }
+}
+
 /// A course in `compare_courses`' answer.
 #[derive(Debug, Serialize)]
 pub(super) struct ComparedCourse {
@@ -829,6 +759,8 @@ pub(super) struct ComparedCourse {
     grades: Option<Grades>,
     first_term: Option<String>,
     last_term: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recent_graded_per_year: Option<f64>,
     url: String,
     /// The course, for the comparison's link.
     #[serde(skip)]
@@ -839,6 +771,7 @@ impl ComparedCourse {
     pub(super) fn new(
         page: &CoursePageCourse,
         subjects: &HashMap<String, Subject>,
+        summary: Option<&CourseSummary>,
         site: Site,
     ) -> Self {
         let course = page.course.clone().unwrap_or_default();
@@ -849,6 +782,7 @@ impl ComparedCourse {
             grades: grades(page.cumulative.as_ref()),
             first_term: term_name(page.first_term.as_ref()),
             last_term: term_name(page.last_term.as_ref()),
+            recent_graded_per_year: summary.map(|s| round(s.recent_graded_per_year, 1)),
             url: site.course(&course, None, None),
             course,
         }
@@ -896,104 +830,4 @@ impl Comparison {
 }
 
 #[cfg(test)]
-mod tests {
-    use googletest::prelude::*;
-
-    use super::*;
-
-    #[gtest]
-    fn computes_grades() {
-        let grades = Grades::new(&GpaGradeCounts {
-            a: 2,
-            ab: 1,
-            b: 1,
-            bc: 0,
-            c: 0,
-            d: 0,
-            f: 0,
-        })
-        .unwrap();
-        expect_that!(grades.graded, eq(4));
-        expect_that!(grades.gpa, some(eq(3.63)));
-        expect_that!(grades.percent.a, eq(50.0));
-        expect_that!(
-            grades.describe(),
-            eq("GPA 3.63 from 4 A to F grades (50% A)")
-        );
-        expect_that!(Grades::new(&GpaGradeCounts::default()), none());
-    }
-
-    #[gtest]
-    fn links_to_the_site() {
-        let course = |name: &str, legacy: &[&str]| Course {
-            name: format!("courses/{name}"),
-            legacy_ids: legacy.iter().map(|&id| id.to_owned()).collect(),
-            ..Course::default()
-        };
-        let (a, b) = (course("a", &["old-a"]), course("b", &[]));
-        let site = Site {
-            url: "https://madgrades.com",
-            links: SiteLinks::V2,
-        };
-        expect_that!(
-            site.course(&a, Some("instructors/0000000001"), Some("terms/1252")),
-            eq("https://madgrades.com/courses/a?instructorId=0000000001&termCode=1252")
-        );
-        expect_that!(
-            site.comparison(&a, &b),
-            eq("https://madgrades.com/courses/a?compareWith=b")
-        );
-        expect_that!(
-            site.instructor("instructors/0000000001"),
-            eq("https://madgrades.com/instructors/0000000001")
-        );
-        expect_that!(
-            site.subject("subjects/266"),
-            eq("https://madgrades.com/subjects/266")
-        );
-
-        // v1 knows courses by their legacy IDs, and has no instructor or
-        // subject pages.
-        let v1 = Site {
-            links: SiteLinks::V1,
-            ..site
-        };
-        expect_that!(
-            v1.course(&a, Some("instructors/0000000001"), Some("terms/1252")),
-            eq("https://madgrades.com/courses/old-a?instructorId=1&termCode=1252")
-        );
-        expect_that!(
-            v1.comparison(&b, &a),
-            eq("https://madgrades.com/courses/b?compareWith=old-a")
-        );
-        expect_that!(
-            v1.instructor("instructors/0000000001"),
-            eq("https://madgrades.com/search?instructors%5B%5D=1")
-        );
-        expect_that!(
-            v1.subject("subjects/266"),
-            eq("https://madgrades.com/search?subjects%5B%5D=266")
-        );
-    }
-
-    #[gtest]
-    fn names_courses_by_their_codes() {
-        let subjects = HashMap::from([(
-            "subjects/266".to_owned(),
-            Subject {
-                name: "subjects/266".to_owned(),
-                abbreviation: "COMP SCI".to_owned(),
-                ..Subject::default()
-            },
-        )]);
-        let course = Course {
-            number: "252".to_owned(),
-            subjects: vec!["subjects/266".to_owned(), "subjects/320".to_owned()],
-            ..Course::default()
-        };
-        expect_that!(
-            codes(&course, &subjects),
-            elements_are![eq("COMP SCI 252"), eq("subjects/320 252")]
-        );
-    }
-}
+mod tests;

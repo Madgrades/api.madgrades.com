@@ -10,10 +10,11 @@ use super::{
     Madgrades,
     answers::{
         self, ComparedCourse, Comparison, CourseDetail, CourseGrades, CourseItem, CourseSearch,
-        InstructorDetail, InstructorItem, InstructorSearch, Site, SubjectDetail,
+        InstructorDetail, InstructorItem, InstructorSearch, Site, SubjectDetail, SubjectItem,
+        SubjectList,
     },
-    data_terms,
     resolve::{self, CourseRef, Failure, Lookup},
+    short_data_terms,
 };
 use crate::proto::madgrades::v2::CoursePageSelection;
 
@@ -22,6 +23,12 @@ const DEFAULT_LIMIT: u32 = 10;
 
 /// The most results a search or list returns, to keep answers small.
 const MAX_LIMIT: u32 = 25;
+
+/// How many subjects `list_subjects` returns unless asked for another number.
+const DEFAULT_SUBJECT_LIMIT: u32 = 25;
+
+/// The most subjects `list_subjects` returns.
+const MAX_SUBJECT_LIMIT: u32 = 250;
 
 /// The most courses `compare_courses` compares.
 const MAX_COMPARED: usize = 5;
@@ -34,13 +41,46 @@ fn limit(requested: Option<u32>) -> i32 {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
-pub(super) struct Search {
+pub(super) struct CourseSearchInput {
     /// What to search for: a course code such as "comp sci 300" or "CS 577",
-    /// title words such as "organic chemistry", or an instructor's name.
-    /// Typos are fine.
+    /// or title words such as "organic chemistry". Typos are fine. May be
+    /// omitted when filtering by subject, level, or recent_only.
+    #[serde(default)]
+    query: String,
+    /// Optional subject filter: an abbreviation such as "COMP SCI" or "PSYCH",
+    /// a name such as "Psychology", or a code such as "820".
+    subject: Option<String>,
+    /// Optional course level filter: a 100-level band ("100" through "900") or
+    /// one of "intro" (100-299), "intermediate" (300-499), "advanced"
+    /// (500-699), "undergrad" (100-699), or "grad" (700-999).
+    level: Option<String>,
+    /// When true, only return courses offered in the last 3 academic years.
+    #[serde(default)]
+    recent_only: bool,
+    /// How many results to return, 10 by default and at most 25.
+    #[schemars(range(min = 1, max = 25))]
+    limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub(super) struct InstructorSearchInput {
+    /// What to search for: an instructor's name or part of one. Typos are fine.
     query: String,
     /// How many results to return, 10 by default and at most 25.
     #[schemars(range(min = 1, max = 25))]
+    limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub(super) struct ListSubjectsInput {
+    /// Optional filter to match subject abbreviations or names, such as
+    /// "engineering" or "data". Without it, returns subjects sorted
+    /// alphabetically by abbreviation.
+    query: Option<String>,
+    /// How many subjects to return, 25 by default and at most 250.
+    #[schemars(range(min = 1, max = 250))]
     limit: Option<u32>,
 }
 
@@ -143,26 +183,64 @@ impl Madgrades {
 
     #[tool(
         description = concat!(
-            "Search UW–Madison courses by code, title words or topic, best match first, \
-             with each course's GPA and how many A to F grades it rests on. Matches typos \
-             and nicknames such as \"CS\". ",
-            data_terms!()
+            "Search UW-Madison courses by code, title words, topic, subject, level, or \
+             recency, with each course's GPA, grade count, last term, and recent students \
+             per year. Matches typos and nicknames such as \"CS\". ",
+            short_data_terms!()
         ),
-        annotations(title = "Search courses", read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Search courses",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn search_courses(
         &self,
-        Parameters(Search { query, limit: n }): Parameters<Search>,
+        Parameters(CourseSearchInput {
+            query,
+            subject,
+            level,
+            recent_only,
+            limit: n,
+        }): Parameters<CourseSearchInput>,
     ) -> Result<CallToolResult, ErrorData> {
         let result = async {
+            let trimmed_query = query.trim();
+            if trimmed_query.is_empty() && subject.is_none() && level.is_none() && !recent_only {
+                return Err(Failure::NoMatch(
+                    "Provide a query or at least one filter (subject, level, or recent_only)."
+                        .to_owned(),
+                ));
+            }
             let lookup = self.lookup();
-            let (courses, total) = lookup.search_courses(&query, "", limit(n)).await?;
             let subjects = lookup.subjects().await?;
+            let subject_name = match subject.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                Some(s) => Some(lookup.subject(s, &subjects).await?),
+                None => None,
+            };
+            let level_range = level
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(resolve::parse_level)
+                .transpose()?;
+            let (courses, total) = lookup
+                .search_courses_filtered(
+                    trimmed_query,
+                    subject_name.as_deref(),
+                    level_range,
+                    recent_only,
+                    limit(n),
+                )
+                .await?;
+            let summaries = lookup.course_summaries(&courses).await?;
             let items = courses
                 .iter()
-                .map(|c| CourseItem::new(c, &subjects, self.site()))
+                .map(|c| CourseItem::new(c, &subjects, summaries.get(&c.name), self.site()))
                 .collect();
-            Ok::<_, Failure>(CourseSearch::new(&query, total, items))
+            Ok::<_, Failure>(CourseSearch::new(trimmed_query, total, items))
         }
         .await;
         match result {
@@ -173,13 +251,19 @@ impl Madgrades {
 
     #[tool(
         description = concat!(
-            "A UW–Madison course's grades across every term: its title, cross-listed \
+            "A UW-Madison course's grades across every term: its title, cross-listed \
              codes, A to F grade distribution and GPA, the terms with grades (each with \
              its GPA) and the instructors who gave the most grades, with their GPA in \
              the course. ",
-            data_terms!()
+            short_data_terms!()
         ),
-        annotations(title = "Get a course", read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Get a course",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_course(
         &self,
@@ -203,12 +287,18 @@ impl Madgrades {
 
     #[tool(
         description = concat!(
-            "A UW–Madison course's A to F grade distribution and GPA in one term, from \
+            "A UW-Madison course's A to F grade distribution and GPA in one term, from \
              one instructor, or both, such as \"CHEM 103\" taught by \"Smith\" in \"Fall \
              2024\". Without a term, it lists the GPA term by term. ",
-            data_terms!()
+            short_data_terms!()
         ),
-        annotations(title = "Get a course's grades", read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Get a course's grades",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_course_grades(
         &self,
@@ -258,15 +348,21 @@ impl Madgrades {
 
     #[tool(
         description = concat!(
-            "Search UW–Madison instructors by name, best match first, with each one's GPA \
+            "Search UW-Madison instructors by name, best match first, with each one's GPA \
              across every course they taught and how many A to F grades it rests on. ",
-            data_terms!()
+            short_data_terms!()
         ),
-        annotations(title = "Search instructors", read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Search instructors",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn search_instructors(
         &self,
-        Parameters(Search { query, limit: n }): Parameters<Search>,
+        Parameters(InstructorSearchInput { query, limit: n }): Parameters<InstructorSearchInput>,
     ) -> Result<CallToolResult, ErrorData> {
         let result = self.lookup().search_instructors(&query, limit(n)).await;
         match result {
@@ -284,13 +380,19 @@ impl Madgrades {
 
     #[tool(
         description = concat!(
-            "A UW–Madison instructor's grades: their A to F distribution and GPA across \
+            "A UW-Madison instructor's grades: their A to F distribution and GPA across \
              everything they taught, their first and last terms, and every course they \
              taught with their GPA in it. Finds them by name, and lists other instructors \
              whose names also match. ",
-            data_terms!()
+            short_data_terms!()
         ),
-        annotations(title = "Get an instructor", read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Get an instructor",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_instructor(
         &self,
@@ -317,12 +419,60 @@ impl Madgrades {
 
     #[tool(
         description = concat!(
-            "A UW–Madison subject (department), such as COMP SCI or MATH: its A to F \
+            "List UW-Madison subjects (departments) with their abbreviations and full \
+             names, optionally filtered by keyword such as \"engineering\" or \"data\". ",
+            short_data_terms!()
+        ),
+        annotations(
+            title = "List subjects",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn list_subjects(
+        &self,
+        Parameters(ListSubjectsInput { query, limit: n }): Parameters<ListSubjectsInput>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let result = async {
+            let lookup = self.lookup();
+            let subjects = lookup.subjects().await?;
+            let cap = usize::try_from(
+                n.unwrap_or(DEFAULT_SUBJECT_LIMIT)
+                    .clamp(1, MAX_SUBJECT_LIMIT),
+            )
+            .unwrap_or(25);
+            let (matched, total) = lookup
+                .filter_subjects(query.as_deref(), &subjects, cap)
+                .await?;
+            let items = matched
+                .iter()
+                .map(|s| SubjectItem::new(s, self.site()))
+                .collect();
+            Ok::<_, Failure>(SubjectList::new(query.as_deref(), total, items))
+        }
+        .await;
+        match result {
+            Ok(list) => answers::answer(&list.summary(), &list),
+            Err(error) => answers::failure(error),
+        }
+    }
+
+    #[tool(
+        description = concat!(
+            "A UW-Madison subject (department), such as COMP SCI or MATH: its A to F \
              distribution and GPA across all its courses, how many courses it has, and \
              its top courses, by most grades given or by GPA. ",
-            data_terms!()
+            short_data_terms!()
         ),
-        annotations(title = "Get a subject", read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Get a subject",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn get_subject(
         &self,
@@ -335,10 +485,12 @@ impl Madgrades {
             let page = lookup
                 .subject_page(&name, input.sort.order_by(), limit(input.limit))
                 .await?;
+            let summaries = lookup.course_summaries(&page.courses).await?;
             Ok::<_, Failure>(SubjectDetail::new(
                 &page,
                 input.sort.described(),
                 &subjects,
+                &summaries,
                 self.site(),
             ))
         }
@@ -351,12 +503,18 @@ impl Madgrades {
 
     #[tool(
         description = concat!(
-            "Compare 2 to 5 UW–Madison courses side by side: each one's A to F \
-             distribution, GPA, grade counts and terms, such as \"MATH 221\" and \"MATH \
-             217\". ",
-            data_terms!()
+            "Compare 2 to 5 UW-Madison courses side by side: each one's A to F \
+             distribution, GPA, grade counts, recent students per year, and terms, such \
+             as \"MATH 221\" and \"MATH 217\". ",
+            short_data_terms!()
         ),
-        annotations(title = "Compare courses", read_only_hint = true, destructive_hint = false, open_world_hint = false)
+        annotations(
+            title = "Compare courses",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
     )]
     async fn compare_courses(
         &self,
@@ -371,12 +529,21 @@ impl Madgrades {
             }
             let lookup = self.lookup();
             let subjects = lookup.subjects().await?;
-            let mut compared = Vec::with_capacity(courses.len());
+            let mut pages = Vec::with_capacity(courses.len());
             for course in &courses {
                 let name = lookup.course(&CourseRef::parse(course)?, &subjects).await?;
                 let page = lookup.course_page(&name, None).await?;
-                compared.push(ComparedCourse::new(&page, &subjects, self.site()));
+                pages.push(page);
             }
+            let course_protos: Vec<_> = pages.iter().filter_map(|p| p.course.clone()).collect();
+            let summaries = lookup.course_summaries(&course_protos).await?;
+            let compared = pages
+                .iter()
+                .map(|page| {
+                    let key = page.course.as_ref().map_or_default(|c| c.name.as_str());
+                    ComparedCourse::new(page, &subjects, summaries.get(key), self.site())
+                })
+                .collect();
             Ok(Comparison::new(compared, self.site()))
         }
         .await;

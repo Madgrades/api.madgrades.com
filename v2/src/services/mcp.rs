@@ -14,10 +14,12 @@ mod resolve;
 mod tools;
 
 use axum::{
-    Router,
+    Json, Router,
     body::Body,
+    extract::State,
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
+    routing::get,
 };
 use rmcp::{
     ServerHandler,
@@ -36,6 +38,9 @@ use crate::{AppState, icons};
 /// The MCP server's path.
 pub(crate) const PATH: &str = "/mcp";
 
+/// The MCP server card discovery path (SEP-2127).
+pub(crate) const SERVER_CARD_PATH: &str = "/.well-known/mcp/server-card.json";
+
 /// The MCP server's URL at the server's own address, as the pages show it.
 pub(crate) fn url(state: &AppState) -> String {
     state
@@ -45,18 +50,25 @@ pub(crate) fn url(state: &AppState) -> String {
         .map_or_else(|_| PATH.to_owned(), String::from)
 }
 
-/// What the data is, said in the server's instructions and every tool's
-/// description, as the API's pages say it (`templates/data_terms.html`).
-/// Descriptions state facts only, so what to tell people is in the
-/// instructions alone.
+/// What the data is, said in full in the server's instructions, as the API's
+/// pages say it (`templates/data_terms.html`). Descriptions state facts only,
+/// so what to tell people is in the instructions alone.
 macro_rules! data_terms {
     () => {
-        "Data: UW–Madison's public grade distribution reports, parsed by \
-         Madgrades, which isn't affiliated with or endorsed by UW–Madison. It's \
+        "Data: UW-Madison's public grade distribution reports, parsed by \
+         Madgrades, which isn't affiliated with or endorsed by UW-Madison. It's \
          not an official record, and parsing can go wrong."
     };
 }
-pub(crate) use data_terms;
+
+/// Short factual disclaimer appended to individual tool descriptions to avoid
+/// repeating the full terms on every tool in `tools/list`.
+macro_rules! short_data_terms {
+    () => {
+        "Unofficial UW-Madison grade data, not an official record."
+    };
+}
+pub(crate) use short_data_terms;
 
 /// What the server tells an assistant when it connects.
 const INSTRUCTIONS: &str = concat!(
@@ -125,7 +137,102 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
         NeverSessionManager::default().into(),
         config,
     );
-    Router::new().route_service(PATH, service)
+    Router::new()
+        .route_service(PATH, service)
+        .route(SERVER_CARD_PATH, get(server_card))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerCard {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    version: &'static str,
+    protocol_version: &'static str,
+    server_info: ServerCardInfo,
+    transport: ServerCardTransport,
+    authentication: ServerCardAuth,
+    capabilities: ServerCardCapabilities,
+    documentation_url: String,
+    privacy_policy_url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerCardInfo {
+    name: &'static str,
+    title: &'static str,
+    version: &'static str,
+    description: &'static str,
+    website_url: String,
+    icons: Vec<ServerCardIcon>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerCardIcon {
+    src: String,
+    mime_type: &'static str,
+    sizes: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+struct ServerCardTransport {
+    r#type: &'static str,
+    endpoint: &'static str,
+}
+
+#[derive(Serialize)]
+struct ServerCardAuth {
+    required: bool,
+}
+
+#[derive(Serialize)]
+struct ServerCardCapabilities {
+    tools: serde_json::Map<String, serde_json::Value>,
+}
+
+/// Serves the SEP-2127 MCP server card at `/.well-known/mcp/server-card.json`
+/// so discovery-capable clients can inspect capabilities and zero-auth status.
+async fn server_card(State(state): State<AppState>) -> Response {
+    let base_url = state.accounts().base_url().as_str().trim_end_matches('/');
+    let site_url = state.site.trim_end_matches('/');
+    let card = ServerCard {
+        schema: "https://static.modelcontextprotocol.io/schemas/mcp-server-card/v1.json",
+        version: "1.0",
+        protocol_version: "2025-11-25",
+        server_info: ServerCardInfo {
+            name: "madgrades",
+            title: "Madgrades",
+            version: env!("CARGO_PKG_VERSION"),
+            description: "UW-Madison course grade distributions, GPAs, instructors, and \
+                          departments since Fall 1996.",
+            website_url: site_url.to_owned(),
+            icons: vec![ServerCardIcon {
+                src: format!("{base_url}{}", icons::PNG_PATH),
+                mime_type: "image/png",
+                sizes: vec![icons::PNG_SIZE],
+            }],
+        },
+        transport: ServerCardTransport {
+            r#type: "streamable-http",
+            endpoint: PATH,
+        },
+        authentication: ServerCardAuth { required: false },
+        capabilities: ServerCardCapabilities {
+            tools: serde_json::Map::new(),
+        },
+        documentation_url: format!("{base_url}/docs/mcp"),
+        privacy_policy_url: format!("{site_url}/privacy"),
+    };
+    (
+        [(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=3600"),
+        )],
+        Json(card),
+    )
+        .into_response()
 }
 
 /// The JSON-RPC error code for a request over the rate limit, in the range

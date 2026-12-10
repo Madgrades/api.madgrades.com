@@ -13,7 +13,10 @@
 <ul class="links">
   <li><a href="#claude">Claude</a></li>
   <li><a href="#chatgpt">ChatGPT</a></li>
+  <li><a href="#gemini">Google Gemini</a></li>
+  <li><a href="#grok">Grok</a></li>
   <li><a href="#cursor">Cursor and VS Code</a></li>
+  <li><a href="#groq">Groq API</a></li>
   <li><a href="#tools">Tools</a></li>
   <li><a href="#limits">Rate limit</a></li>
   <li><a href="#data">Data and terms of use</a></li>
@@ -26,6 +29,26 @@
 
 <h2 id="chatgpt">ChatGPT</h2>
 <p>In ChatGPT's settings, open Apps &amp; Connectors and, under Advanced, turn on developer mode. Then create a connector named Madgrades with the URL above and no authentication, and pick it from a chat's tools. Workspaces may need an admin to allow custom connectors.</p>
+
+<h2 id="gemini">Google Gemini</h2>
+<p><strong>Gemini web and mobile:</strong> open <a href="https://gemini.google.com">gemini.google.com</a>, go to Settings, then Connected Services, choose <em>+ Custom</em>, paste the URL above with no authentication, and save. Once added on the web, it is also available in the Gemini mobile app.</p>
+<p><strong>Gemini CLI:</strong> add it to <code>~/.gemini/settings.json</code> (or <code>.gemini/settings.json</code> in a project):</p>
+<pre><code class="language-json">{
+  "mcpServers": {
+    "madgrades": {
+      "httpUrl": "{{ mcp_url }}"
+    }
+  }
+}</code></pre>
+
+<h2 id="grok">Grok</h2>
+<p><strong>Grok web and mobile:</strong> open <a href="https://grok.com/connectors">grok.com/connectors</a>, choose <em>New Connector</em> then <em>Custom</em>, name it Madgrades, paste the URL above with no authentication, and save.</p>
+<p><strong>xAI API:</strong> pass Madgrades as a remote MCP tool in Responses API calls:</p>
+<pre><code class="language-json">{
+  "type": "mcp",
+  "server_label": "madgrades",
+  "server_url": "{{ mcp_url }}"
+}</code></pre>
 
 <h2 id="cursor">Cursor and VS Code</h2>
 <p><strong>Cursor:</strong> add it to <code>~/.cursor/mcp.json</code>, or <code>.cursor/mcp.json</code> in a project:</p>
@@ -50,23 +73,32 @@
 npx @modelcontextprotocol/inspector --cli {{ mcp_url }} --transport http \
   --method tools/call --tool-name get_course --tool-arg 'course=COMP SCI 300'</code></pre>
 
+<h2 id="groq">Groq API</h2>
+<p>Groq's developer inference API supports remote MCP servers directly in <code>tools</code> (note: Groq is an inference API, distinct from xAI's Grok assistant):</p>
+<pre><code class="language-json">{
+  "type": "mcp",
+  "server_label": "madgrades",
+  "server_url": "{{ mcp_url }}"
+}</code></pre>
+
 <h2 id="tools">Tools</h2>
 <p>Courses can be named the way people say them: a code such as <code>COMP SCI 300</code>, <code>cs 577</code> or <code>MATH 221</code>, or a title. Searches match typos. Every result has a link to its page on madgrades.com, a one-line summary, and the numbers as JSON. GPA is on UW–Madison's 4-point scale over A to F grades, and each GPA comes with <code>graded</code>, how many grades it rests on.</p>
 <table class="reference">
 <thead><tr><th>Tool</th><th>What it returns</th></tr></thead>
 <tbody>
-<tr><td><code>search_courses(query, limit)</code></td><td>Courses that match a code, title or topic, best first, with each one's GPA.</td></tr>
+<tr><td><code>search_courses(query, subject, level, recent_only, limit)</code></td><td>Courses matching a code, title, topic, subject, level band, or recent offerings, with GPA, last term, and recent graded students per year.</td></tr>
 <tr><td><code>get_course(course)</code></td><td>A course's title, cross-listings, grade distribution and GPA, every term with grades, and its top instructors with their GPA in it.</td></tr>
 <tr><td><code>get_course_grades(course, term, instructor)</code></td><td>A course's distribution in one term, from one instructor, or both, or its GPA term by term.</td></tr>
 <tr><td><code>search_instructors(query, limit)</code></td><td>Instructors that match a name, with each one's GPA.</td></tr>
 <tr><td><code>get_instructor(instructor)</code></td><td>An instructor's distribution and GPA, and every course they taught with their GPA in it.</td></tr>
+<tr><td><code>list_subjects(query, limit)</code></td><td>UW–Madison subjects (departments) with their abbreviations and full names, optionally filtered by keyword.</td></tr>
 <tr><td><code>get_subject(subject, sort, limit)</code></td><td>A subject's distribution and GPA, and its courses with the most grades or the highest or lowest GPA.</td></tr>
-<tr><td><code>compare_courses(courses)</code></td><td>2 to 5 courses side by side.</td></tr>
+<tr><td><code>compare_courses(courses)</code></td><td>2 to 5 courses side by side, including recent graded students per year and term span.</td></tr>
 </tbody>
 </table>
 
 <h2 id="limits">Rate limit</h2>
-<p>Each address can make 60 calls a minute, with bursts of up to 120, apart from the API's own limits. A call over it gets <code>429 Too Many Requests</code>, a <code>Retry-After</code> header, and a JSON-RPC error with <code>retry_after_seconds</code>. For more, use the <a href="/docs">API</a> with a token.</p>
+<p>Each address can make 60 calls a minute, with bursts of up to 120, apart from the API's own limits. A call over it gets <code>429 Too Many Requests</code>, a <code>Retry-After</code> header, and a JSON-RPC error with <code>retry_after_seconds</code>. For more, use the <a href="/docs">API</a> with a token. Discovery metadata is published at <code>/.well-known/mcp/server-card.json</code>, and our privacy policy is at <a href="https://madgrades.com/privacy">madgrades.com/privacy</a>.</p>
 
 {% include "data_terms.html" %}
 {% endblock %}
