@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use super::{courses, offerings};
+use super::{courses, offerings, terms};
 use crate::data::{Database, Error, Result};
 
 /// How many of each grade were given, from how many grade reports.
@@ -453,6 +453,39 @@ pub async fn instructor(db: &Database, id: &str) -> Result<InstructorGradesTotal
     })
 }
 
+/// The campus-wide grades given across all non-redacted sections in `code`.
+///
+/// # Errors
+///
+/// Returns [`Error::NotFound`] if no offering is in such a term.
+pub async fn term(db: &Database, code: i64) -> Result<Distribution> {
+    terms::get(db, code).await?;
+    let row = sqlx::query!(
+        r#"SELECT coalesce(sum(a_count), 0) AS "a!: i64",
+               coalesce(sum(ab_count), 0) AS "ab!: i64",
+               coalesce(sum(b_count), 0) AS "b!: i64",
+               coalesce(sum(bc_count), 0) AS "bc!: i64",
+               coalesce(sum(c_count), 0) AS "c!: i64",
+               coalesce(sum(d_count), 0) AS "d!: i64",
+               coalesce(sum(f_count), 0) AS "f!: i64",
+               coalesce(sum(s_count), 0) AS "s!: i64",
+               coalesce(sum(u_count), 0) AS "u!: i64",
+               coalesce(sum(cr_count), 0) AS "cr!: i64",
+               coalesce(sum(n_count), 0) AS "n!: i64",
+               coalesce(sum(p_count), 0) AS "p!: i64",
+               coalesce(sum(i_count), 0) AS "i!: i64",
+               coalesce(sum(nw_count), 0) AS "nw!: i64",
+               coalesce(sum(nr_count), 0) AS "nr!: i64",
+               coalesce(sum(other_count), 0) AS "other!: i64",
+               count(a_count) AS "grade_reports!: i64"
+           FROM grades WHERE term_code = ?1"#,
+        code
+    )
+    .fetch_one(db.pool())
+    .await?;
+    Ok(distribution!(row))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,6 +622,16 @@ mod tests {
             instructor(&db, "nope").await,
             Err(Error::NotFound(_))
         ));
+        assert!(matches!(term(&db, 1262).await, Err(Error::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn totals_a_terms_grades() {
+        let db = database().await;
+        let dist = term(&db, 1252).await.unwrap();
+        assert!(dist.graded() > 0);
+        assert!(dist.grade_reports > 0);
+        assert!(dist.gpa().is_some());
     }
 
     #[test]
