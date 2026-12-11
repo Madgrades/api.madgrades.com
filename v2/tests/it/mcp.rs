@@ -627,17 +627,27 @@ async fn answers_bad_input_with_errors() {
 async fn limits_each_address_with_its_own_bucket() {
     let server = Server::start().await;
     let list = json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list"});
-    // The bucket holds 120 calls and refills at one a second.
+    // The bucket holds 120 calls and refills at one a second. A slow runner
+    // (coverage builds take seconds for these calls) earns a call back per
+    // second, so the limit is checked against the time the calls took.
+    let start = std::time::Instant::now();
+    let mut allowed = 0_u64;
     let mut limited = None;
-    for _ in 0..125 {
+    for _ in 0..1000 {
         let (status, body) = post(&server, &list).await;
         if status == StatusCode::TOO_MANY_REQUESTS {
             limited = Some(body);
             break;
         }
         assert_eq!(status, StatusCode::OK, "{body}");
+        allowed += 1;
     }
-    let body = limited.expect("the 121st call within a second is over the limit");
+    let refilled = start.elapsed().as_secs() + 1;
+    let body = limited.expect("calls past the bucket are over the limit");
+    assert!(
+        (120..=120 + refilled).contains(&allowed),
+        "{allowed} calls allowed in {refilled} s; the bucket holds 120 and refills one a second"
+    );
     assert_eq!(body["jsonrpc"], "2.0");
     assert_eq!(body["id"], 9);
     assert_eq!(body["error"]["code"], -32000);
