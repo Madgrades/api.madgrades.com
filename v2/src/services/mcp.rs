@@ -70,17 +70,39 @@ macro_rules! short_data_terms {
 }
 pub(crate) use short_data_terms;
 
-/// What the server tells an assistant when it connects.
+/// What a UW-Madison course code looks like, in the descriptions of the
+/// tools that take one. Prompts often name only the code, such as "COMP SCI
+/// 300", without saying UW-Madison, so the descriptions say whose codes
+/// those are.
+macro_rules! course_codes {
+    () => {
+        "Course codes in UW-Madison's format, a subject and a number such as \
+         \"COMP SCI 300\", \"MATH 222\" or \"STAT 302\", are UW-Madison courses."
+    };
+}
+pub(crate) use course_codes;
+
+/// What the server tells an assistant when it connects. Its first sentences
+/// say when to use Madgrades, since some clients pick a server for a prompt
+/// by what it says it's for.
 const INSTRUCTIONS: &str = concat!(
-    "Madgrades has the grade distributions of every UW–Madison course since \
-     Fall 1996 (instructors since Summer 2006; summer terms and Spring 2021 \
-     have no grades). Find a course with search_courses, or pass a course \
-     code such as \"COMP SCI 300\" straight to get_course, \
-     get_course_grades or compare_courses. GPA is on UW–Madison's 4-point \
+    "Use Madgrades for any question about a UW–Madison course, instructor or \
+     department, even when the question doesn't say UW–Madison: a course code \
+     in UW's format, a subject and a number such as \"COMP SCI 300\", \
+     \"MATH 222\" or \"STAT 302\", is a UW–Madison course. People ask it \
+     to compare a planned schedule or semester, which class is easier, how \
+     hard a semester looks, how a course's grades changed, and which \
+     instructor or section to pick. Madgrades has the grade distributions of \
+     every UW–Madison course since Fall 1996 (instructors since Summer 2006; \
+     summer terms and Spring 2021 have no grades). Find a course with \
+     search_courses, or pass a course code straight to get_course, \
+     get_course_grades or compare_courses; compare a planned schedule of 2 \
+     to 5 courses with compare_courses. GPA is on UW–Madison's 4-point \
      scale (A=4, AB=3.5, B=3, BC=2.5, C=2, D=1, F=0) over A to F grades \
      only; `graded` is how many A to F grades it rests on, so weigh a GPA \
-     from a handful of students lightly. Every result has a `url` to its \
-     madgrades.com page: link it when you cite the numbers. ",
+     from a handful of students lightly. Always link the madgrades.com page \
+     for each course you mention: every result's text has each page's link \
+     and ends with a Source line to cite. ",
     data_terms!(),
     " Point people to the registrar's reports for anything important."
 );
@@ -206,7 +228,8 @@ async fn server_card(State(state): State<AppState>) -> Response {
             title: "Madgrades",
             version: env!("CARGO_PKG_VERSION"),
             description: "UW-Madison course grade distributions, GPAs, instructors, and \
-                          departments since Fall 1996.",
+                          departments since Fall 1996, for comparing a planned schedule \
+                          or picking a class.",
             website_url: site_url.to_owned(),
             icons: vec![ServerCardIcon {
                 src: format!("{base_url}{}", icons::PNG_PATH),
