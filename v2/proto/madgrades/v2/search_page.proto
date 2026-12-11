@@ -144,6 +144,12 @@ message ShowSearchPageResponse {
   // Instructors whose names match the query, best match first, when a query
   // was given.
   repeated SearchPageInstructor matching_instructors = 8;
+
+  // When the query is a subject and a course number, such as `bio 130` or
+  // `cs 577`, the courses listed under that subject with that number that
+  // the filters keep, most graded first, on the first page only. `courses`,
+  // `total_count` and `page_count` leave them out.
+  repeated SearchPageCourse exact_matches = 9;
 }
 
 // A course as a search result's card shows it.
@@ -180,6 +186,10 @@ message SearchPageCourse {
   // When the course matched through a matching instructor, that instructor
   // and the years they taught it; unset otherwise.
   MatchedInstructor matched_instructor = 9;
+
+  // Whether the query is a subject and a course number, such as `bio 130`,
+  // that name this course.
+  bool exact_match = 10;
 }
 
 // Why a course matched a search via an instructor who taught it.
@@ -231,7 +241,8 @@ message SuggestRequest {
 // Suggestions matching a query across courses, subjects, and instructors.
 message SuggestResponse {
   // Up to `limit` matching courses, best match first, with grade
-  // distributions and offering cues.
+  // distributions and offering cues. Courses a subject and course number
+  // query names come first, with `exact_match` set.
   repeated SearchPageCourse courses = 1;
 
   // Up to 3 matching subjects, best match first.

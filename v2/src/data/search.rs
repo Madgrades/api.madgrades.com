@@ -26,6 +26,7 @@
 //! same SQL as its FTS5 query, so a filter narrows every match and not a page
 //! of them ([`courses`]).
 
+mod exact;
 mod tiers;
 mod vocabulary;
 
@@ -37,12 +38,13 @@ use std::{
 use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 use tokio::task::spawn_blocking;
 
+pub use self::exact::{ExactMatch, exact_match};
 use self::{tiers::Match, vocabulary::Vocabulary};
 use super::{
     Database, Error, Result,
     queries::{
-        ListRequest, Page,
-        list::{FilterField, Paging, Plan, page_token::RequestKey},
+        ListRequest, Page, ids_json,
+        list::{FilterField, Paging, Plan, Value, page_token::RequestKey},
     },
 };
 
@@ -385,8 +387,8 @@ pub(crate) struct CourseSearchResult<T> {
 /// `filters`, those that match every word first, each group best match
 /// first unless it sorts them by `order`, with how
 /// many match in all, plus extra fixed `(condition, value)` clauses applied
-/// to the search plan. Each row is a `T` read from `select`, the way the
-/// release allows.
+/// to the search plan, leaving out the courses `exclude_ids`. Each row is a
+/// `T` read from `select`, the way the release allows.
 ///
 /// # Errors
 ///
@@ -398,12 +400,14 @@ pub(crate) async fn courses_where<T>(
     select: &Select,
     order: &[(&str, &str)],
     filters: &[FilterField],
-    extra: &[(&'static str, super::queries::list::Value)],
+    extra: &[(&'static str, Value)],
+    exclude_ids: &[String],
 ) -> Result<CourseSearchResult<T>>
 where
     T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
 {
-    let (select, id) = if db.search_rowids().await? {
+    let by_rowid = db.search_rowids().await?;
+    let (select, id) = if by_rowid {
         (select.by_rowid, "g.course_id")
     } else {
         (select.by_course_id, "s.course_id")
@@ -429,6 +433,20 @@ where
         plan
     } else {
         plan.counting_from("SELECT 1 FROM course_search s")
+    };
+    // Left out by the search table's own rowids where they're the grade
+    // totals', so the count still reads only the FTS5 table.
+    let plan = match (exclude_ids.is_empty(), by_rowid) {
+        (true, _) => plan,
+        (false, true) => plan.and(
+            "s.rowid NOT IN (SELECT rowid FROM course_grades \
+             WHERE course_id IN (SELECT value FROM json_each(?)))",
+            Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
+        ),
+        (false, false) => plan.and(
+            "s.course_id NOT IN (SELECT value FROM json_each(?))",
+            Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
+        ),
     };
     let plan = plan.in_one_query();
     let all_words_indexed = request.query.all_words_indexed(&vocabulary);

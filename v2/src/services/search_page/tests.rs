@@ -61,7 +61,7 @@ fn codes(page: &ShowSearchPageResponse) -> Vec<&str> {
 #[tokio::test]
 async fn finds_the_courses_a_search_matches() {
     let server = Server::start().await;
-    let page = show(&server, query("comp sci 252")).await;
+    let page = show(&server, query("computer engineering")).await;
 
     expect_that!(
         page.courses.first().map(|c| c.course.as_str()),
@@ -73,7 +73,144 @@ async fn finds_the_courses_a_search_matches() {
     );
     expect_that!(page.courses[0].code, eq("ixjw"));
     expect_that!(page.total_count, ge(1));
+    expect_that!(page.exact_matches, is_empty());
     expect_that!(page.corrected_query, eq(""));
+}
+
+const MATH_222: &str = "ddd2b9ef-a078-3410-a9fc-57703c32e571";
+
+fn exact_ids(page: &ShowSearchPageResponse) -> Vec<&str> {
+    page.exact_matches
+        .iter()
+        .map(|c| c.course.trim_start_matches("courses/"))
+        .collect()
+}
+
+fn ids(page: &ShowSearchPageResponse) -> Vec<&str> {
+    page.courses
+        .iter()
+        .map(|c| c.course.trim_start_matches("courses/"))
+        .collect()
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_the_course_a_subject_and_number_name_as_the_exact_match() {
+    let server = Server::start().await;
+    // By abbreviation, initials, abbreviation or name start, and joined.
+    for words in [
+        "comp sci 300",
+        "compsci 300",
+        "cs 300",
+        "CS300",
+        "comp 300",
+        "computer sci 300",
+    ] {
+        let page = show(&server, query(words)).await;
+        expect_that!(exact_ids(&page), elements_are![eq(&CS_300)], "{words}");
+        expect_that!(
+            page.exact_matches.iter().all(|c| c.exact_match),
+            eq(true),
+            "{words}"
+        );
+        // The other matches leave it out, and so does their count.
+        expect_that!(ids(&page), not(contains(eq(&CS_300))), "{words}");
+        expect_that!(
+            usize::try_from(page.total_count).unwrap(),
+            eq(page.courses.len()),
+            "{words}"
+        );
+        expect_that!(
+            page.courses.iter().any(|c| c.exact_match),
+            eq(false),
+            "{words}"
+        );
+    }
+
+    // A cross-listed course by either subject.
+    for words in ["ece 252", "comp sci 252"] {
+        let page = show(&server, query(words)).await;
+        expect_that!(exact_ids(&page), elements_are![eq(&CS_252)], "{words}");
+        expect_that!(
+            page.exact_matches[0].codes,
+            unordered_elements_are![eq("COMP SCI 252"), eq("E C E 252")]
+        );
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn has_no_exact_match_without_a_course_of_that_subject_and_number() {
+    let server = Server::start().await;
+    // No such course, MATH lists no 300, a title word isn't a subject, and
+    // a subject without a number names no course.
+    for words in ["cs 999", "math 300", "programming 300", "comp sci"] {
+        let page = show(&server, query(words)).await;
+        expect_that!(page.exact_matches, is_empty(), "{words}");
+    }
+    // The other matches are unchanged: "math 300" still finds CS 300.
+    let page = show(&server, query("math 300")).await;
+    expect_that!(ids(&page), contains(eq(&CS_300)));
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_an_exact_match_only_on_the_first_page_and_within_the_filters() {
+    let server = Server::start().await;
+    let in_200s = show(
+        &server,
+        ShowSearchPageRequest {
+            levels: vec![200],
+            ..query("math 222")
+        },
+    )
+    .await;
+    expect_that!(exact_ids(&in_200s), elements_are![eq(&MATH_222)]);
+
+    let in_300s = show(
+        &server,
+        ShowSearchPageRequest {
+            levels: vec![300],
+            ..query("math 222")
+        },
+    )
+    .await;
+    expect_that!(in_300s.exact_matches, is_empty());
+    expect_that!(ids(&in_300s), not(contains(eq(&MATH_222))));
+
+    let second = show(
+        &server,
+        ShowSearchPageRequest {
+            page: 2,
+            ..query("math 222")
+        },
+    )
+    .await;
+    expect_that!(second.exact_matches, is_empty());
+    expect_that!(ids(&second), not(contains(eq(&MATH_222))));
+}
+
+#[gtest]
+#[tokio::test]
+async fn suggests_the_exact_match_first() {
+    let server = Server::start().await;
+    let found = suggest(&server, "cs 300", 0).await;
+    let flagged: Vec<(&str, bool)> = found
+        .courses
+        .iter()
+        .map(|c| (c.course.trim_start_matches("courses/"), c.exact_match))
+        .collect();
+    expect_that!(flagged.first(), some(eq(&(CS_300, true))));
+    expect_that!(
+        flagged[1..]
+            .iter()
+            .all(|&(id, exact)| id != CS_300 && !exact),
+        eq(true),
+        "{flagged:?}"
+    );
+
+    let loose = suggest(&server, "comp sci", 0).await;
+    expect_that!(loose.courses.iter().any(|c| c.exact_match), eq(false));
 }
 
 #[gtest]
