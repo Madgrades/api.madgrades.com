@@ -133,7 +133,8 @@ async fn read_compared(
 }
 
 /// One course's part of the page, for `asked`. An instructor without grade
-/// rows in the course, or a term the selection has no grades in, is dropped.
+/// rows in the course, or a term the selection has no grades in (letter or
+/// not), is dropped.
 fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCourse, Status> {
     let course_terms: HashMap<i64, GpaCounts> =
         rows.terms.iter().map(|t| (t.term_code, t.counts)).collect();
@@ -148,13 +149,17 @@ fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCou
     } else {
         &rows.terms
     };
+    // A term with only non-letter grades (S/U, CR/N and the like) can be
+    // chosen too; the range dates the letter grades the GPA comes from.
+    let reported_terms: Vec<&TermCounts> =
+        selected_terms.iter().filter(|t| t.has_grades()).collect();
     let graded_terms: Vec<&TermCounts> = selected_terms
         .iter()
         .filter(|t| t.counts.graded() > 0)
         .collect();
     let term = asked
         .term
-        .and_then(|code| graded_terms.iter().find(|t| t.term_code == code).copied());
+        .and_then(|code| reported_terms.iter().find(|t| t.term_code == code).copied());
 
     let shown = match (instructor, term) {
         (_, Some(term)) => term.counts,
@@ -212,7 +217,7 @@ fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCou
                 })
             })
             .collect::<Result<_, Status>>()?,
-        terms: graded_terms
+        terms: reported_terms
             .iter()
             .rev()
             .map(|t| {

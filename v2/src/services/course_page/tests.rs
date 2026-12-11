@@ -171,6 +171,75 @@ async fn drops_what_the_course_does_not_have() {
     expect_that!(graded(&page), eq(1383));
 }
 
+/// CS 252 with Spring 2025 graded only S/U, as a course that switched
+/// grading mode has it: Skrentny's sections too.
+fn non_letter_spring_2025() -> String {
+    let no_letters = "a_count = 0, ab_count = 0, b_count = 0, bc_count = 0, c_count = 0, \
+                      d_count = 0, f_count = 0, s_count = 40, u_count = 2";
+    format!(
+        "UPDATE mv_course_terms SET {no_letters}
+          WHERE course_id = '{CS_252}' AND term_code = 1252;
+         UPDATE mv_course_instructor_terms SET {no_letters}
+          WHERE course_id = '{CS_252}' AND instructor_id = '{SKRENTNY}' AND term_code = 1252;"
+    )
+}
+
+#[gtest]
+#[tokio::test]
+async fn offers_and_shows_a_term_with_only_non_letter_grades() {
+    let server = Server::start_with_sql(&non_letter_spring_2025()).await;
+
+    let page = show(&server, request(CS_252, "", "")).await;
+    expect_that!(
+        term_names(&page),
+        elements_are![eq("terms/1252"), eq("terms/1244")]
+    );
+    // No GPA for a term without letter grades.
+    expect_that!(page.terms[0].gpa, none());
+
+    let page = show(&server, request(CS_252, "", "terms/1252")).await;
+    expect_that!(
+        page.selection.as_ref().map(|s| s.term.as_str()),
+        some(eq("terms/1252"))
+    );
+    expect_that!(page.grades, none());
+    expect_that!(
+        page.first_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1252"))
+    );
+    assert_eq!(page.first_term, page.last_term);
+
+    let page = show(
+        &server,
+        request(CS_252, &format!("instructors/{SKRENTNY}"), "terms/1252"),
+    )
+    .await;
+    expect_that!(
+        page.selection,
+        some(eq(&CoursePageSelection {
+            instructor: format!("instructors/{SKRENTNY}"),
+            term: "terms/1252".to_owned(),
+        }))
+    );
+    expect_that!(page.grades, none());
+}
+
+#[gtest]
+#[tokio::test]
+async fn keeps_the_letter_grade_range_beside_non_letter_terms() {
+    let server = Server::start_with_sql(&non_letter_spring_2025()).await;
+    let page = show(&server, request(CS_252, "", "")).await;
+    // The range dates the letter grades the headline GPA comes from.
+    expect_that!(
+        page.first_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1244"))
+    );
+    expect_that!(
+        page.last_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1244"))
+    );
+}
+
 #[gtest]
 #[tokio::test]
 async fn shows_a_course_by_a_legacy_id_with_its_current_one() {
@@ -256,6 +325,7 @@ fn term(term_code: i64, a: i64) -> TermCounts {
     TermCounts {
         term_code,
         counts: counts(a),
+        non_letter: 0,
     }
 }
 

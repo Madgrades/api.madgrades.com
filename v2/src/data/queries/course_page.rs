@@ -59,6 +59,17 @@ pub struct TermCounts {
     pub term_code: i64,
     /// The counts that term.
     pub counts: GpaCounts,
+    /// How many non-letter grades (S, U, CR, N, P, I, NW, NR, other) there
+    /// were that term, which count toward no GPA.
+    pub non_letter: i64,
+}
+
+impl TermCounts {
+    /// Whether the term has any grades, letter or not.
+    #[must_use]
+    pub fn has_grades(&self) -> bool {
+        self.counts.graded() > 0 || self.non_letter > 0
+    }
 }
 
 /// Source provenance for one term of a course's grade reports.
@@ -131,6 +142,7 @@ pub(super) struct CountsRow {
     pub(super) c: i64,
     pub(super) d: i64,
     pub(super) f: i64,
+    pub(super) non_letter: i64,
 }
 
 impl From<CountsRow> for TermCounts {
@@ -146,6 +158,7 @@ impl From<CountsRow> for TermCounts {
                 d: row.d,
                 f: row.f,
             },
+            non_letter: row.non_letter,
         }
     }
 }
