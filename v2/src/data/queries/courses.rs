@@ -64,12 +64,22 @@ const SELECT: &str = "SELECT g.course_id AS id, coalesce(c.course_number, '') AS
 /// [`SELECT`]'s rows, to count.
 const COUNT: &str = "SELECT 1 FROM course_grades g";
 
-/// [`SELECT`] for a search, from its matches in `course_search`.
-const SEARCH_SELECT: &str = "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
+/// [`SELECT`] for a search, from its matches in `course_search`: joined to
+/// their grade totals by rowid where the release numbers both tables' rows
+/// alike, which spares reading each match's course ID from the FTS5 table
+/// to rank it, or else by course ID.
+const SEARCH_SELECT: search::Select = search::Select {
+    by_rowid: "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
+    coalesce(c.full_title, c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
+    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa, c.code AS code \
+    FROM course_search s JOIN course_grades g ON g.rowid = s.rowid \
+    JOIN courses c ON c.course_id = g.course_id",
+    by_course_id: "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
     coalesce(c.full_title, c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
     coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa, c.code AS code \
     FROM course_search s JOIN courses c ON c.course_id = s.course_id \
-    LEFT JOIN course_grades g ON g.course_id = s.course_id";
+    LEFT JOIN course_grades g ON g.course_id = s.course_id",
+};
 
 /// Course numbers sort as numbers, as v1 sorted them, so 99 comes before 100.
 const NUMBER: (&str, &str) = ("number", "CAST(c.course_number AS INTEGER)");
@@ -121,36 +131,46 @@ const FILTERS: &[FilterField] = &[
 /// statement per course made a page of 20 cost about 80 statements.
 async fn with_details(db: &Database, rows: Vec<Row>) -> Result<Vec<Course>> {
     let ids = ids_json(rows.iter().map(|row| row.id.as_str()));
-    let mut subjects = grouped(
-        sqlx::query!(
-            r#"SELECT co.course_id AS "course_id!", s.subject_code AS "subject_code!"
+    // Three statements on their own connections at once: a page waits on
+    // the slowest, not their sum.
+    let (subjects, titles, mut legacy_ids) = tokio::try_join!(
+        async {
+            Ok::<_, Error>(
+                sqlx::query!(
+                    r#"SELECT co.course_id AS "course_id!", s.subject_code AS "subject_code!"
                FROM course_offerings co JOIN offerings o USING (course_offering_id)
                JOIN subjects s USING (subject_code)
                WHERE co.course_id IN (SELECT value FROM json_each(?1))
                GROUP BY co.course_id, s.subject_code ORDER BY co.course_id, s.abbreviation"#,
-            ids
-        )
-        .fetch_all(db.pool())
-        .await?
-        .into_iter()
-        .map(|row| (row.course_id, row.subject_code)),
-    );
-    let mut titles = grouped(
-        sqlx::query!(
-            r#"SELECT co.course_id AS "course_id!",
+                    ids
+                )
+                .fetch_all(db.pool())
+                .await?,
+            )
+        },
+        async {
+            Ok::<_, Error>(
+                sqlx::query!(
+                    r#"SELECT co.course_id AS "course_id!",
                    coalesce(CASE WHEN co.title = c.title THEN c.full_title END, co.title)
                    AS "title!: String"
                FROM course_offerings co JOIN courses c USING (course_id)
                WHERE co.course_id IN (SELECT value FROM json_each(?1)) AND co.title != ''
                GROUP BY co.course_id, 2 ORDER BY co.course_id, max(co.term_code) DESC, 2"#,
-            ids
-        )
-        .fetch_all(db.pool())
-        .await?
-        .into_iter()
-        .map(|row| (row.course_id, row.title)),
+                    ids
+                )
+                .fetch_all(db.pool())
+                .await?,
+            )
+        },
+        legacy_ids_of(db, Kind::Course, &ids),
+    )?;
+    let mut subjects = grouped(
+        subjects
+            .into_iter()
+            .map(|row| (row.course_id, row.subject_code)),
     );
-    let mut legacy_ids = legacy_ids_of(db, Kind::Course, &ids).await?;
+    let mut titles = grouped(titles.into_iter().map(|row| (row.course_id, row.title)));
     Ok(rows
         .into_iter()
         .map(|row| Course {
@@ -583,7 +603,7 @@ pub async fn search_when(
 ) -> Result<CourseSearchPage> {
     let extra = when_conditions(db, when, exclude_ids).await?;
     let found =
-        search::courses_where::<Row>(db, request, SEARCH_SELECT, SEARCH_ORDER, FILTERS, &extra)
+        search::courses_where::<Row>(db, request, &SEARCH_SELECT, SEARCH_ORDER, FILTERS, &extra)
             .await?;
     let items = with_details(db, found.page.items).await?;
     Ok(CourseSearchPage {
@@ -622,7 +642,7 @@ pub async fn matching_ids(
         Value::Text(ids_json(candidate_ids.iter().map(String::as_str))),
     ));
     let found =
-        search::courses_where::<Row>(db, &request, SEARCH_SELECT, SEARCH_ORDER, FILTERS, &extra)
+        search::courses_where::<Row>(db, &request, &SEARCH_SELECT, SEARCH_ORDER, FILTERS, &extra)
             .await?;
     Ok(found.page.items.into_iter().map(|r| r.id).collect())
 }

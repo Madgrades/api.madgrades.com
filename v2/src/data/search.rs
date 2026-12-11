@@ -342,6 +342,36 @@ impl CourseSearchRequest {
     }
 }
 
+/// A course search's `SELECT`, from `course_search s` joined to the course's
+/// grade totals as `g`, which the ranking reads, and its course as `c`:
+/// `by_rowid` joins `g` by rowid, for a release whose `course_search` and
+/// `course_grades` number each course's rows alike ([`rowids_match`]), and
+/// `by_course_id` by course ID, for any release.
+pub(crate) struct Select {
+    pub(crate) by_rowid: &'static str,
+    pub(crate) by_course_id: &'static str,
+}
+
+/// Whether every `course_search` row's rowid is its course's `course_grades`
+/// rowid, so a search can join the two by rowid, a lookup by key, instead of
+/// reading each match's course ID from the FTS5 table, which costs as much
+/// as ranking it. course-db's releases build both in the same order; this
+/// checks it, since the schema doesn't say so.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn rowids_match(pool: &SqlitePool) -> Result<bool> {
+    let missing: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM course_search s \
+         LEFT JOIN course_grades g ON g.rowid = s.rowid \
+         WHERE g.course_id IS NOT s.course_id)",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(!missing)
+}
+
 /// The result of a course search, including whether any match came from
 /// matching every word of the query (as typed or with typos) and whether
 /// every word of the query was indexed without typo correction.
@@ -355,9 +385,8 @@ pub(crate) struct CourseSearchResult<T> {
 /// `filters`, those that match every word first, each group best match
 /// first unless it sorts them by `order`, with how
 /// many match in all, plus extra fixed `(condition, value)` clauses applied
-/// to the search plan. Each row is a `T` read from `select`, which must
-/// select from `course_search s` and join the course's grade totals as `g`,
-/// for the ranking.
+/// to the search plan. Each row is a `T` read from `select`, the way the
+/// release allows.
 ///
 /// # Errors
 ///
@@ -366,7 +395,7 @@ pub(crate) struct CourseSearchResult<T> {
 pub(crate) async fn courses_where<T>(
     db: &Database,
     request: &CourseSearchRequest,
-    select: &'static str,
+    select: &Select,
     order: &[(&str, &str)],
     filters: &[FilterField],
     extra: &[(&'static str, super::queries::list::Value)],
@@ -374,6 +403,11 @@ pub(crate) async fn courses_where<T>(
 where
     T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
 {
+    let (select, id) = if db.search_rowids().await? {
+        (select.by_rowid, "g.course_id")
+    } else {
+        (select.by_course_id, "s.course_id")
+    };
     let vocabulary = db.vocabularies().get(db.pool(), COURSES.table).await?;
     let rank = format!(
         "{} * {}",
@@ -382,15 +416,9 @@ where
     );
     let relevance = [("relevance", rank.as_str())];
     let mut plan = if request.list.is_ordered() {
-        Plan::new(&request.list, order, filters, "", "s.course_id")?
+        Plan::new(&request.list, order, filters, "", id)?
     } else {
-        Plan::new(
-            &request.list,
-            &relevance,
-            filters,
-            "relevance",
-            "s.course_id",
-        )?
+        Plan::new(&request.list, &relevance, filters, "relevance", id)?
     };
     for (condition, value) in extra {
         plan = plan.and(condition, value.clone());
@@ -423,26 +451,42 @@ where
     // part is sorted, so "comp sci 5" by number lists COMP SCI 5xx before
     // courses that only match "sci". Each part is counted, and read from
     // where the page starts in it until the page is full.
+    //
+    // The statements run at once, on their own connections, so a search
+    // waits on its slowest statement rather than their sum: every part's
+    // count, with the first part's rows, which start where the page does;
+    // then the rows of the later parts the page reaches, which the counts
+    // say where to start.
     let paging = request.list.paging();
-    let (mut total, mut items, mut has_all_words_match) = (0, Vec::new(), false);
-    for (i, part) in matches.parts().into_iter().enumerate() {
-        let part_plan = plan.clone().and("course_search MATCH ?", part);
-        let count = usize::try_from(part_plan.count(db, select).await?).unwrap_or(usize::MAX);
-        if i < every_count && count > 0 {
-            has_all_words_match = true;
-        }
-        // The page's rows and one more, to tell whether there's a next page.
-        let wanted = paging.limit + 1 - items.len();
+    let plans: Vec<Plan> = matches
+        .parts()
+        .into_iter()
+        .map(|part| plan.clone().and("course_search MATCH ?", part))
+        .collect();
+    // The page's rows and one more, to tell whether there's a next page.
+    let wanted = paging.limit + 1;
+    let first = plans
+        .first()
+        .map(|plan| plan.clone().with_page(paging.offset, wanted - 1));
+    // Boxed, as each joins four statements' futures, too large to nest.
+    let (counts, mut items) = tokio::try_join!(
+        Box::pin(counts(db, select, &plans)),
+        Box::pin(rows::<T>(db, select, first.as_slice())),
+    )?;
+    let (mut total, mut reads) = (counts.first().copied().unwrap_or(0), Vec::new());
+    let mut read = items.len();
+    for (plan, &count) in plans.iter().zip(&counts).skip(1) {
         let start = paging.offset.saturating_sub(total);
-        if wanted > 0 && start < count {
-            let rows: Vec<T> = part_plan
-                .with_page(start, wanted - 1)
-                .rows(db, select)
-                .await?;
-            items.extend(rows);
+        if read < wanted && start < count {
+            // As many as the part has from `start`, up to what the page lacks.
+            let take = (wanted - read).min(count - start);
+            reads.push(plan.clone().with_page(start, take - 1));
+            read += take;
         }
         total = total.saturating_add(count);
     }
+    items.extend(Box::pin(rows::<T>(db, select, &reads)).await?);
+    let has_all_words_match = counts.iter().take(every_count).any(|&count| count > 0);
     Ok(CourseSearchResult {
         page: Page {
             total_size: Some(i64::try_from(total).unwrap_or(i64::MAX)),
@@ -620,6 +664,55 @@ async fn run(pool: &SqlitePool, index: &Index, query: &str, limit: usize) -> Res
         .fetch_all(pool)
         .await?;
     Ok(ids)
+}
+
+/// How many rows each of `plans` matches, counted at once. A search has at
+/// most four parts (`tiers::Match`), so a statement for each runs at once.
+async fn counts(db: &Database, select: &'static str, plans: &[Plan]) -> Result<Vec<usize>> {
+    async fn count(db: &Database, select: &'static str, plan: Option<&Plan>) -> Result<usize> {
+        match plan {
+            Some(plan) => Ok(usize::try_from(plan.count(db, select).await?).unwrap_or(usize::MAX)),
+            None => Ok(0),
+        }
+    }
+    let mut counts = Vec::with_capacity(plans.len());
+    for chunk in plans.chunks(4) {
+        let (a, b, c, d) = tokio::try_join!(
+            count(db, select, chunk.first()),
+            count(db, select, chunk.get(1)),
+            count(db, select, chunk.get(2)),
+            count(db, select, chunk.get(3)),
+        )?;
+        counts.extend([a, b, c, d].into_iter().take(chunk.len()));
+    }
+    Ok(counts)
+}
+
+/// Each of `plans`' rows, read at once, in order, as [`counts`] counts them.
+async fn rows<T>(db: &Database, select: &'static str, plans: &[Plan]) -> Result<Vec<T>>
+where
+    T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
+{
+    async fn read<T>(db: &Database, select: &'static str, plan: Option<&Plan>) -> Result<Vec<T>>
+    where
+        T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
+    {
+        match plan {
+            Some(plan) => plan.rows(db, select).await,
+            None => Ok(Vec::new()),
+        }
+    }
+    let mut rows = Vec::new();
+    for chunk in plans.chunks(4) {
+        let (a, b, c, d) = tokio::try_join!(
+            read(db, select, chunk.first()),
+            read(db, select, chunk.get(1)),
+            read(db, select, chunk.get(2)),
+            read(db, select, chunk.get(3)),
+        )?;
+        rows.extend([a, b, c, d].into_iter().flatten());
+    }
+    Ok(rows)
 }
 
 fn join(parts: impl Iterator<Item = String>, separator: &str) -> String {

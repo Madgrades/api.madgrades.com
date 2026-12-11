@@ -23,6 +23,7 @@ use sqlx::{
     AssertSqlSafe, Connection as _, Row as _, SqliteConnection, SqlitePool,
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
 };
+use tokio::sync::OnceCell;
 
 use super::{redact, search};
 
@@ -383,6 +384,8 @@ pub struct Database {
     version: String,
     pool: SqlitePool,
     vocabularies: search::Vocabularies,
+    /// Whether searches join by rowid ([`search::rowids_match`]).
+    search_rowids: OnceCell<bool>,
     statements: Arc<AtomicU64>,
     has_term_sources: bool,
 }
@@ -460,15 +463,13 @@ impl Database {
             has_term_sources,
             ..Self::with_pool(path.clone(), version, pool)
         };
-        // Search reads the vocabularies on every query, so they're built
-        // before the first.
-        db.vocabularies
-            .load(db.pool())
-            .await
-            .map_err(|error| OpenError::Invalid {
-                path,
-                source: sqlx::Error::Protocol(error.to_string()),
-            })?;
+        // Search reads the vocabularies and how to join its matches on every
+        // query, so they're read before the first.
+        let loaded = tokio::try_join!(db.vocabularies.load(db.pool()), db.search_rowids());
+        loaded.map_err(|error| OpenError::Invalid {
+            path,
+            source: sqlx::Error::Protocol(error.to_string()),
+        })?;
         Ok(db)
     }
 
@@ -480,6 +481,7 @@ impl Database {
             version: version.into(),
             pool,
             vocabularies: search::Vocabularies::default(),
+            search_rowids: OnceCell::new(),
             statements: Arc::new(AtomicU64::new(0)),
             has_term_sources: false,
         }
@@ -515,6 +517,15 @@ impl Database {
     /// The vocabularies of the database's search tables.
     pub(crate) fn vocabularies(&self) -> &search::Vocabularies {
         &self.vocabularies
+    }
+
+    /// Whether course searches can join `course_search` to `course_grades`
+    /// by rowid, checked once ([`search::rowids_match`]).
+    pub(crate) async fn search_rowids(&self) -> Result<bool, super::Error> {
+        self.search_rowids
+            .get_or_try_init(|| search::rowids_match(&self.pool))
+            .await
+            .copied()
     }
 
     /// Whether `mv_course_terms` includes the optional source provenance columns.
