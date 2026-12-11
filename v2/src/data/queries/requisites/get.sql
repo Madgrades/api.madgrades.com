@@ -7,6 +7,7 @@ SELECT
   requisite.exclusions AS "exclusions?: String",
   COALESCE(requisite.source_page, description.source_page) AS "page?: i64",
   COALESCE(requisite.source_column, description.source_column) AS "column?: i64",
+  since.edition_id AS "since_edition_id?: String",
   edition.edition_id AS "edition_id!: String",
   edition.key AS "edition_key!: String",
   edition.url AS "edition_url!: String",
@@ -17,4 +18,5 @@ LEFT JOIN current_course_requisite AS requisite USING (course_id)
 INNER JOIN source_file AS pdf
   ON pdf.source_file_id = COALESCE(requisite.source_file_id, description.source_file_id)
 INNER JOIN source_edition AS edition ON pdf.seq = edition.seq
+LEFT JOIN source_edition AS since ON requisite.tree_since_seq = since.seq
 WHERE description.course_id = ?1

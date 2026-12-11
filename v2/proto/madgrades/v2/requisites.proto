@@ -60,12 +60,17 @@ message CourseRequisites {
   // The requisites read into a tree of nodes, or unset if there are none.
   // Each node has a `type`: `and` and `or` have `args`, the nodes they join;
   // `course` has `code`, the listing it requires such as `MATH 222`, and
-  // `concurrent_ok` when it may be taken at the same time; `concurrent` has
-  // `args` that must be taken at the same time; `standing` has `levels` such
-  // as `junior`, and `only` when no other standing qualifies; `program` has
-  // `verb` such as `declared in` and `names`; `consent` has `of`, such as
+  // `concurrent_ok` when it may be taken at the same time, `min_grade` such
+  // as `C` when it needs that grade or better, and `before_term` such as
+  // `Fall 2024` when it counts only if taken before that term; `concurrent`
+  // has `args` that must be taken at the same time; `standing` has `levels`
+  // such as `junior`, and `only` when no other standing qualifies; `program`
+  // has `verb` such as `declared in` and `names`; `consent` has `of`, such as
   // `instructor`; `placement` has `targets`, courses placed into; `gened`
-  // has `code`, such as `QR-A`; `credits` has `count` and `subject`;
+  // has `code`, such as `QR-A`; `credits` has `count` and `subject`.
+  // `standing`, `program` and `placement` have `ids` and `consent` and
+  // `gened` an `id`, such as `standing:junior` or `program:data-science-bs`,
+  // the same on every course that names the same part, newer data only;
   // `audience` and `unparsed` have the `text` they cover; `none` stands for
   // no requisites. New types may appear: show their part of `text`.
   google.protobuf.Struct tree = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -77,8 +82,15 @@ message CourseRequisites {
   // Each listing in `tree` and `exclusions`, once, with the course it names.
   repeated CourseReference courses = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // Where the catalog printed the requisites.
+  // Where the catalog printed the requisites: the newest edition printing
+  // this text.
   CatalogSource source = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The first edition, such as `guide-catalog:ay:2024-25:1`, of the run of
+  // editions whose `tree` is the same as this one's apart from how courses
+  // were printed. When `text` changed in a later edition but this didn't,
+  // the change was a rewording. Empty when there are no requisites.
+  string requirement_edition = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // A listing a catalog prints, such as `MATH 222`, and the course it names.
