@@ -154,6 +154,11 @@ message CoursePageCourse {
   // Source provenance for each term with grade reports, oldest first.
   // Empty when the course database does not include provenance metadata.
   repeated TermSource term_sources = 12;
+
+  // Whether the course has a prerequisites page: a requisite link in the
+  // newest catalog resolves to it or from it
+  // (`CoursePrerequisitesPageService`).
+  bool has_prerequisites_page = 20;
 }
 
 // Source provenance for one term of a course's grade reports.

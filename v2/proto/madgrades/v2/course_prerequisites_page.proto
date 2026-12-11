@@ -1,0 +1,138 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+import "madgrades/v2/course.proto";
+import "madgrades/v2/course_page.proto";
+import "madgrades/v2/requisites.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "CoursePrerequisitesPageProto";
+option java_package = "com.madgrades.v2";
+
+// madgrades.com's prerequisites page for a course, in one call: the page's
+// view model. Only the site key may call it, and its messages change with
+// the site's page; `CourseService.GetCourseRequisites` is the stable API.
+service CoursePrerequisitesPageService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Returns what a course's prerequisites page shows: the course, its
+  // requisites as the newest catalog prints them, a card for every course
+  // they name, and the courses whose requisites name it. Only a course that
+  // a requisite link resolves to or from has a page; any other is
+  // `NOT_FOUND`.
+  //
+  // Request to
+  // `madgrades.v2.CoursePrerequisitesPageService/ShowCoursePrerequisitesPage`:
+  //
+  // ```textproto
+  // name: "courses/e449f054-a344-3556-b18a-5333e51ceb82"
+  // ```
+  //
+  // Response, a `madgrades.v2.ShowCoursePrerequisitesPageResponse`:
+  //
+  // ```textproto
+  // course { name: "courses/e449f054-a344-3556-b18a-5333e51ceb82" number: "400" title: "Programming III" code: "kfxb" }
+  // codes: "COMP SCI 400"
+  // requisites { text: "COMP SCI 300, graduate/professional standing, ..." parse_coverage: PARSE_COVERAGE_FULL }
+  // courses { listing: "COMP SCI 300" course { name: "courses/07eabcce-fdab-3781-99ca-7dc2dc3544ae" title: "Programming II" code: "bdqr" } grades { a: 9120 ab: 5012 b: 4480 bc: 1290 c: 880 d: 310 f: 402 } has_page: true }
+  // later_courses { course { name: "courses/9c6bf9c7-02b9-3540-af32-ca0fce138f07" title: "Introduction to Artificial Intelligence" code: "hcmz" } codes: "COMP SCI 540" kind: LEAD_KIND_ONE_OF parse_coverage: PARSE_COVERAGE_FULL }
+  // ```
+  rpc ShowCoursePrerequisitesPage(ShowCoursePrerequisitesPageRequest) returns (ShowCoursePrerequisitesPageResponse) {
+    option (google.api.method_signature) = "name";
+  }
+}
+
+// The request message for `ShowCoursePrerequisitesPage`.
+message ShowCoursePrerequisitesPageRequest {
+  // The resource name of the course, such as
+  // `courses/e449f054-a344-3556-b18a-5333e51ceb82`. The course's ID may be a
+  // legacy ID or a code.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "api.madgrades.com/Course"
+  ];
+}
+
+// Everything madgrades.com's prerequisites page shows, shaped as it shows
+// it. It's the site's view model: only the site key may read it, and its
+// shape follows the site's page rather than the API's compatibility rules.
+message ShowCoursePrerequisitesPageResponse {
+  // The course, with its current ID and code.
+  Course course = 1;
+
+  // The course's codes, one per subject it's listed under in its latest
+  // term, such as `COMP SCI 400`, the course page's heading listing first.
+  repeated string codes = 2;
+
+  // The course's requisites as the newest catalog prints them.
+  CourseRequisites requisites = 3;
+
+  // Each listing that `requisites` or a `later_courses` course's `tree` names,
+  // once, with the course it names and that course's card.
+  repeated PrerequisiteCourse courses = 4;
+
+  // The courses whose current requisites name this course, required ones
+  // first, then by code.
+  repeated LaterCourse later_courses = 5;
+}
+
+// A listing a requisite names, as a card on the prerequisites page.
+message PrerequisiteCourse {
+  // The listing as the catalog prints it, such as `COMP SCI 300`.
+  string listing = 1;
+
+  // The course taught under the listing most recently, with its current ID
+  // and code, or unset if no course has been taught under it.
+  Course course = 2;
+
+  // The course's A to F grades over every term, unset if it has none or
+  // there's no course.
+  GpaGradeCounts grades = 3;
+
+  // Whether the course has a prerequisites page of its own.
+  bool has_page = 4;
+}
+
+// A course whose requisites name the course a page is for.
+message LaterCourse {
+  // The course, with its current ID and code.
+  Course course = 1;
+
+  // The course's codes, one per subject it's listed under in its latest
+  // term, such as `COMP SCI 540`.
+  repeated string codes = 2;
+
+  // The course's A to F grades over every term, unset if it has none.
+  GpaGradeCounts grades = 3;
+
+  // How its requisites name the page's course.
+  LeadKind kind = 4;
+
+  // How much of its requisites' text is in `tree`.
+  CourseRequisites.ParseCoverage parse_coverage = 5;
+
+  // Its requisites as a tree, as `CourseRequisites.tree`, so the page can
+  // tell which ones a student's ticks meet; its listings are in the
+  // response's `courses`.
+  google.protobuf.Struct tree = 6;
+}
+
+// How a course's requisites name the course a page is for.
+enum LeadKind {
+  // Not used.
+  LEAD_KIND_UNSPECIFIED = 0;
+
+  // Every way to meet the requisites needs it.
+  LEAD_KIND_REQUIRED = 1;
+
+  // It's one of the options.
+  LEAD_KIND_ONE_OF = 2;
+
+  // It may or must be taken at the same time.
+  LEAD_KIND_CONCURRENT = 3;
+}
