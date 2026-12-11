@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n  term_code,\n  a_count AS a,\n  ab_count AS ab,\n  b_count AS b,\n  bc_count AS bc,\n  c_count AS c,\n  d_count AS d,\n  f_count AS f\nFROM mv_course_instructor_terms\nWHERE\n  course_id = ?1\n  AND instructor_id = ?2\nORDER BY term_code\n",
+  "query": "SELECT\n  term_code,\n  a_count AS a,\n  ab_count AS ab,\n  b_count AS b,\n  bc_count AS bc,\n  c_count AS c,\n  d_count AS d,\n  f_count AS f,\n  s_count + u_count + cr_count + n_count + p_count + i_count + nw_count + nr_count\n  + other_count AS non_letter\nFROM mv_subject_terms\nWHERE subject_code = ?1\nORDER BY term_code\n",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_instructor_terms",
+            "table": "mv_subject_terms",
             "name": "term_code"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_instructor_terms",
+            "table": "mv_subject_terms",
             "name": "a_count"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_instructor_terms",
+            "table": "mv_subject_terms",
             "name": "ab_count"
           }
         }
@@ -42,7 +42,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_instructor_terms",
+            "table": "mv_subject_terms",
             "name": "b_count"
           }
         }
@@ -53,7 +53,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_instructor_terms",
+            "table": "mv_subject_terms",
             "name": "bc_count"
           }
         }
@@ -64,7 +64,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_instructor_terms",
+            "table": "mv_subject_terms",
             "name": "c_count"
           }
         }
@@ -75,7 +75,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_instructor_terms",
+            "table": "mv_subject_terms",
             "name": "d_count"
           }
         }
@@ -86,16 +86,23 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_course_instructor_terms",
+            "table": "mv_subject_terms",
             "name": "f_count"
           }
         }
+      },
+      {
+        "name": "non_letter",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
-      "Right": 2
+      "Right": 1
     },
     "nullable": [
+      false,
       false,
       false,
       false,
@@ -106,5 +113,5 @@
       false
     ]
   },
-  "hash": "d9076772a41e3122d0ba9a11ee2d127e792e5af434e9c1078189588d78ce5e88"
+  "hash": "9f475f7e22190027ca964f2be85b0676fea7df176069eae9f9b39ea468ece1de"
 }

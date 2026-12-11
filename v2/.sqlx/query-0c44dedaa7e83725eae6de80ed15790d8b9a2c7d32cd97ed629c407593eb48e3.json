@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT\n  term_code,\n  a_count AS a,\n  ab_count AS ab,\n  b_count AS b,\n  bc_count AS bc,\n  c_count AS c,\n  d_count AS d,\n  f_count AS f\nFROM mv_instructor_terms\nWHERE instructor_id = ?1\nORDER BY term_code\n",
+  "query": "SELECT\n  term_code,\n  a_count AS a,\n  ab_count AS ab,\n  b_count AS b,\n  bc_count AS bc,\n  c_count AS c,\n  d_count AS d,\n  f_count AS f,\n  s_count + u_count + cr_count + n_count + p_count + i_count + nw_count + nr_count\n  + other_count AS non_letter\nFROM mv_instructor_terms\nWHERE instructor_id = ?1\nORDER BY term_code\n",
   "describe": {
     "columns": [
       {
@@ -90,6 +90,12 @@
             "name": "f_count"
           }
         }
+      },
+      {
+        "name": "non_letter",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -103,8 +109,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "74baa80cbb5c8bd508404cafb09ccc0dd6de2a064b22dc438183c9c24b5fb030"
+  "hash": "0c44dedaa7e83725eae6de80ed15790d8b9a2c7d32cd97ed629c407593eb48e3"
 }
