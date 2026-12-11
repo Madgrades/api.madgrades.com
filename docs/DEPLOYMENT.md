@@ -7,7 +7,9 @@
   the stack with Docker Compose from the Madgrades/dockerfiles repo: v1's
   Rails app with MariaDB and Elasticsearch. v2 isn't deployed yet.
 
-No staging.
+No staging. The public beta of the v2 site, beta.madgrades.com, runs its
+own api-v2 from Madgrades/dockerfiles `beta/`, pinned by digest in
+`beta/images.env`; a new api-v2 runs there before production.
 
 ## Secrets
 
