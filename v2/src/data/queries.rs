@@ -174,7 +174,7 @@ async fn legacy_ids_of(
 
 /// `ids` as a JSON array, the one parameter a statement reads several IDs
 /// from with `json_each`.
-fn ids_json<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
+pub(crate) fn ids_json<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
     let mut json = String::from("[");
     for (i, id) in ids.into_iter().enumerate() {
         if i > 0 {

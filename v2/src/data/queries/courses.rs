@@ -512,11 +512,7 @@ fn pattern_condition(pattern: OfferingPattern) -> Option<&'static str> {
     }
 }
 
-async fn when_conditions(
-    db: &Database,
-    when: WhenOffered,
-    exclude_ids: &[String],
-) -> Result<Vec<(&'static str, Value)>> {
+async fn when_conditions(db: &Database, when: WhenOffered) -> Result<Vec<(&'static str, Value)>> {
     let mut conditions = Vec::new();
     if let Some(term_code) = when.term_code {
         conditions.push((TERM_CODE_CONDITION, Value::Integer(term_code)));
@@ -557,12 +553,6 @@ async fn when_conditions(
             Value::Text(when.levels.as_json()),
         ));
     }
-    if !exclude_ids.is_empty() {
-        conditions.push((
-            "g.course_id NOT IN (SELECT value FROM json_each(?))",
-            Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
-        ));
-    }
     Ok(conditions)
 }
 
@@ -578,7 +568,7 @@ pub async fn list_when(
     when: WhenOffered,
 ) -> Result<Page<Course>> {
     let mut plan = Plan::new(request, ORDER, FILTERS, "", "g.course_id")?.counting_from(COUNT);
-    for (condition, value) in when_conditions(db, when, &[]).await? {
+    for (condition, value) in when_conditions(db, when).await? {
         plan = plan.and(condition, value);
     }
     let page = plan.page::<Row>(db, SELECT).await?;
@@ -601,10 +591,17 @@ pub async fn search_when(
     when: WhenOffered,
     exclude_ids: &[String],
 ) -> Result<CourseSearchPage> {
-    let extra = when_conditions(db, when, exclude_ids).await?;
-    let found =
-        search::courses_where::<Row>(db, request, &SEARCH_SELECT, SEARCH_ORDER, FILTERS, &extra)
-            .await?;
+    let extra = when_conditions(db, when).await?;
+    let found = search::courses_where::<Row>(
+        db,
+        request,
+        &SEARCH_SELECT,
+        SEARCH_ORDER,
+        FILTERS,
+        &extra,
+        exclude_ids,
+    )
+    .await?;
     let items = with_details(db, found.page.items).await?;
     Ok(CourseSearchPage {
         page: Page {
@@ -636,14 +633,21 @@ pub async fn matching_ids(
     let list =
         ListRequest::built(0, candidate_ids.len().min(100), "")?.any_of("subjects", subject_names);
     let request = CourseSearchRequest::from_query(query.clone(), list);
-    let mut extra = when_conditions(db, when, &[]).await?;
+    let mut extra = when_conditions(db, when).await?;
     extra.push((
         "g.course_id IN (SELECT value FROM json_each(?))",
         Value::Text(ids_json(candidate_ids.iter().map(String::as_str))),
     ));
-    let found =
-        search::courses_where::<Row>(db, &request, &SEARCH_SELECT, SEARCH_ORDER, FILTERS, &extra)
-            .await?;
+    let found = search::courses_where::<Row>(
+        db,
+        &request,
+        &SEARCH_SELECT,
+        SEARCH_ORDER,
+        FILTERS,
+        &extra,
+        &[],
+    )
+    .await?;
     Ok(found.page.items.into_iter().map(|r| r.id).collect())
 }
 
