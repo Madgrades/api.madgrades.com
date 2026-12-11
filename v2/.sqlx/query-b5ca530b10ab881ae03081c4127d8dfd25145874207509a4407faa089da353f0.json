@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "-- The current requisites of each course with an ID in the JSON array ?1:\n-- how much of them course-db read, and the tree it read.\nSELECT\n  requisite.course_id AS \"course_id!: String\",\n  requisite.status AS \"status!: String\",\n  requisite.tree AS \"tree?: String\"\nFROM current_course_requisite AS requisite\nWHERE requisite.course_id IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "status!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "tree?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite",
+            "name": "tree"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b5ca530b10ab881ae03081c4127d8dfd25145874207509a4407faa089da353f0"
+}

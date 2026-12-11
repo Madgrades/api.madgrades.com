@@ -3,7 +3,12 @@
 //! by a selection the page can show, so every read here is one primary key
 //! lookup or one key-prefix range.
 
-use super::courses::{self, Course};
+use std::collections::HashMap;
+
+use super::{
+    courses::{self, Course},
+    ids_json,
+};
 use crate::data::{Database, Result};
 
 /// How many students got each grade that counts toward a GPA.
@@ -324,4 +329,36 @@ async fn term_sources(db: &Database, course: &str) -> Result<Vec<TermSource>> {
         .fetch_all(db.pool())
         .await?;
     Ok(rows.into_iter().map(TermSource::from).collect())
+}
+
+/// The A to F grades over every term of the courses with `ids`, by ID, for
+/// those with any, read in one statement.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn totals(
+    db: &Database,
+    ids: impl IntoIterator<Item = &str>,
+) -> Result<HashMap<String, GpaCounts>> {
+    let ids = ids_json(ids);
+    let rows = sqlx::query_file!("src/data/queries/course_page/totals.sql", ids)
+        .fetch_all(db.pool())
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let counts = GpaCounts {
+                a: row.a_count,
+                ab: row.ab_count,
+                b: row.b_count,
+                bc: row.bc_count,
+                c: row.c_count,
+                d: row.d_count,
+                f: row.f_count,
+            };
+            (row.course_id, counts)
+        })
+        .filter(|(_, counts)| counts.graded() > 0)
+        .collect())
 }

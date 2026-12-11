@@ -16,6 +16,7 @@ use crate::{
 
 const CS_252: &str = "cac576c6-784e-3f56-8a53-6000c77c9a70";
 const CS_300: &str = "07eabcce-fdab-3781-99ca-7dc2dc3544ae";
+const INTL_BUS_365: &str = "6e9aa1b1-8d83-3978-8f70-d990571a58c0";
 const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
 const MATH_221_LEGACY: &str = "ba5e501e-ce8d-30f5-afc5-974a94abb3b4";
 /// Taught CS 252 in 1244 and 1252.
@@ -91,6 +92,26 @@ async fn shows_a_whole_course() {
     );
     expect_that!(page.gpa_series.len(), eq(2));
     expect_that!(page.cumulative_gpa_series, is_empty());
+}
+
+#[gtest]
+#[tokio::test]
+async fn says_whether_a_course_has_a_prerequisites_page() {
+    let server = Server::start().await;
+    // COMP SCI 252 is a requisite of COMP SCI 300; INTL BUS 365's requisites
+    // name no course and none names it.
+    expect_that!(
+        show(&server, request(CS_252, "", ""))
+            .await
+            .has_prerequisites_page,
+        eq(true)
+    );
+    expect_that!(
+        show(&server, request(INTL_BUS_365, "", ""))
+            .await
+            .has_prerequisites_page,
+        eq(false)
+    );
 }
 
 #[gtest]
