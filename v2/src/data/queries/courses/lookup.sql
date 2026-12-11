@@ -1,6 +1,10 @@
+-- CROSS JOIN makes SQLite read the few subjects first and then each one's
+-- offerings by offerings_listing. Left to choose, it reads offerings in
+-- term order to skip the sort, which reads every offering when the listing
+-- doesn't exist.
 SELECT course_offering.course_id AS "course_id!"
 FROM subjects AS subject
-INNER JOIN offerings AS offering
+CROSS JOIN offerings AS offering
   ON
     subject.subject_code = offering.subject_code
     AND offering.course_number = ?2
