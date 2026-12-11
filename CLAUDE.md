@@ -158,9 +158,13 @@ fix forward if it goes red. How to run each kind of test is in
   "deployed".
 
 ## Merging and branches
-- Work in your own worktree and branch. Merge your own PR once the local
-  checks and CI pass: `gh pr merge --squash --delete-branch`, with the PR's
-  title as the commit's subject.
+- Work in your own worktree and branch. Once the local checks pass, queue
+  your own PR with `gh pr merge --auto --squash`. Main has a merge queue
+  (2026-12-11): it tests each PR on top of main and the PRs ahead of it,
+  then merges when Build Docker image and publish, Rust, Budget, Protos
+  and Docker image are green, so a branch need not be up to date first.
+  The squash commit takes the PR's title and body, so write them as the
+  commit message. Never merge around the queue or with a red check.
 - Never force-push. To catch up or fix a conflict, merge `origin/main` into
   the branch, fix it, rerun the checks. Never push to main directly.
 - Dependabot PRs are merged once CI is green (owner, 2026-12-07). Other
