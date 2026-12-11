@@ -139,9 +139,10 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # A full clone: buf breaking reads the base's files from .git and
+        # cannot fetch blobs a partial clone left out.
         with:
           fetch-depth: 0
-          filter: blob:none
       - name: Find v2 changes
         id: changes
         uses: ./.github/actions/v2-changed
