@@ -28,11 +28,20 @@ gRPC against a real course-db release, at the worst inputs the release has
 (the course with the most offerings and grade reports, the offering with the
 most sections, the instructor with the most teachings, the largest subject,
 each explore order and filter, broad searches), and fails when the fastest
-of a call's 9 uncached runs is over its budget. It prints each call's
-fastest, median and slowest run and its budget. The fastest run, not the
-median, is checked because a shared runner only adds time: the median of
-"comp sci 300" swung from 10 to 33 ms across runs of one commit
-(2026-12-11), while a real slowdown moves every run.
+of a call's 9 uncached runs, scaled to the machine, is over its budget.
+It prints each call's fastest, median and slowest run and its budget.
+
+Two things keep it from failing on the runner rather than the change
+(2026-12-11, when "comp sci 300" measured 10 to 33 ms on one commit):
+- The fastest run is checked, not the median: a shared runner only adds
+  time, while a real slowdown moves every run.
+- Hosted runners differ in speed by up to 1.75 times. The test first times
+  a fixed sort of a million numbers, unrelated to the server, and divides
+  every call's time by how much slower that was than on the runners the
+  budgets were set on (`CALIBRATION_MS`). Across four runners the slowest
+  call measured 145 to 228 ms and 12.9 to 13.4 ms once divided. On a
+  machine much faster or slower than a runner, the budgets still mean
+  runner time.
 
 The fixture is too small to time, so the test is ignored unless asked for.
 CI's Budget job downloads the latest release, caches it by tag, and runs it in

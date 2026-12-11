@@ -59,15 +59,16 @@ const SEARCH_COURSES_MS: f64 = 40.0;
 
 /// How many times each call is timed; its fastest run is checked. A shared
 /// runner only ever adds time (another job, a throttled core), so the fastest
-/// of several runs is the call's own cost; the median of 7 swung from 10 to
-/// 33 ms between runs of one commit and failed changes that were fine.
+/// of several runs is the call's own cost.
 const RUNS: usize = 9;
 
-/// The calibration workload's fastest time on the runner the budgets were
-/// set on. Hosted runners come in at least two speeds, and every call took
-/// about 1.75 times as long on the slower one (2026-12-11), so each time is
-/// divided by how much slower than this the machine running the test is.
-const CALIBRATION_MS: f64 = 1.0;
+/// The calibration workload's fastest time on the hosted runners the budgets
+/// were set on (10.8 to 11.5 ms, 2026-12-11). Hosted runners vary: on four
+/// runs of one commit it took 10.8, 11.5, 13.4 and 17.4 ms, and the slowest
+/// call took 145, 148, 175 and 228 ms, so each time is divided by how much
+/// slower than this the machine running the test is. Divided, that call
+/// came to 12.9 to 13.4 ms on all four.
+const CALIBRATION_MS: f64 = 11.0;
 
 /// A fixed CPU and memory workload, unrelated to the server's code, so a
 /// change to the server can't hide in the machine's measured speed. Returns
