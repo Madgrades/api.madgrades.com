@@ -284,7 +284,7 @@ jobs:
         env:
           E2E_API_IMAGE: madgrades-api-v2:e2e
         run: |
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit
           npm run build
           npm run e2e:hermetic
       - name: Keep the site suite's report and traces
