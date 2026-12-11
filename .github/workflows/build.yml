@@ -1,6 +1,9 @@
 name: Build on pull request
+# "Build Docker image and publish" is a required check on main, so it also
+# runs for merge queue entries.
 on:
   pull_request:
+  merge_group:
 jobs:
   build-and-push-docker-image:
     name: Build Docker image and publish

@@ -1,19 +1,21 @@
+# Rust, Budget, Protos and Docker image are required checks on main, so
+# they run on every pull request and merge queue entry. A change with
+# nothing under v2/ (docs, v1) skips their steps and passes in seconds: a
+# workflow-level path filter would leave a required check pending forever.
 name: v2
 on:
   pull_request:
-    paths:
-      - v2/**
-      - .github/workflows/v2.yml
+  merge_group:
   push:
     branches:
       - main
-    paths:
-      - v2/**
-      - .github/workflows/v2.yml
 permissions:
   contents: read
+# A newer push to a pull request cancels its older run. Runs on main and in
+# the merge queue never cancel or queue behind each other, so every commit
+# on main gets a full result.
 concurrency:
-  group: v2-${{ github.ref }}
+  group: v2-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   # Keep these in step with .devcontainer/v2/Dockerfile.
@@ -31,28 +33,42 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Find v2 changes
+        id: changes
+        uses: ./.github/actions/v2-changed
       - name: Install Rust
+        if: steps.changes.outputs.v2 == 'true'
         run: rustup toolchain install
       - name: Cache Cargo
+        if: steps.changes.outputs.v2 == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: v2
       - name: Install cargo-llvm-cov
+        if: steps.changes.outputs.v2 == 'true'
         uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with:
           tool: cargo-llvm-cov@${{ env.CARGO_LLVM_COV_VERSION }}
       - name: Install sqlx-cli
+        if: steps.changes.outputs.v2 == 'true'
         run: |
           if [ "$(cargo sqlx --version 2>/dev/null)" != "sqlx-cli-sqlx $SQLX_CLI_VERSION" ]; then
             cargo install sqlx-cli@"$SQLX_CLI_VERSION" --locked --no-default-features --features sqlite,rustls
           fi
       - name: Check formatting
+        if: steps.changes.outputs.v2 == 'true'
         run: cargo fmt --all --check
       - name: Clippy
+        if: steps.changes.outputs.v2 == 'true'
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check the sqlx query cache
+        if: steps.changes.outputs.v2 == 'true'
         run: cargo xtask prepare --check
       - name: Test with coverage
+        if: steps.changes.outputs.v2 == 'true'
         run: cargo llvm-cov --locked --fail-under-lines 90
 
   budget:
@@ -66,26 +82,36 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Find v2 changes
+        id: changes
+        uses: ./.github/actions/v2-changed
       - name: Install Rust
+        if: steps.changes.outputs.v2 == 'true'
         run: rustup toolchain install
       - name: Cache Cargo
+        if: steps.changes.outputs.v2 == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: v2
           key: budget
       - name: Find the latest course-db release
+        if: steps.changes.outputs.v2 == 'true'
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: echo "tag=$(gh release view -R Madgrades/madgrades-course-db --json tagName --jq .tagName)" >> "$GITHUB_OUTPUT"
       - name: Cache the release
+        if: steps.changes.outputs.v2 == 'true'
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/course-db
           key: course-db-${{ steps.release.outputs.tag }}
       - name: Download the release
-        if: steps.cache.outputs.cache-hit != 'true'
+        if: steps.changes.outputs.v2 == 'true' && steps.cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag }}
@@ -94,10 +120,12 @@ jobs:
           gh release download "$TAG" -R Madgrades/madgrades-course-db -p course-db.sqlite.gz -D "$RUNNER_TEMP/course-db"
           gunzip "$RUNNER_TEMP/course-db/course-db.sqlite.gz"
       - name: Time every method
+        if: steps.changes.outputs.v2 == 'true'
         env:
           MADGRADES_BUDGET_DB: ${{ runner.temp }}/course-db/course-db.sqlite
         run: cargo test --release --locked --lib services::budget -- --ignored --nocapture
       - name: Find the search examples despite typos
+        if: steps.changes.outputs.v2 == 'true'
         env:
           MADGRADES_BUDGET_DB: ${{ runner.temp }}/course-db/course-db.sqlite
         run: cargo test --release --locked --lib data::search::typo_suite -- --ignored --nocapture
@@ -111,24 +139,34 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # A full clone: buf breaking reads the base's files from .git and
+        # cannot fetch blobs a partial clone left out.
         with:
           fetch-depth: 0
+      - name: Find v2 changes
+        id: changes
+        uses: ./.github/actions/v2-changed
       - name: Install buf
+        if: steps.changes.outputs.v2 == 'true'
         uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
         with:
           version: ${{ env.BUF_VERSION }}
           setup_only: true
       - name: Install api-linter
+        if: steps.changes.outputs.v2 == 'true'
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL "https://github.com/googleapis/api-linter/releases/download/v${API_LINTER_VERSION}/api-linter-${API_LINTER_VERSION}-linux-amd64.tar.gz" \
             | tar -xz api-linter
           echo "$PWD" >> "$GITHUB_PATH"
       - name: buf lint
+        if: steps.changes.outputs.v2 == 'true'
         run: buf lint --error-format github-actions
       - name: buf format
+        if: steps.changes.outputs.v2 == 'true'
         run: buf format -d --exit-code
       - name: Check the descriptor set is up to date
+        if: steps.changes.outputs.v2 == 'true'
         run: |
           buf build -o descriptor.binpb
           if ! git diff --quiet -- descriptor.binpb; then
@@ -136,14 +174,15 @@ jobs:
             exit 1
           fi
       - name: api-linter
+        if: steps.changes.outputs.v2 == 'true'
         run: |
           buf build -o "$RUNNER_TEMP/protos.binpb"
           find madgrades -name '*.proto' -print0 \
             | xargs -0 api-linter --config api-linter.yaml --descriptor-set-in "$RUNNER_TEMP/protos.binpb" --output-format github --set-exit-status
       - name: buf breaking
-        if: github.event_name == 'pull_request'
+        if: steps.changes.outputs.v2 == 'true' && github.event_name != 'push'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           if git cat-file -e "$BASE_SHA:v2/proto/buf.yaml" 2>/dev/null; then
             buf breaking --error-format github-actions --against "../../.git#ref=$BASE_SHA,subdir=v2/proto"
@@ -161,23 +200,43 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Find v2 changes
+        id: changes
+        uses: ./.github/actions/v2-changed
       - name: Set up Buildx
+        if: steps.changes.outputs.v2 == 'true'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push'
+        if: steps.changes.outputs.v2 == 'true' && github.event_name == 'push'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build image, and push it from main
+        if: steps.changes.outputs.v2 == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: v2
           push: ${{ github.event_name == 'push' }}
-          tags: |
-            ghcr.io/madgrades/api-v2:latest
-            ghcr.io/madgrades/api-v2:sha-${{ github.sha }}
+          tags: ghcr.io/madgrades/api-v2:sha-${{ github.sha }}
+      # Main's runs no longer cancel each other, so an older run can finish
+      # after a newer one. `latest` moves only while this commit is still
+      # main's tip, so it never goes back.
+      - name: Point latest at this image while it is main's tip
+        if: steps.changes.outputs.v2 == 'true' && github.event_name == 'push'
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$tip" = "$SHA" ]; then
+            docker buildx imagetools create -t ghcr.io/madgrades/api-v2:latest "ghcr.io/madgrades/api-v2:sha-$SHA"
+          else
+            echo "main moved on to $tip; leaving latest to its run"
+          fi
       # The site's Playwright suite (madgrades.com's main, desktop and Pixel
       # 7) against this image, so a change that breaks a page is caught here
       # rather than after a deploy. It serves the site's committed course-db
@@ -186,12 +245,14 @@ jobs:
       # stack"). The image comes from the build above, through the builder's
       # cache.
       - name: Load the image for the site's suite
+        if: steps.changes.outputs.v2 == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: v2
           load: true
           tags: madgrades-api-v2:e2e
       - name: Check out the site
+        if: steps.changes.outputs.v2 == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Madgrades/madgrades.com
@@ -199,31 +260,35 @@ jobs:
           path: site
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.changes.outputs.v2 == 'true'
         with:
           node-version-file: site/v2/.nvmrc
           cache: npm
           cache-dependency-path: site/v2/package-lock.json
       - name: Install the site and Playwright's browser
+        if: steps.changes.outputs.v2 == 'true'
         id: site
         working-directory: site/v2
         run: |
           npm ci
           echo "playwright=$(npx playwright --version | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright's browsers
+        if: steps.changes.outputs.v2 == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.site.outputs.playwright }}
       - name: Run the site's end-to-end suite against this image
+        if: steps.changes.outputs.v2 == 'true'
         working-directory: site/v2
         env:
           E2E_API_IMAGE: madgrades-api-v2:e2e
         run: |
-          npx playwright install --with-deps chromium
+          npx playwright install --with-deps chromium webkit
           npm run build
           npm run e2e:hermetic
       - name: Keep the site suite's report and traces
-        if: failure()
+        if: failure() && steps.changes.outputs.v2 == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site-playwright-report
