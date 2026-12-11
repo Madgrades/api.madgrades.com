@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH scope AS (\n                  SELECT\n                    report.rowid AS grade_row,\n                    report.*\n                  FROM course_offerings AS course_offering\n                  INNER JOIN grades AS report USING (course_offering_id)\n                  WHERE course_offering.course_id = ?1\n                )\n             SELECT DISTINCT\n               scope.course_offering_id AS \"offering!: String\",\n               scope.section AS \"section!: String\",\n               teaching.instructor_id AS \"instructor!: String\"\n             FROM scope\n             INNER JOIN teachings AS teaching\n               ON\n                 scope.term_code = teaching.term_code\n                 AND scope.subject_code = teaching.subject_code\n                 AND scope.course_number = teaching.course_number\n                 AND scope.section = teaching.section\n             WHERE scope.course_offering_id IS NOT NULL\n             ORDER BY 1, 2, 3",
+  "describe": {
+    "columns": [
+      {
+        "name": "offering!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grades",
+            "name": "course_offering_id"
+          }
+        }
+      },
+      {
+        "name": "section!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grades",
+            "name": "section"
+          }
+        }
+      },
+      {
+        "name": "instructor!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teachings",
+            "name": "instructor_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "122b2b5a6cfdd593bf7c8eea7e65e2844fe6dec0631d7a8f48e7f6ff806bb968"
+}

@@ -1,0 +1,45 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n  personal.account_id AS \"account_id: [u8; 16]\",\n  (\n    SELECT token.id\n    FROM api_tokens AS token\n    WHERE\n      token.account_id = personal.account_id\n      AND token.source = 'v1'\n  ) AS \"v1_token: [u8; 16]\",\n  (\n    SELECT COUNT(*)\n    FROM api_tokens AS token\n    WHERE token.account_id = personal.account_id\n  ) AS \"tokens!: i64\"\nFROM personal_accounts AS personal\nWHERE personal.github_id = ?1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "account_id: [u8; 16]",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "account_id"
+          }
+        }
+      },
+      {
+        "name": "v1_token: [u8; 16]",
+        "ordinal": 1,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "api_tokens",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "tokens!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "f3f7953cb8d85ff0dc0874c984ea92cff26ef8e10af959d58cb0120a4041ca4e"
+}

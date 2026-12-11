@@ -207,9 +207,8 @@ pub(crate) async fn upsert(pool: &SqlitePool, user: &GitHubUser) -> sqlx::Result
     let existing = personal_account(&mut transaction, user.id).await?;
     let id = if let Some(id) = existing {
         let bytes = &id.to_bytes()[..];
-        sqlx::query!(
-            "UPDATE personal_accounts SET github_login = ?2, name = ?3, email = ?4
-             WHERE account_id = ?1",
+        sqlx::query_file!(
+            "src/accounts/store/update_personal.sql",
             bytes,
             user.login,
             user.name,
@@ -222,9 +221,8 @@ pub(crate) async fn upsert(pool: &SqlitePool, user: &GitHubUser) -> sqlx::Result
     } else {
         let id = insert_account(&mut transaction, KindColumn::Personal, Limit::PERSONAL).await?;
         let bytes = &id.to_bytes()[..];
-        sqlx::query!(
-            "INSERT INTO personal_accounts (account_id, kind, github_id, github_login, name, email)
-             VALUES (?1, 'personal', ?2, ?3, ?4, ?5)",
+        sqlx::query_file!(
+            "src/accounts/store/insert_personal.sql",
             bytes,
             user.id,
             user.login,
@@ -244,13 +242,9 @@ async fn personal_account(
     connection: &mut SqliteConnection,
     github_id: i64,
 ) -> sqlx::Result<Option<AccountId>> {
-    let id = sqlx::query_scalar!(
-        r#"SELECT account_id AS "account_id: [u8; 16]" FROM personal_accounts
-           WHERE github_id = ?1"#,
-        github_id
-    )
-    .fetch_optional(connection)
-    .await?;
+    let id = sqlx::query_file_scalar!("src/accounts/store/personal_account_id.sql", github_id)
+        .fetch_optional(connection)
+        .await?;
     Ok(id.map(AccountId::from_bytes))
 }
 
@@ -264,9 +258,8 @@ async fn insert_account(
     let id = AccountId::generate();
     let bytes = &id.to_bytes()[..];
     let now = now()?;
-    sqlx::query!(
-        "INSERT INTO accounts (id, kind, rate_burst, rate_per_second, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+    sqlx::query_file!(
+        "src/accounts/store/insert_account.sql",
         bytes,
         kind,
         limit.burst,
@@ -296,17 +289,9 @@ async fn touch(connection: &mut SqliteConnection, id: AccountId) -> sqlx::Result
 /// GitHub.
 pub(crate) async fn get(pool: &SqlitePool, id: AccountId) -> sqlx::Result<Option<Account>> {
     let bytes = &id.to_bytes()[..];
-    let row = sqlx::query!(
-        r#"SELECT p.github_id, p.github_login AS "github_login!", p.name, p.email,
-               a.rate_burst AS "rate_burst: NonZeroU32",
-               a.rate_per_second AS "rate_per_second: NonZeroU32", a.created_at
-           FROM accounts a
-           JOIN personal_accounts p ON p.account_id = a.id
-           WHERE a.id = ?1 AND p.github_login IS NOT NULL"#,
-        bytes
-    )
-    .fetch_optional(pool)
-    .await?;
+    let row = sqlx::query_file!("src/accounts/store/personal_account.sql", bytes)
+        .fetch_optional(pool)
+        .await?;
     row.map(|row| {
         Ok(Account {
             id,
@@ -332,18 +317,9 @@ pub(crate) async fn find_by_hash(
     let hash = &hash[..];
     // The lookup is by the token's hash, so its timing says nothing useful
     // about the token.
-    let Some(row) = sqlx::query!(
-        r#"SELECT t.id AS "token: [u8; 16]", a.id AS "id: [u8; 16]", a.kind AS "kind: KindColumn", s.allowed_origin AS "origin?: Origin",
-               a.rate_burst AS "rate_burst: NonZeroU32",
-               a.rate_per_second AS "rate_per_second: NonZeroU32"
-           FROM api_tokens t
-           JOIN accounts a ON a.id = t.account_id
-           LEFT JOIN site_accounts s ON s.account_id = a.id
-           WHERE t.hash = ?1"#,
-        hash
-    )
-    .fetch_optional(pool)
-    .await?
+    let Some(row) = sqlx::query_file!("src/accounts/store/caller_by_hash.sql", hash)
+        .fetch_optional(pool)
+        .await?
     else {
         return Ok(None);
     };
@@ -379,13 +355,9 @@ pub(crate) async fn upsert_site(
 ) -> sqlx::Result<AccountId> {
     let origin = origin.as_str();
     let mut transaction = pool.begin().await?;
-    let existing = sqlx::query_scalar!(
-        r#"SELECT account_id AS "account_id: [u8; 16]" FROM site_accounts
-           WHERE allowed_origin = ?1"#,
-        origin
-    )
-    .fetch_optional(&mut *transaction)
-    .await?;
+    let existing = sqlx::query_file_scalar!("src/accounts/store/site_account_id.sql", origin)
+        .fetch_optional(&mut *transaction)
+        .await?;
     let id = if let Some(id) = existing {
         let id = AccountId::from_bytes(id);
         touch(&mut transaction, id).await?;
@@ -409,16 +381,9 @@ pub(crate) async fn upsert_site(
 
 /// Every site account's origin and limit, by origin.
 pub(crate) async fn site_limits(pool: &SqlitePool) -> sqlx::Result<Vec<(Origin, Limit)>> {
-    let rows = sqlx::query!(
-        r#"SELECT s.allowed_origin AS "origin: Origin",
-               a.rate_burst AS "rate_burst: NonZeroU32",
-               a.rate_per_second AS "rate_per_second: NonZeroU32"
-           FROM site_accounts s
-           JOIN accounts a ON a.id = s.account_id
-           ORDER BY s.allowed_origin"#
-    )
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query_file!("src/accounts/store/site_limits.sql")
+        .fetch_all(pool)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|row| {
@@ -440,24 +405,16 @@ pub(crate) async fn set_site_limit(
 ) -> sqlx::Result<Option<Limit>> {
     let origin = origin.as_str();
     let mut transaction = pool.begin().await?;
-    let Some(old) = sqlx::query!(
-        r#"SELECT a.id AS "id: [u8; 16]",
-               a.rate_burst AS "rate_burst: NonZeroU32",
-               a.rate_per_second AS "rate_per_second: NonZeroU32"
-           FROM site_accounts s
-           JOIN accounts a ON a.id = s.account_id
-           WHERE s.allowed_origin = ?1"#,
-        origin
-    )
-    .fetch_optional(&mut *transaction)
-    .await?
+    let Some(old) = sqlx::query_file!("src/accounts/store/site_limit.sql", origin)
+        .fetch_optional(&mut *transaction)
+        .await?
     else {
         return Ok(None);
     };
     let id = &old.id[..];
     let updated_at = now()?;
-    sqlx::query!(
-        "UPDATE accounts SET rate_burst = ?2, rate_per_second = ?3, updated_at = ?4 WHERE id = ?1",
+    sqlx::query_file!(
+        "src/accounts/store/set_limit.sql",
         id,
         limit.burst,
         limit.per_second,

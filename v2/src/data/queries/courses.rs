@@ -136,31 +136,16 @@ async fn with_details(db: &Database, rows: Vec<Row>) -> Result<Vec<Course>> {
     let (subjects, titles, mut legacy_ids) = tokio::try_join!(
         async {
             Ok::<_, Error>(
-                sqlx::query!(
-                    r#"SELECT co.course_id AS "course_id!", s.subject_code AS "subject_code!"
-               FROM course_offerings co JOIN offerings o USING (course_offering_id)
-               JOIN subjects s USING (subject_code)
-               WHERE co.course_id IN (SELECT value FROM json_each(?1))
-               GROUP BY co.course_id, s.subject_code ORDER BY co.course_id, s.abbreviation"#,
-                    ids
-                )
-                .fetch_all(db.pool())
-                .await?,
+                sqlx::query_file!("src/data/queries/courses/subjects.sql", ids)
+                    .fetch_all(db.pool())
+                    .await?,
             )
         },
         async {
             Ok::<_, Error>(
-                sqlx::query!(
-                    r#"SELECT co.course_id AS "course_id!",
-                   coalesce(CASE WHEN co.title = c.title THEN c.full_title END, co.title)
-                   AS "title!: String"
-               FROM course_offerings co JOIN courses c USING (course_id)
-               WHERE co.course_id IN (SELECT value FROM json_each(?1)) AND co.title != ''
-               GROUP BY co.course_id, 2 ORDER BY co.course_id, max(co.term_code) DESC, 2"#,
-                    ids
-                )
-                .fetch_all(db.pool())
-                .await?,
+                sqlx::query_file!("src/data/queries/courses/titles.sql", ids)
+                    .fetch_all(db.pool())
+                    .await?,
             )
         },
         legacy_ids_of(db, Kind::Course, &ids),
@@ -255,12 +240,8 @@ impl ListingKey {
 ///
 /// Returns [`Error::NotFound`] if no course was ever listed that way.
 pub async fn lookup(db: &Database, listing: &ListingKey) -> Result<Course> {
-    let id = sqlx::query_scalar!(
-        r#"SELECT co.course_id AS "course_id!" FROM subjects s
-           JOIN offerings o ON o.subject_code = s.subject_code AND o.course_number = ?2
-           JOIN course_offerings co USING (course_offering_id)
-           WHERE lower(replace(replace(replace(s.abbreviation, ' ', ''), '-', ''), '&', '')) = ?1
-           ORDER BY o.term_code DESC LIMIT 1"#,
+    let id = sqlx::query_file_scalar!(
+        "src/data/queries/courses/lookup.sql",
         listing.abbreviation,
         listing.number
     )
@@ -283,20 +264,10 @@ pub async fn lookup(db: &Database, listing: &ListingKey) -> Result<Course> {
 pub async fn get(db: &Database, id: &str) -> Result<Course> {
     let current = resolve(db, id).await?;
     // [`SELECT`] with the macros' type overrides.
-    let row = sqlx::query_as!(
-        Row,
-        r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
-               coalesce(c.full_title, c.title, '') AS "title!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
-               c.code AS "code!"
-           FROM courses c LEFT JOIN course_grades g USING (course_id)
-           WHERE c.course_id = ?1"#,
-        current
-    )
-    .fetch_optional(db.pool())
-    .await?
-    .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))?;
+    let row = sqlx::query_file_as!(Row, "src/data/queries/courses/get.sql", current)
+        .fetch_optional(db.pool())
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("courses/{id} doesn't exist.")))?;
     let mut courses = with_details(db, vec![row]).await?;
     courses
         .pop()
@@ -311,19 +282,9 @@ pub async fn get(db: &Database, id: &str) -> Result<Course> {
 pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Course>> {
     let json = ids_json(ids.iter().map(AsRef::as_ref));
     // [`SELECT`] with the macros' type overrides.
-    let rows = sqlx::query_as!(
-        Row,
-        r#"SELECT c.course_id AS "id!", coalesce(c.course_number, '') AS "number!: String",
-               coalesce(c.full_title, c.title, '') AS "title!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
-               c.code AS "code!"
-           FROM courses c LEFT JOIN course_grades g USING (course_id)
-           WHERE c.course_id IN (SELECT value FROM json_each(?1))"#,
-        json
-    )
-    .fetch_all(db.pool())
-    .await?;
+    let rows = sqlx::query_file_as!(Row, "src/data/queries/courses/batch_get.sql", json)
+        .fetch_all(db.pool())
+        .await?;
     let found: HashMap<String, Course> = with_details(db, rows)
         .await?
         .into_iter()

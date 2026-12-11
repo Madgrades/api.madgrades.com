@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO personal_accounts (account_id, kind, github_id, name, email)\nVALUES (?1, 'personal', ?2, ?3, ?4)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "91e29387a7399151a14c9d22fc6bc779f0de7b9566ed607075ad61b119bd5530"
+}

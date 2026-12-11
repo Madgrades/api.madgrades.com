@@ -109,23 +109,17 @@ pub async fn read(db: &Database, code: &str, request: &ListRequest) -> Result<Su
 }
 
 async fn total(db: &Database, subject: &str) -> Result<Option<TotalRow>> {
-    Ok(sqlx::query_as!(
-        TotalRow,
-        "SELECT a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f, first_term_code, last_term_code FROM mv_subject
-         WHERE subject_code = ?1",
-        subject
+    Ok(
+        sqlx::query_file_as!(TotalRow, "src/data/queries/subject_page/total.sql", subject)
+            .fetch_optional(db.pool())
+            .await?,
     )
-    .fetch_optional(db.pool())
-    .await?)
 }
 
 async fn terms(db: &Database, subject: &str) -> Result<Vec<TermCounts>> {
-    let rows = sqlx::query_as!(
+    let rows = sqlx::query_file_as!(
         CountsRow,
-        "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f FROM mv_subject_terms
-         WHERE subject_code = ?1 ORDER BY term_code",
+        "src/data/queries/subject_page/terms.sql",
         subject
     )
     .fetch_all(db.pool())

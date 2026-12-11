@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT course_offering.course_id AS \"course_id!\"\nFROM subjects AS subject\nINNER JOIN offerings AS offering\n  ON\n    subject.subject_code = offering.subject_code\n    AND offering.course_number = ?2\nINNER JOIN course_offerings AS course_offering USING (course_offering_id)\nWHERE\n  LOWER(REPLACE(REPLACE(REPLACE(subject.abbreviation, ' ', ''), '-', ''), '&', '')) = ?1\nORDER BY offering.term_code DESC\nLIMIT 1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "course_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "74fe045f6e77a2abf31ad89669a0931a772061ea0d0059c98e21662ffa46f02b"
+}

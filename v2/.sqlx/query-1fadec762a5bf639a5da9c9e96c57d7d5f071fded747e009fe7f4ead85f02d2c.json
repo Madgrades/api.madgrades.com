@@ -1,0 +1,145 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH scope AS (\n                  SELECT\n                    report.rowid AS grade_row,\n                    report.*\n                  FROM course_offerings AS course_offering\n                  INNER JOIN grades AS report USING (course_offering_id)\n                  WHERE course_offering.course_id = ?1\n                ),\n\n             credited AS (\n               SELECT DISTINCT\n                 scope.grade_row,\n                 teaching.instructor_id\n               FROM scope\n               INNER JOIN teachings AS teaching\n                 ON\n                   scope.term_code = teaching.term_code\n                   AND scope.subject_code = teaching.subject_code\n                   AND scope.course_number = teaching.course_number\n                   AND scope.section = teaching.section\n             )\n\n             SELECT\n               credited.instructor_id AS \"instructor_id!: String\",\n             COALESCE(SUM(a_count), 0) AS \"a!: i64\",\n  COALESCE(SUM(ab_count), 0) AS \"ab!: i64\",\n  COALESCE(SUM(b_count), 0) AS \"b!: i64\",\n  COALESCE(SUM(bc_count), 0) AS \"bc!: i64\",\n  COALESCE(SUM(c_count), 0) AS \"c!: i64\",\n  COALESCE(SUM(d_count), 0) AS \"d!: i64\",\n  COALESCE(SUM(f_count), 0) AS \"f!: i64\",\n  COALESCE(SUM(s_count), 0) AS \"s!: i64\",\n  COALESCE(SUM(u_count), 0) AS \"u!: i64\",\n  COALESCE(SUM(cr_count), 0) AS \"cr!: i64\",\n  COALESCE(SUM(n_count), 0) AS \"n!: i64\",\n  COALESCE(SUM(p_count), 0) AS \"p!: i64\",\n  COALESCE(SUM(i_count), 0) AS \"i!: i64\",\n  COALESCE(SUM(nw_count), 0) AS \"nw!: i64\",\n  COALESCE(SUM(nr_count), 0) AS \"nr!: i64\",\n  COALESCE(SUM(other_count), 0) AS \"other!: i64\",\n  COUNT(a_count) AS \"grade_reports!: i64\"\n             FROM credited\n             INNER JOIN scope USING (grade_row)\n             GROUP BY 1\n             ORDER BY 1",
+  "describe": {
+    "columns": [
+      {
+        "name": "instructor_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teachings",
+            "name": "instructor_id"
+          }
+        }
+      },
+      {
+        "name": "a!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "ab!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "b!: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "bc!: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "c!: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "d!: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "f!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "s!: i64",
+        "ordinal": 8,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "u!: i64",
+        "ordinal": 9,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "cr!: i64",
+        "ordinal": 10,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "n!: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "p!: i64",
+        "ordinal": 12,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "i!: i64",
+        "ordinal": 13,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "nw!: i64",
+        "ordinal": 14,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "nr!: i64",
+        "ordinal": 15,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "other!: i64",
+        "ordinal": 16,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "grade_reports!: i64",
+        "ordinal": 17,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "1fadec762a5bf639a5da9c9e96c57d7d5f071fded747e009fe7f4ead85f02d2c"
+}

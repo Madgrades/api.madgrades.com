@@ -147,18 +147,9 @@ pub async fn get(db: &Database, id: &str) -> Result<Instructor> {
     let asked = id;
     let id = &resolve(db, asked).await?;
     // [`SELECT`] with the macros' type overrides.
-    let row = sqlx::query_as!(
-        Row,
-        r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
-               coalesce(i.code, '') AS "code!: String"
-           FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)
-           WHERE i.instructor_id = ?1"#,
-        id
-    )
-    .fetch_optional(db.pool())
-    .await?;
+    let row = sqlx::query_file_as!(Row, "src/data/queries/instructors/get.sql", id)
+        .fetch_optional(db.pool())
+        .await?;
     row.map(Instructor::from)
         .ok_or_else(|| Error::NotFound(format!("instructors/{asked} doesn't exist.")))
 }
@@ -188,16 +179,9 @@ pub async fn search_summaries(
         return Ok(Vec::new());
     }
     let json = ids_json(ids.iter().map(AsRef::as_ref));
-    let found: HashMap<String, SearchInstructor> = sqlx::query_as!(
+    let found: HashMap<String, SearchInstructor> = sqlx::query_file_as!(
         SearchInstructorRow,
-        r#"SELECT i.instructor_id AS "id!",
-               coalesce(i.name, '') AS "display_name!: String",
-               coalesce(i.code, '') AS "code!: String",
-               m.first_term_code AS "first_term_code?: i64",
-               m.last_term_code AS "last_term_code?: i64"
-           FROM instructors i
-           LEFT JOIN mv_instructor m USING (instructor_id)
-           WHERE i.instructor_id IN (SELECT value FROM json_each(?1))"#,
+        "src/data/queries/instructors/search_summaries.sql",
         json
     )
     .fetch_all(db.pool())
@@ -236,21 +220,14 @@ pub async fn existing(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Inst
 async fn found(db: &Database, ids: &[impl AsRef<str>]) -> Result<HashMap<String, Instructor>> {
     let json = ids_json(ids.iter().map(AsRef::as_ref));
     // [`SELECT`] with the macros' type overrides.
-    Ok(sqlx::query_as!(
-        Row,
-        r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
-               coalesce(i.code, '') AS "code!: String"
-           FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)
-           WHERE i.instructor_id IN (SELECT value FROM json_each(?1))"#,
-        json
+    Ok(
+        sqlx::query_file_as!(Row, "src/data/queries/instructors/batch_get.sql", json)
+            .fetch_all(db.pool())
+            .await?
+            .into_iter()
+            .map(|row| (row.id.clone(), Instructor::from(row)))
+            .collect(),
     )
-    .fetch_all(db.pool())
-    .await?
-    .into_iter()
-    .map(|row| (row.id.clone(), Instructor::from(row)))
-    .collect())
 }
 
 /// Lists instructors, by ID unless `request` sorts them by `name` (their ID),

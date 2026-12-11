@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE personal_accounts\nSET\n  name = ?2,\n  email = ?3\nWHERE\n  account_id = ?1\n  AND github_login IS NULL\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "b81ee48e2d3e0a89fb7aba34e30be8c8ce01f54a2adcccb4f2ab8860be168103"
+}

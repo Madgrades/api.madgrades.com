@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE accounts\nSET\n  rate_burst = ?2,\n  rate_per_second = ?3,\n  updated_at = ?4\nWHERE id = ?1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "ce40189b624f739dacaccab828f78a20a8021baad32d33e30dc3e6fefd15ee6c"
+}

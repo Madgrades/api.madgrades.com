@@ -91,19 +91,9 @@ const FILTERS: &[FilterField] = &[
 /// Returns [`Error::NotFound`] if there's no such subject.
 pub async fn get(db: &Database, code: &str) -> Result<Subject> {
     // [`SELECT`] with the macros' type overrides.
-    let row = sqlx::query_as!(
-        Row,
-        r#"SELECT s.subject_code AS "code!",
-               coalesce(s.display_name, s.name, '') AS "display_name!: String",
-               coalesce(s.abbreviation, '') AS "abbreviation!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
-           FROM subjects s LEFT JOIN subject_grades g USING (subject_code)
-           WHERE s.subject_code = ?1"#,
-        code
-    )
-    .fetch_optional(db.pool())
-    .await?;
+    let row = sqlx::query_file_as!(Row, "src/data/queries/subjects/get.sql", code)
+        .fetch_optional(db.pool())
+        .await?;
     row.map(Subject::from)
         .ok_or_else(|| Error::NotFound(format!("subjects/{code} doesn't exist.")))
 }
@@ -135,22 +125,14 @@ pub async fn existing(db: &Database, codes: &[impl AsRef<str>]) -> Result<Vec<Su
 async fn found(db: &Database, codes: &[impl AsRef<str>]) -> Result<HashMap<String, Subject>> {
     let json = ids_json(codes.iter().map(AsRef::as_ref));
     // [`SELECT`] with the macros' type overrides.
-    Ok(sqlx::query_as!(
-        Row,
-        r#"SELECT s.subject_code AS "code!",
-               coalesce(s.display_name, s.name, '') AS "display_name!: String",
-               coalesce(s.abbreviation, '') AS "abbreviation!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
-           FROM subjects s LEFT JOIN subject_grades g USING (subject_code)
-           WHERE s.subject_code IN (SELECT value FROM json_each(?1))"#,
-        json
+    Ok(
+        sqlx::query_file_as!(Row, "src/data/queries/subjects/batch_get.sql", json)
+            .fetch_all(db.pool())
+            .await?
+            .into_iter()
+            .map(|row| (row.code.clone(), Subject::from(row)))
+            .collect(),
     )
-    .fetch_all(db.pool())
-    .await?
-    .into_iter()
-    .map(|row| (row.code.clone(), Subject::from(row)))
-    .collect())
 }
 
 /// Lists subjects, by code unless `request` sorts them by `name` (their

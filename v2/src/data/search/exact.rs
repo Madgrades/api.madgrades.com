@@ -43,22 +43,9 @@ pub async fn exact_match(db: &Database, query: &Query) -> Result<Option<ExactMat
     // The number column's FTS5 index finds the courses with the number at
     // once, where `courses` has no index on it.
     let number = format!("number : \"{}\"", subject_number.number);
-    let listed = sqlx::query_as!(
-        Listed,
-        r#"SELECT l.course_id AS "course_id!: String",
-               s.subject_code AS "subject_code!: String",
-               coalesce(s.abbreviation, '') AS "abbreviation!: String",
-               coalesce(s.name, '') AS "name!: String"
-           FROM course_search f
-           JOIN course_listings l ON l.course_id = f.course_id
-           JOIN subjects s ON s.subject_code = l.subject_code
-           LEFT JOIN course_grades g ON g.course_id = l.course_id
-           WHERE course_search MATCH ?
-           ORDER BY coalesce(g.graded, 0) DESC, l.course_id, l.position"#,
-        number
-    )
-    .fetch_all(db.pool())
-    .await?;
+    let listed = sqlx::query_file_as!(Listed, "src/data/search/exact/listings.sql", number)
+        .fetch_all(db.pool())
+        .await?;
     let named = named(&subject_number.subject, &listed);
     if named.is_empty() {
         return Ok(None);

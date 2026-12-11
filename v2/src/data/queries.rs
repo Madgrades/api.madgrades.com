@@ -161,14 +161,9 @@ async fn legacy_ids_of(
     ids: &str,
 ) -> Result<HashMap<String, Vec<String>>> {
     let kind = kind.as_str();
-    let rows = sqlx::query!(
-        r#"SELECT id AS "id!", legacy_id AS "legacy_id!" FROM legacy_ids
-           WHERE id IN (SELECT value FROM json_each(?1)) AND kind = ?2 ORDER BY id, legacy_id"#,
-        ids,
-        kind
-    )
-    .fetch_all(db.pool())
-    .await?;
+    let rows = sqlx::query_file!("src/data/queries/legacy_ids.sql", ids, kind)
+        .fetch_all(db.pool())
+        .await?;
     Ok(grouped(rows.into_iter().map(|row| (row.id, row.legacy_id))))
 }
 

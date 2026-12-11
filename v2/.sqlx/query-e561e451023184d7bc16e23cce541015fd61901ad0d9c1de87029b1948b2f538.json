@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "WITH taught AS (\n                  SELECT DISTINCT\n                    term_code,\n                    subject_code,\n                    course_number,\n                    section\n                  FROM teachings\n                  WHERE instructor_id = ?1\n                ),\n\n                scope AS (\n                  SELECT\n                    report.rowid AS grade_row,\n                    report.*\n                  FROM taught\n                  INNER JOIN grades AS report\n                    USING (term_code, subject_code, course_number, section)\n                )\n             SELECT DISTINCT\n               scope.course_offering_id AS \"offering!: String\",\n               scope.section AS \"section!: String\",\n               teaching.instructor_id AS \"instructor!: String\"\n             FROM scope\n             INNER JOIN teachings AS teaching\n               ON\n                 scope.term_code = teaching.term_code\n                 AND scope.subject_code = teaching.subject_code\n                 AND scope.course_number = teaching.course_number\n                 AND scope.section = teaching.section\n             WHERE scope.course_offering_id IS NOT NULL\n             ORDER BY 1, 2, 3",
+  "describe": {
+    "columns": [
+      {
+        "name": "offering!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grades",
+            "name": "course_offering_id"
+          }
+        }
+      },
+      {
+        "name": "section!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "grades",
+            "name": "section"
+          }
+        }
+      },
+      {
+        "name": "instructor!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "teachings",
+            "name": "instructor_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "e561e451023184d7bc16e23cce541015fd61901ad0d9c1de87029b1948b2f538"
+}

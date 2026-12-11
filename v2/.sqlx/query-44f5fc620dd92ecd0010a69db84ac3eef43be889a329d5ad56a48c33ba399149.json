@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n  id AS \"id!\",\n  legacy_id AS \"legacy_id!\"\nFROM legacy_ids\nWHERE\n  id IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)\n  AND kind = ?2\nORDER BY id, legacy_id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "legacy_ids",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "name": "legacy_id!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "legacy_ids",
+            "name": "legacy_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "44f5fc620dd92ecd0010a69db84ac3eef43be889a329d5ad56a48c33ba399149"
+}

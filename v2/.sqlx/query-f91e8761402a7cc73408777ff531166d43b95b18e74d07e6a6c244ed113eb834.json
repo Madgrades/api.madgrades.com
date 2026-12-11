@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n  course_offering.course_id AS \"course_id!\",\n  COALESCE(\n    CASE WHEN course_offering.title = course.title THEN course.full_title END,\n    course_offering.title\n  ) AS \"title!: String\"\nFROM course_offerings AS course_offering\nINNER JOIN courses AS course USING (course_id)\nWHERE\n  course_offering.course_id IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)\n  AND course_offering.title != ''\nGROUP BY course_offering.course_id, \"title!: String\"\nORDER BY\n  course_offering.course_id ASC,\n  MAX(course_offering.term_code) DESC,\n  \"title!: String\" ASC\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "f91e8761402a7cc73408777ff531166d43b95b18e74d07e6a6c244ed113eb834"
+}

@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT account_id AS \"account_id: [u8; 16]\"\nFROM personal_accounts\nWHERE github_id = ?1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "account_id: [u8; 16]",
+        "ordinal": 0,
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "bcee7124fa5626e314c4dced0c10f3158577a60dcae6a35936707df0a6763732"
+}

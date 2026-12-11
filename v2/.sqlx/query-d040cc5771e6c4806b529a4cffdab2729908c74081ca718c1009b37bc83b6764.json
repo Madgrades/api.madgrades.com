@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT 1 AS x\nFROM course_offerings\nWHERE\n  course_offering_id = ?1\n  AND course_id = ?2\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "x",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "d040cc5771e6c4806b529a4cffdab2729908c74081ca718c1009b37bc83b6764"
+}

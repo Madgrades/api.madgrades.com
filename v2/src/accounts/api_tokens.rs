@@ -147,14 +147,9 @@ fn timestamp(millis: i64) -> sqlx::Result<Timestamp> {
 /// An account's tokens, oldest first.
 pub(crate) async fn list(pool: &SqlitePool, account: AccountId) -> sqlx::Result<Vec<ApiToken>> {
     let account = &account.to_bytes()[..];
-    let rows = sqlx::query!(
-        r#"SELECT id AS "id: [u8; 16]", name, source AS "source: TokenSource", hint,
-               created_at, last_used_at
-           FROM api_tokens WHERE account_id = ?1 ORDER BY id"#,
-        account
-    )
-    .fetch_all(pool)
-    .await?;
+    let rows = sqlx::query_file!("src/accounts/api_tokens/list.sql", account)
+        .fetch_all(pool)
+        .await?;
     rows.into_iter()
         .map(|row| {
             Ok(ApiToken {
@@ -204,10 +199,8 @@ async fn insert<'c>(
     let hash = &token.hash()[..];
     let hint = token.hint();
     let now = now()?;
-    let result = sqlx::query!(
-        "INSERT INTO api_tokens (id, account_id, name, hash, hint, source, created_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, 'v2', ?6
-         WHERE (SELECT count(*) FROM api_tokens WHERE account_id = ?2) < ?7",
+    let result = sqlx::query_file!(
+        "src/accounts/api_tokens/insert_under_cap.sql",
         id,
         account,
         name,
@@ -235,10 +228,8 @@ pub(crate) async fn regenerate(
     let hash = &token.hash()[..];
     let hint = token.hint();
     let now = now()?;
-    let result = sqlx::query!(
-        "UPDATE api_tokens
-         SET hash = ?3, hint = ?4, source = 'v2', created_at = ?5, last_used_at = NULL
-         WHERE id = ?1 AND account_id = ?2",
+    let result = sqlx::query_file!(
+        "src/accounts/api_tokens/regenerate.sql",
         id,
         account,
         hash,
@@ -300,14 +291,9 @@ pub(crate) async fn record_last_used(
     for (id, at) in uses {
         let id = &id.to_bytes()[..];
         let at = at.as_millis();
-        sqlx::query!(
-            "UPDATE api_tokens SET last_used_at = max(coalesce(last_used_at, 0), ?2)
-             WHERE id = ?1 AND created_at <= ?2",
-            id,
-            at,
-        )
-        .execute(&mut *transaction)
-        .await?;
+        sqlx::query_file!("src/accounts/api_tokens/record_last_used.sql", id, at,)
+            .execute(&mut *transaction)
+            .await?;
     }
     transaction.commit().await
 }

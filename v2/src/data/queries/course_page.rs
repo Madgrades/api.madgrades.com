@@ -223,51 +223,32 @@ pub async fn read(
 }
 
 async fn latest_subjects(db: &Database, course: &str) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar!(
-        r#"SELECT subject_code AS "subject_code!" FROM course_listings
-           WHERE course_id = ?1 ORDER BY position"#,
-        course
+    Ok(
+        sqlx::query_file_scalar!("src/data/queries/course_page/latest_subjects.sql", course)
+            .fetch_all(db.pool())
+            .await?,
     )
-    .fetch_all(db.pool())
-    .await?)
 }
 
 async fn total(db: &Database, course: &str) -> Result<GpaCounts> {
-    let row = sqlx::query_as!(
-        GpaCounts,
-        "SELECT a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f FROM mv_course WHERE course_id = ?1",
-        course
-    )
-    .fetch_optional(db.pool())
-    .await?;
+    let row = sqlx::query_file_as!(GpaCounts, "src/data/queries/course_page/total.sql", course)
+        .fetch_optional(db.pool())
+        .await?;
     // course-db writes a row for every course.
     Ok(row.unwrap_or_default())
 }
 
 async fn terms(db: &Database, course: &str) -> Result<Vec<TermCounts>> {
-    let rows = sqlx::query_as!(
-        CountsRow,
-        "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f FROM mv_course_terms
-         WHERE course_id = ?1 ORDER BY term_code",
-        course
-    )
-    .fetch_all(db.pool())
-    .await?;
+    let rows = sqlx::query_file_as!(CountsRow, "src/data/queries/course_page/terms.sql", course)
+        .fetch_all(db.pool())
+        .await?;
     Ok(rows.into_iter().map(TermCounts::from).collect())
 }
 
 async fn instructors(db: &Database, course: &str) -> Result<Vec<InstructorCounts>> {
-    let rows = sqlx::query!(
-        "SELECT instructor_id, display_name, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f, first_term_code,
-             last_term_code
-         FROM mv_course_instructors WHERE course_id = ?1 ORDER BY instructor_id",
-        course
-    )
-    .fetch_all(db.pool())
-    .await?;
+    let rows = sqlx::query_file!("src/data/queries/course_page/instructors.sql", course)
+        .fetch_all(db.pool())
+        .await?;
     Ok(rows
         .into_iter()
         .map(|row| InstructorCounts {
@@ -296,11 +277,9 @@ async fn instructor_terms(
     let Some(instructor) = instructor else {
         return Ok(Vec::new());
     };
-    let rows = sqlx::query_as!(
+    let rows = sqlx::query_file_as!(
         CountsRow,
-        "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f FROM mv_course_instructor_terms
-         WHERE course_id = ?1 AND instructor_id = ?2 ORDER BY term_code",
+        "src/data/queries/course_page/instructor_terms.sql",
         course,
         instructor
     )
@@ -313,9 +292,8 @@ async fn term_instructors(db: &Database, course: &str, term: Option<i64>) -> Res
     let Some(term) = term else {
         return Ok(Vec::new());
     };
-    Ok(sqlx::query_scalar!(
-        "SELECT instructor_id FROM mv_course_instructor_terms
-         WHERE course_id = ?1 AND term_code = ?2 ORDER BY instructor_id",
+    Ok(sqlx::query_file_scalar!(
+        "src/data/queries/course_page/term_instructors.sql",
         course,
         term
     )
@@ -327,19 +305,10 @@ async fn term_sources(db: &Database, course: &str) -> Result<Vec<TermSource>> {
     if !db.has_term_sources() {
         return Ok(Vec::new());
     }
-    let rows = sqlx::query_as::<_, TermSourceRow>(
-        "SELECT term_code, pdf_page_start, pdf_page_end,
-             clean_csv_line_start, clean_csv_line_end,
-             raw_csv_line_start, raw_csv_line_end
-         FROM mv_course_terms
-         WHERE course_id = ?1
-           AND (pdf_page_start IS NOT NULL
-                OR clean_csv_line_start IS NOT NULL
-                OR raw_csv_line_start IS NOT NULL)
-         ORDER BY term_code",
-    )
-    .bind(course)
-    .fetch_all(db.pool())
-    .await?;
+    // A runtime query, as the fixture's `mv_course_terms` has no source columns.
+    let rows = sqlx::query_as::<_, TermSourceRow>(include_str!("course_page/term_sources.sql"))
+        .bind(course)
+        .fetch_all(db.pool())
+        .await?;
     Ok(rows.into_iter().map(TermSource::from).collect())
 }
