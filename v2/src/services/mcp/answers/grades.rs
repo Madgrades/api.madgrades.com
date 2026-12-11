@@ -98,6 +98,27 @@ pub(super) fn round(value: f64, places: i32) -> f64 {
     (value * scale).round() / scale
 }
 
+/// A page an answer links, and where that page shows how its GPA is
+/// calculated and which Registrar reports it sums.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub(in crate::services::mcp) struct PageLink {
+    pub(in crate::services::mcp) url: String,
+    /// The page's Sources: the weighted GPA formula and each term's
+    /// Registrar PDF page and CSV rows. v1 pages have none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::services::mcp) sources_url: Option<String>,
+}
+
+impl PageLink {
+    pub(in crate::services::mcp) fn new(site: Site<'_>, url: String) -> Self {
+        let sources_url = match site.links {
+            SiteLinks::V2 => Some(format!("{url}#sources")),
+            SiteLinks::V1 => None,
+        };
+        Self { url, sources_url }
+    }
+}
+
 /// The links an answer gives, to madgrades.com's pages, in the style of the
 /// site's version.
 #[derive(Clone, Copy, Debug)]

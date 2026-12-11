@@ -14,7 +14,7 @@ use serde::Serialize;
 use tonic::Code;
 
 pub(super) use self::grades::Site;
-use self::grades::{Grades, grades, round};
+use self::grades::{Grades, PageLink, grades, round};
 use super::resolve::Failure;
 use crate::{
     data::queries::{course_summaries::CourseSummary, terms::Term as DataTerm},
@@ -91,7 +91,8 @@ pub(super) struct CourseItem {
     last_term: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recent_graded_per_year: Option<f64>,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
 }
 
 impl CourseItem {
@@ -109,7 +110,7 @@ impl CourseItem {
             graded: course.graded,
             last_term: summary.map(|s| DataTerm::new(s.last_term_code).display_name),
             recent_graded_per_year: summary.map(|s| round(s.recent_graded_per_year, 1)),
-            url: site.course(course, None, None),
+            link: PageLink::new(site, site.course(course, None, None)),
         }
     }
 
@@ -184,7 +185,8 @@ struct CourseInstructor {
     graded: i32,
     first_year: i32,
     last_year: i32,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
 }
 
 impl CourseInstructor {
@@ -196,7 +198,10 @@ impl CourseInstructor {
             graded: instructor.graded,
             first_year: instructor.first_year,
             last_year: instructor.last_year,
-            url: site.course(course, Some(&instructor.instructor), None),
+            link: PageLink::new(
+                site,
+                site.course(course, Some(&instructor.instructor), None),
+            ),
         }
     }
 }
@@ -219,7 +224,8 @@ pub(super) struct CourseDetail {
     /// The course's other titles, newest first.
     other_titles: Vec<String>,
     id: String,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
     grades: Option<Grades>,
     first_term: Option<String>,
     last_term: Option<String>,
@@ -249,7 +255,7 @@ impl CourseDetail {
                 .cloned()
                 .collect(),
             id: course.name.clone(),
-            url: site.course(&course, None, None),
+            link: PageLink::new(site, site.course(&course, None, None)),
             grades: grades(page.cumulative.as_ref()),
             first_term: term_name(page.first_term.as_ref()),
             last_term: term_name(page.last_term.as_ref()),
@@ -284,7 +290,7 @@ impl CourseDetail {
             self.codes.join(" / "),
             self.title,
             self.instructor_count,
-            self.url
+            self.link.url
         )
     }
 }
@@ -389,7 +395,8 @@ pub(super) struct CourseGrades {
     /// most recent terms when no term is selected.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sources: Vec<SourceLink>,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
 }
 
 impl CourseGrades {
@@ -435,7 +442,10 @@ impl CourseGrades {
                 Vec::new()
             },
             sources: course_sources(&page.term_sources, term.as_deref()),
-            url: site.course(&course, instructor.as_deref(), term.as_deref()),
+            link: PageLink::new(
+                site,
+                site.course(&course, instructor.as_deref(), term.as_deref()),
+            ),
         }
     }
 
@@ -463,7 +473,7 @@ impl CourseGrades {
             "{} ({}) {shown}: {grades}{course_gpa}. {}",
             self.codes.join(" / "),
             self.title,
-            self.url
+            self.link.url
         )
     }
 }
@@ -475,7 +485,8 @@ pub(super) struct InstructorItem {
     id: String,
     gpa: Option<f64>,
     graded: i32,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
 }
 
 impl InstructorItem {
@@ -485,7 +496,7 @@ impl InstructorItem {
             id: instructor.name.clone(),
             gpa: instructor.gpa.map(|gpa| round(gpa, 2)),
             graded: instructor.graded,
-            url: site.instructor(&instructor.name),
+            link: PageLink::new(site, site.instructor(&instructor.name)),
         }
     }
 }
@@ -537,7 +548,8 @@ struct TaughtCourse {
     graded: i64,
     first_year: i32,
     last_year: i32,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
 }
 
 /// `get_instructor`'s answer.
@@ -545,7 +557,8 @@ struct TaughtCourse {
 pub(super) struct InstructorDetail {
     name: String,
     id: String,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
     grades: Option<Grades>,
     first_term: Option<String>,
     last_term: Option<String>,
@@ -567,7 +580,7 @@ impl InstructorDetail {
         Self {
             name: instructor.display_name.clone(),
             id: instructor.name.clone(),
-            url: site.instructor(&instructor.name),
+            link: PageLink::new(site, site.instructor(&instructor.name)),
             grades: grades(page.grades.as_ref()),
             first_term: term_name(page.first_term.as_ref()),
             last_term: term_name(page.last_term.as_ref()),
@@ -585,7 +598,10 @@ impl InstructorDetail {
                         graded: grades.as_ref().map_or(0, |g| g.graded),
                         first_year: taught.first_year,
                         last_year: taught.last_year,
-                        url: site.course(&course, Some(&instructor.name), None),
+                        link: PageLink::new(
+                            site,
+                            site.course(&course, Some(&instructor.name), None),
+                        ),
                     }
                 })
                 .collect(),
@@ -615,7 +631,7 @@ impl InstructorDetail {
             "{}: {grades}{span}, {} courses. {}{others}",
             self.name,
             self.courses.len(),
-            self.url
+            self.link.url
         )
     }
 }
@@ -626,7 +642,8 @@ pub(super) struct SubjectDetail {
     name: String,
     abbreviation: String,
     id: String,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
     grades: Option<Grades>,
     first_term: Option<String>,
     last_term: Option<String>,
@@ -648,7 +665,7 @@ impl SubjectDetail {
             name: subject.display_name.clone(),
             abbreviation: subject.abbreviation.clone(),
             id: subject.name.clone(),
-            url: site.subject(&subject.name),
+            link: PageLink::new(site, site.subject(&subject.name)),
             grades: grades(page.grades.as_ref()),
             first_term: term_name(page.first_term.as_ref()),
             last_term: term_name(page.last_term.as_ref()),
@@ -673,7 +690,7 @@ impl SubjectDetail {
             self.name,
             self.abbreviation,
             self.course_count,
-            self.url,
+            self.link.url,
             self.sorted_by,
             lines.join("\n")
         )
@@ -686,7 +703,8 @@ pub(super) struct SubjectItem {
     abbreviation: String,
     name: String,
     id: String,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
 }
 
 impl SubjectItem {
@@ -695,7 +713,7 @@ impl SubjectItem {
             abbreviation: subject.abbreviation.clone(),
             name: subject.display_name.clone(),
             id: subject.name.clone(),
-            url: site.subject(&subject.name),
+            link: PageLink::new(site, site.subject(&subject.name)),
         }
     }
 }
@@ -761,7 +779,8 @@ pub(super) struct ComparedCourse {
     last_term: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     recent_graded_per_year: Option<f64>,
-    url: String,
+    #[serde(flatten)]
+    link: PageLink,
     /// The course, for the comparison's link.
     #[serde(skip)]
     course: Course,
@@ -783,7 +802,7 @@ impl ComparedCourse {
             first_term: term_name(page.first_term.as_ref()),
             last_term: term_name(page.last_term.as_ref()),
             recent_graded_per_year: summary.map(|s| round(s.recent_graded_per_year, 1)),
-            url: site.course(&course, None, None),
+            link: PageLink::new(site, site.course(&course, None, None)),
             course,
         }
     }

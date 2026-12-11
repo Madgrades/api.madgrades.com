@@ -98,3 +98,33 @@ fn names_courses_by_their_codes() {
         elements_are![eq("COMP SCI 252"), eq("subjects/320 252")]
     );
 }
+
+#[gtest]
+fn links_each_page_to_its_sources() {
+    let site = Site {
+        url: "https://madgrades.com",
+        links: SiteLinks::V2,
+    };
+    let link = PageLink::new(site, "https://madgrades.com/courses/a".to_owned());
+    expect_that!(
+        link.sources_url.as_deref(),
+        some(eq("https://madgrades.com/courses/a#sources"))
+    );
+    let json = serde_json::to_value(&link).unwrap();
+    expect_that!(
+        json["sources_url"].as_str(),
+        some(eq("https://madgrades.com/courses/a#sources"))
+    );
+
+    // v1 pages have no Sources section, so the answer gives none.
+    let v1 = Site {
+        links: SiteLinks::V1,
+        ..site
+    };
+    let json = serde_json::to_value(PageLink::new(
+        v1,
+        "https://madgrades.com/courses/a".to_owned(),
+    ))
+    .unwrap();
+    expect_that!(json.get("sources_url"), none());
+}
