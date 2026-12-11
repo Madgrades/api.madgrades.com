@@ -6,8 +6,10 @@ fn subject_number(query: &str) -> Option<SubjectNumber> {
     SubjectNumber::of(&Query::parse(query).unwrap())
 }
 
+/// A course numbered 301 listed under a subject, with an ID naming both.
 fn listed(code: &str, abbreviation: &str, name: &str) -> Listed {
     Listed {
+        course_id: format!("{code}-301"),
         subject_code: code.to_owned(),
         abbreviation: abbreviation.to_owned(),
         name: name.to_owned(),
@@ -29,9 +31,13 @@ fn listed_301() -> Vec<Listed> {
     ]
 }
 
+/// The subject codes of the listings `query` names.
 fn named_by(query: &str) -> Vec<String> {
     let subject_number = subject_number(query).unwrap();
     named(&subject_number.subject, &listed_301())
+        .into_iter()
+        .map(|l| l.subject_code.clone())
+        .collect()
 }
 
 #[gtest]

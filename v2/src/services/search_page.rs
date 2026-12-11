@@ -183,12 +183,12 @@ impl search_page_service_server::SearchPageService for SearchPageService {
     ) -> Result<Response<SuggestResponse>, Status> {
         let request = request.into_inner();
         let req = Suggest::parse(&request)?;
-        respond(
+        Box::pin(respond(
             &self.state,
             "madgrades.v2.SearchPageService/Suggest",
             &request,
             async |db| suggest(db, &req).await,
-        )
+        ))
         .await
     }
 }
@@ -211,24 +211,23 @@ async fn suggest_courses(
     query: &search::Query,
     limit: usize,
 ) -> Result<Vec<SearchPageCourse>, Status> {
-    let mut exact = exact_matches(
-        db,
-        query,
-        ListRequest::built(0, limit, "graded desc")?,
-        WhenOffered::default(),
-    )
-    .await?;
-    exact.truncate(limit);
-    let others = if exact.len() < limit {
-        let list = ListRequest::built(0, limit - exact.len(), "")?;
-        let request = CourseSearchRequest::from_query(query.clone(), list);
-        courses::search_when(db, &request, WhenOffered::default(), &ids(&exact))
-            .await?
-            .page
-            .items
-    } else {
-        Vec::new()
-    };
+    let exact = search::exact_match(db, query).await?;
+    let mut exact_ids = exact.map_or_else(Vec::new, |e| e.course_ids);
+    exact_ids.truncate(limit);
+    let list = ListRequest::built(0, limit.saturating_sub(exact_ids.len()).max(1), "")?;
+    let request = CourseSearchRequest::from_query(query.clone(), list);
+    let (exact, mut others) = tokio::try_join!(
+        async { Ok::<_, Status>(courses::batch_get(db, &exact_ids).await?) },
+        async {
+            Ok::<_, Status>(
+                courses::search_when(db, &request, WhenOffered::default(), &exact_ids)
+                    .await?
+                    .page
+                    .items,
+            )
+        },
+    )?;
+    others.truncate(limit - exact.len());
     let (abbreviations, summaries) = tokio::try_join!(
         page_filters::abbreviations(db, exact.iter().chain(&others)),
         page_filters::summaries(db, exact.iter().chain(&others)),
@@ -242,35 +241,34 @@ async fn suggest_courses(
     exact.chain(others).collect()
 }
 
-/// The courses `query` names when it's a subject and a course number, as
-/// [`search::SubjectNumber`] reads it, that `list`'s filters and `when`
-/// keep, in `list`'s order.
-async fn exact_matches(
+/// The courses of `exact` that the page's `picked` filters and `when` keep,
+/// most graded first. Without filters they're read by ID; with them, as the
+/// courses listed under the named subjects with the number, which the
+/// filters then narrow as they narrow any list.
+async fn exact_courses(
     db: &Database,
-    query: &search::Query,
-    list: ListRequest,
+    exact: Option<&search::ExactMatch>,
+    picked: &Picked,
     when: WhenOffered,
 ) -> Result<Vec<Course>, Status> {
-    let Some(subject_number) = search::SubjectNumber::of(query) else {
+    let Some(exact) = exact else {
         return Ok(Vec::new());
     };
-    let subjects: Vec<String> = subject_number
-        .subjects(db)
-        .await?
+    let instructors = picked.instructor_names();
+    if picked.subject_names.is_empty() && instructors.is_empty() && when == WhenOffered::default() {
+        return Ok(courses::batch_get(db, &exact.course_ids).await?);
+    }
+    let subjects: Vec<String> = exact
+        .subject_codes
         .iter()
         .map(|code| names::subject(code))
         .collect();
-    if subjects.is_empty() {
-        return Ok(Vec::new());
-    }
-    let list = list
-        .equal_to("number", subject_number.number())
-        .any_of("subjects", &subjects);
+    let list = ListRequest::built(0, EXACT_MATCHES_LIMIT, "graded desc")?
+        .equal_to("number", &exact.number)
+        .any_of("subjects", &subjects)
+        .any_of("subjects", &picked.subject_names)
+        .any_of("instructors", &instructors);
     Ok(courses::list_when(db, &list, when).await?.items)
-}
-
-fn ids(courses: &[Course]) -> Vec<String> {
-    courses.iter().map(|c| c.id.clone()).collect()
 }
 
 async fn suggest_subjects(db: &Database, query: &search::Query) -> Result<Vec<Subject>, Status> {
@@ -354,18 +352,18 @@ async fn show_query(
         .any_of("subjects", &picked.subject_names)
         .any_of("instructors", &picked.instructor_names());
     let search_req = CourseSearchRequest::from_query(parsed_query.clone(), list);
-    // The exact matches are read first, so the other matches leave them out
-    // on every page, and shown on the first.
-    let exact_list = ListRequest::built(0, EXACT_MATCHES_LIMIT, "graded desc")?
-        .any_of("subjects", &picked.subject_names)
-        .any_of("instructors", &picked.instructor_names());
-    let exact = exact_matches(db, &parsed_query, exact_list, page.when).await?;
-    let exact_ids = ids(&exact);
-    let exact = if page.offset == 0 { exact } else { Vec::new() };
-    let (text_result, corrected, matching_ids) = tokio::try_join!(
-        courses::search_when(db, &search_req, page.when, &exact_ids),
-        search::corrected_course_query(db, &search_req),
-        search::instructors(db, &parsed_query, MATCHING_INSTRUCTORS_LIMIT),
+    // The courses a subject and number name are found first, so the other
+    // matches leave them out on every page; they're shown on the first.
+    let exact = search::exact_match(db, &parsed_query).await?;
+    let exact_ids = exact
+        .as_ref()
+        .map_or_else(Vec::new, |e| e.course_ids.clone());
+    let shown = exact.as_ref().filter(|_| page.offset == 0);
+    let (exact, text_result, corrected, matching_ids) = tokio::try_join!(
+        exact_courses(db, shown, &picked, page.when),
+        async { Ok(courses::search_when(db, &search_req, page.when, &exact_ids).await?) },
+        async { Ok(search::corrected_course_query(db, &search_req).await?) },
+        async { Ok(search::instructors(db, &parsed_query, MATCHING_INSTRUCTORS_LIMIT).await?) },
     )?;
 
     // A subject and number names its course, not an instructor's.

@@ -1,0 +1,52 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT l.course_id AS \"course_id!: String\",\n               s.subject_code AS \"subject_code!: String\",\n               coalesce(s.abbreviation, '') AS \"abbreviation!: String\",\n               coalesce(s.name, '') AS \"name!: String\"\n           FROM course_search f\n           JOIN course_listings l ON l.course_id = f.course_id\n           JOIN subjects s ON s.subject_code = l.subject_code\n           LEFT JOIN course_grades g ON g.course_id = l.course_id\n           WHERE course_search MATCH ?\n           ORDER BY coalesce(g.graded, 0) DESC, l.course_id, l.position",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_listings",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "subject_code!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subjects",
+            "name": "subject_code"
+          }
+        }
+      },
+      {
+        "name": "abbreviation!: String",
+        "ordinal": 2,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 3,
+        "type_info": "Null",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "e76543442c1a5e9fdb4cc1802d5a65f3d01e78a9723c49d4c7d9a93020ae5484"
+}

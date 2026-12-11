@@ -16,9 +16,73 @@ use crate::data::{Database, Result};
 /// initials do: "biostatistics and medical informatics" is "bmi".
 const SKIPPED: &[&str] = &["and", "of", "the", "in", "for"];
 
+/// The courses a subject and course number query names, with what found
+/// them, so a filtered search can find them among its own matches.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExactMatch {
+    /// The course number, such as "130".
+    pub number: String,
+    /// The codes of the subjects the query names that list a course with
+    /// the number.
+    pub subject_codes: Vec<String>,
+    /// The IDs of the courses listed under them with the number, most
+    /// graded first.
+    pub course_ids: Vec<String>,
+}
+
+/// The courses `query` names when it's a subject and a course number, or
+/// `None` when it isn't one or names none.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn exact_match(db: &Database, query: &Query) -> Result<Option<ExactMatch>> {
+    let Some(subject_number) = SubjectNumber::of(query) else {
+        return Ok(None);
+    };
+    // The number column's FTS5 index finds the courses with the number at
+    // once, where `courses` has no index on it.
+    let number = format!("number : \"{}\"", subject_number.number);
+    let listed = sqlx::query_as!(
+        Listed,
+        r#"SELECT l.course_id AS "course_id!: String",
+               s.subject_code AS "subject_code!: String",
+               coalesce(s.abbreviation, '') AS "abbreviation!: String",
+               coalesce(s.name, '') AS "name!: String"
+           FROM course_search f
+           JOIN course_listings l ON l.course_id = f.course_id
+           JOIN subjects s ON s.subject_code = l.subject_code
+           LEFT JOIN course_grades g ON g.course_id = l.course_id
+           WHERE course_search MATCH ?
+           ORDER BY coalesce(g.graded, 0) DESC, l.course_id, l.position"#,
+        number
+    )
+    .fetch_all(db.pool())
+    .await?;
+    let named = named(&subject_number.subject, &listed);
+    if named.is_empty() {
+        return Ok(None);
+    }
+    let mut subject_codes: Vec<String> = Vec::new();
+    let mut course_ids: Vec<String> = Vec::new();
+    for listing in named {
+        if !subject_codes.contains(&listing.subject_code) {
+            subject_codes.push(listing.subject_code.clone());
+        }
+        if !course_ids.contains(&listing.course_id) {
+            course_ids.push(listing.course_id.clone());
+        }
+    }
+    Ok(Some(ExactMatch {
+        number: subject_number.number,
+        subject_codes,
+        course_ids,
+    }))
+}
+
 /// A query that is a subject and a course number, such as "bio 130".
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SubjectNumber {
+struct SubjectNumber {
     /// The subject's words, lowercase and joined without spaces, such as
     /// "compsci" for "comp sci".
     subject: String,
@@ -30,7 +94,7 @@ impl SubjectNumber {
     /// The subject and number `query` is: words of letters, at least two
     /// letters in all, then one number, typed last. A lone letter is too
     /// many subjects' initials to name one.
-    pub fn of(query: &Query) -> Option<Self> {
+    fn of(query: &Query) -> Option<Self> {
         let (number, subject) = query.words.split_last()?;
         let typed_last = query.last + 1 == query.words.len();
         if !typed_last || !is_number(number) || subject.iter().any(|w| is_number(w)) {
@@ -42,47 +106,21 @@ impl SubjectNumber {
             number: number.clone(),
         })
     }
-
-    /// The codes of the subjects it names that list a course with its
-    /// number, or none.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if SQLite fails.
-    pub async fn subjects(&self, db: &Database) -> Result<Vec<String>> {
-        let listed = sqlx::query_as!(
-            Listed,
-            r#"SELECT DISTINCT s.subject_code AS "subject_code!",
-               coalesce(s.abbreviation, '') AS "abbreviation!: String",
-               coalesce(s.name, '') AS "name!: String" FROM courses c
-               JOIN course_listings l ON l.course_id = c.course_id
-               JOIN subjects s ON s.subject_code = l.subject_code
-               WHERE c.course_number = ? ORDER BY s.subject_code"#,
-            self.number
-        )
-        .fetch_all(db.pool())
-        .await?;
-        Ok(named(&self.subject, &listed))
-    }
-
-    /// The course number, such as "130".
-    pub fn number(&self) -> &str {
-        &self.number
-    }
 }
 
-/// A subject that lists a course with the searched number.
+/// A course with the searched number, listed under a subject.
 #[derive(Debug)]
 struct Listed {
+    course_id: String,
     subject_code: String,
     abbreviation: String,
     name: String,
 }
 
-/// The codes of the subjects of `listed` that `subject` names: those whose
+/// The listings of `listed` under the subjects `subject` names: those whose
 /// abbreviation, name or name's initials it is, else those whose
 /// abbreviation starts with it, else those whose name does.
-fn named(subject: &str, listed: &[Listed]) -> Vec<String> {
+fn named<'a>(subject: &str, listed: &'a [Listed]) -> Vec<&'a Listed> {
     let whole = |l: &Listed| {
         key(&l.abbreviation) == subject || key(&l.name) == subject || initials(&l.name) == subject
     };
@@ -91,14 +129,8 @@ fn named(subject: &str, listed: &[Listed]) -> Vec<String> {
     let tiers: [&dyn Fn(&Listed) -> bool; 3] = [&whole, &abbreviation_start, &name_start];
     tiers
         .into_iter()
-        .map(|tier| {
-            listed
-                .iter()
-                .filter(|l| tier(l))
-                .map(|l| l.subject_code.clone())
-                .collect::<Vec<_>>()
-        })
-        .find(|codes| !codes.is_empty())
+        .map(|tier| listed.iter().filter(|l| tier(l)).collect::<Vec<_>>())
+        .find(|found| !found.is_empty())
         .unwrap_or_default()
 }
 
