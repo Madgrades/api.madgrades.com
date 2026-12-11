@@ -128,6 +128,15 @@ pub(in crate::services::mcp) struct Site<'a> {
 }
 
 impl Site<'_> {
+    /// The line every answer ends with, ready to cite as it is.
+    pub(in crate::services::mcp) fn source(&self) -> String {
+        format!(
+            "Source: Madgrades ({}), from UW–Madison's public grade distribution \
+             reports; not an official record.",
+            self.url
+        )
+    }
+
     /// The ID the site's course pages know `course` by: v1 knows a course
     /// that has legacy IDs by the oldest of them.
     fn course_id<'c>(&self, course: &'c Course) -> &'c str {

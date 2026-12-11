@@ -24,15 +24,24 @@ use crate::{
     },
 };
 
-/// A tool's answer as MCP's result: the summary, then the JSON as text for
-/// clients that read only text, and the JSON as structured content.
-pub(super) fn answer<T: Serialize>(summary: &str, data: &T) -> Result<CallToolResult, ErrorData> {
+/// A tool's answer as MCP's result: the summary with its links and the
+/// source line, then the JSON as text for clients that read only text, and
+/// the JSON as structured content. Some clients show the model only the
+/// first text block, so it carries the links and the source itself.
+pub(super) fn answer<T: Serialize>(
+    site: Site,
+    summary: &str,
+    data: &T,
+) -> Result<CallToolResult, ErrorData> {
     let value = serde_json::to_value(data).map_err(|error| {
         tracing::error!(%error, "failed to encode an MCP answer");
         ErrorData::internal_error("The server failed to answer.", None)
     })?;
     let mut result = CallToolResult::structured(value);
-    result.content.insert(0, ContentBlock::text(summary));
+    result.content.insert(
+        0,
+        ContentBlock::text(format!("{summary}\n{}", site.source())),
+    );
     Ok(result)
 }
 
@@ -123,10 +132,11 @@ impl CourseItem {
             .as_deref()
             .map_or_default(|term| format!(", last {term}"));
         format!(
-            "{} ({}): {gpa}, {} graded{recency}",
+            "{} ({}): {gpa}, {} graded{recency}. {}",
             self.codes.join(" / "),
             self.title,
-            self.graded
+            self.graded,
+            self.link.url
         )
     }
 }
@@ -527,7 +537,7 @@ impl InstructorSearch {
                 let gpa = i
                     .gpa
                     .map_or_else(|| "no GPA".to_owned(), |gpa| format!("GPA {gpa:.2}"));
-                format!("{}: {gpa}, {} graded", i.name, i.graded)
+                format!("{}: {gpa}, {} graded. {}", i.name, i.graded, i.link.url)
             })
             .collect();
         format!(
@@ -749,7 +759,7 @@ impl SubjectList {
         let lines: Vec<String> = self
             .subjects
             .iter()
-            .map(|s| format!("{} ({})", s.abbreviation, s.name))
+            .map(|s| format!("{} ({}): {}", s.abbreviation, s.name, s.link.url))
             .collect();
         match &self.query {
             Some(query) => format!(
@@ -837,13 +847,18 @@ impl Comparison {
                     .grades
                     .as_ref()
                     .map_or_else(|| "no A to F grades".to_owned(), Grades::describe);
-                format!("{} ({}): {grades}", c.codes.join(" / "), c.title)
+                format!(
+                    "{} ({}): {grades}. {}",
+                    c.codes.join(" / "),
+                    c.title,
+                    c.link.url
+                )
             })
             .collect();
         let link = self
             .compare_url
             .as_ref()
-            .map_or_default(|url| format!("\n{url}"));
+            .map_or_default(|url| format!("\nSide by side: {url}"));
         format!("{}{link}", lines.join("\n"))
     }
 }
