@@ -147,7 +147,7 @@ To add a table or change one in `api.sqlite`, add the next numbered file to `mig
 
 ### SQL
 
-Queries go through [sqlx](https://github.com/launchbadge/sqlx). A static query uses its macros, `query!`, `query_as!` and `query_scalar!`, which check it against the schema when it's compiled; SQL that depends on a request, such as a List's filters and order, is built with `QueryBuilder` from fixed strings, with every value from the request bound as a parameter. The macros read the offline cache in `.sqlx/`, so building needs no database. When you add or change a query, make a dev database with both of the server's schemas, `api.sqlite`'s migrations and the course-db fixture's tables, and rewrite the cache from it:
+Every query follows the [SQL style guide](docs/sql-style.md), which CI checks with sqlfluff. Queries go through [sqlx](https://github.com/launchbadge/sqlx). A static query uses its macros, which check it against the schema when it's compiled: `query_file!`, `query_file_as!` and `query_file_scalar!` for a query in a `.sql` file, and `query!`, `query_as!` and `query_scalar!` for one short enough to stay on one line; SQL that depends on a request, such as a List's filters and order, is built with `QueryBuilder` from fixed strings, with every value from the request bound as a parameter. The macros read the offline cache in `.sqlx/`, so building needs no database. When you add or change a query, make a dev database with both of the server's schemas, `api.sqlite`'s migrations and the course-db fixture's tables, and rewrite the cache from it:
 
 ```sh
 cargo xtask prepare

@@ -1,0 +1,50 @@
+# sqlfluff's settings for the server's .sql files; docs/sql-style.md is the
+# guide they check. CI runs `sqlfluff lint` from v2/.
+[sqlfluff]
+dialect = sqlite
+max_line_length = 100
+# structure.column_order would reorder every query's columns for no reader's
+# benefit. structure.using bans USING, which says "the same column" more
+# plainly than ON for the tables that share course_id and similar keys.
+exclude_rules = structure.column_order, structure.using
+
+[sqlfluff:indentation]
+tab_space_size = 2
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = upper
+
+[sqlfluff:rules:capitalisation.functions]
+extended_capitalisation_policy = upper
+
+[sqlfluff:rules:capitalisation.literals]
+capitalisation_policy = upper
+
+[sqlfluff:rules:capitalisation.types]
+extended_capitalisation_policy = upper
+
+[sqlfluff:rules:capitalisation.identifiers]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:aliasing.table]
+aliasing_policy = explicit
+
+[sqlfluff:rules:aliasing.column]
+aliasing_policy = explicit
+
+[sqlfluff:rules:aliasing.length]
+min_alias_length = 3
+
+[sqlfluff:rules:ambiguous.join]
+fully_qualify_join_types = inner
+
+[sqlfluff:rules:ambiguous.column_references]
+group_by_and_order_by_style = consistent
+
+[sqlfluff:rules:structure.subquery]
+forbid_subquery_in = both
+
+# sqlx's type overrides, such as "course_id!: String", are quoted column
+# aliases with characters a plain name can't have.
+[sqlfluff:rules:references.special_chars]
+quoted_identifiers_policy = none

@@ -364,3 +364,17 @@ a new entry, not an edit.
   dates are one constant each in `v2/src/v1.rs`. Turning v1 off is a
   separate step. Sources: [RFC 9745](https://www.rfc-editor.org/rfc/rfc9745),
   [RFC 8594](https://www.rfc-editor.org/rfc/rfc8594). #197.
+- **One SQL style, linted with sqlfluff** (owner, 2026-12-11). Layout
+  follows Mozilla's SQL style guide (clause keywords at the left margin,
+  contents indented under them, upper-case keywords and functions, explicit
+  `AS` and join types, CTEs over subqueries); naming follows
+  sqlstyle.guide. sqlstyle.guide's river alignment was rejected: no linter
+  can check it and renaming one keyword re-indents the whole query. Static
+  queries live in `.sql` files read with `query_file!`; sqlfluff 4.5.0
+  (dialect `sqlite`) lints them in the v2 workflow's Rust job. The guide,
+  with the deviations SQLite, FTS5 and sqlx need, is
+  [v2/docs/sql-style.md](../v2/docs/sql-style.md). Sources:
+  [Mozilla's SQL style guide](https://docs.telemetry.mozilla.org/concepts/sql_style),
+  [sqlstyle.guide](https://www.sqlstyle.guide),
+  [sqlfluff's rules](https://docs.sqlfluff.com/en/stable/reference/rules.html).
+  #265.

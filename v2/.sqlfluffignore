@@ -1,0 +1,5 @@
+# Merged migrations are never edited, so they keep the style they merged with.
+migrations/
+# A generated slice of a course-db build (make-course-db.py), not SQL we write.
+tests/fixtures/
+target/

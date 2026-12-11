@@ -42,6 +42,9 @@ There are two: local and production. No staging.
 ## Language rules
 - rust: `.claude/rules/rust.md` (loads when you touch those files)
 - proto: `.claude/rules/proto.md` (loads when you touch those files)
+- sql: `.claude/rules/sql.md` and the SQL style guide,
+  [v2/docs/sql-style.md](v2/docs/sql-style.md): every query follows it and
+  CI lints `.sql` files with sqlfluff (owner, 2026-12-11)
 
 ## Tracking work
 - GitHub issues on `Madgrades/api.madgrades.com` are the only tracker: bugs, tasks,
