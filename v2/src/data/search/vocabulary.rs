@@ -3,8 +3,16 @@
 //! word without comparing it to every word: a Levenshtein automaton walks
 //! the map and visits only the prefixes that can still end within the
 //! distance, as Meilisearch and tantivy look up typos.
+//!
+//! The automaton comes from `levenshtein_automata`'s parametric builder, as
+//! tantivy's does: the builder is made once, and each word's automaton is
+//! then a few microseconds, where `fst`'s own took about half a millisecond
+//! for an eight-letter word at two typos, on every search.
 
-use fst::{IntoStreamer as _, Map, Streamer as _, automaton::Levenshtein};
+use std::sync::LazyLock;
+
+use fst::{Automaton, IntoStreamer as _, Map, Streamer as _};
+use levenshtein_automata::{DFA, Distance, LevenshteinAutomatonBuilder, SINK_STATE};
 
 /// The fewest letters a word has for its typos to be matched. Shorter words
 /// are mostly abbreviations ("cs", "ece"), whose one-letter variants are
@@ -18,6 +26,38 @@ pub const TWO_TYPO_LETTERS: usize = 6;
 /// The most typo matches a word expands to, the most common first, so a
 /// query's FTS5 terms stay few.
 pub const MAX_TYPO_MATCHES: usize = 4;
+
+/// The most Levenshtein edits [`Vocabulary::near`] walks the map within.
+const MAX_EDITS: u8 = 2;
+
+/// Builds each word's automaton; making it is the slow part, so it's made
+/// once. Without transpositions, so it finds what a Levenshtein automaton
+/// does, and [`typos_apart`] decides.
+static AUTOMATA: LazyLock<LevenshteinAutomatonBuilder> =
+    LazyLock::new(|| LevenshteinAutomatonBuilder::new(MAX_EDITS, false));
+
+/// A word's Levenshtein automaton as an [`fst::Automaton`], to walk a map.
+struct Within(DFA);
+
+impl Automaton for Within {
+    type State = u32;
+
+    fn start(&self) -> u32 {
+        self.0.initial_state()
+    }
+
+    fn is_match(&self, state: &u32) -> bool {
+        matches!(self.0.distance(*state), Distance::Exact(_))
+    }
+
+    fn can_match(&self, state: &u32) -> bool {
+        *state != SINK_STATE
+    }
+
+    fn accept(&self, state: &u32, byte: u8) -> u32 {
+        self.0.transition(*state, byte)
+    }
+}
 
 /// An indexed word near a query's word.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,8 +104,7 @@ impl Vocabulary {
     /// [`TWO_TYPO_LETTERS`] or more, two, fewest typos first: words two
     /// typos away only when none is one away. The most common come first,
     /// at most [`MAX_TYPO_MATCHES`]. Numbers and words under
-    /// [`MIN_TYPO_LETTERS`] letters have none, nor does a word too long for
-    /// the automaton.
+    /// [`MIN_TYPO_LETTERS`] letters have none.
     pub fn near(&self, word: &str) -> Vec<Near> {
         let letters = word.chars().count();
         if letters < MIN_TYPO_LETTERS || word.chars().all(char::is_numeric) {
@@ -74,9 +113,7 @@ impl Vocabulary {
         let max = if letters >= TWO_TYPO_LETTERS { 2 } else { 1 };
         // Two swapped letters are two Levenshtein edits, so the automaton
         // allows 2 and the exact distance decides.
-        let Ok(automaton) = Levenshtein::new(word, 2) else {
-            return Vec::new();
-        };
+        let automaton = Within(AUTOMATA.build_dfa(word));
         let mut found = Vec::new();
         let mut stream = self.0.search(automaton).into_stream();
         while let Some((candidate, rows)) = stream.next() {

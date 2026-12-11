@@ -230,6 +230,26 @@ a new entry, not an edit.
   of one-letter typos of the site's examples found their course first and
   83.9% in the top 3 before; 99.2% and 99.8% after. #212.
 
+- **Search statements run in parallel and SQLite keeps no memory
+  statistics** (2026-12-11). A course search's counts and pages, and a
+  page's course details, run at once on the pool's connections. SQLite is
+  built with `SQLITE_DEFAULT_MEMSTATUS=0` (`v2/.cargo/config.toml`): with
+  statistics on, every allocation takes a global mutex, so two statements
+  on different connections took 3 to 4 times as long as one alone. Typo
+  automata come from `levenshtein_automata`'s parametric builder, made
+  once, as tantivy does, instead of `fst`'s `Levenshtein`, which built a
+  DFA per word (0.5 ms for "calculus"); it is built without
+  transpositions, so it finds what `fst`'s did. Searches join matches to
+  `course_grades` by rowid when a release numbers both tables alike,
+  checked when it opens. ShowSearchPage on the 2026-12-11 release:
+  calculus 4.05 to 1.9 ms, comp sci 300 13.35 to 8.1 ms, intro 6.66 to
+  3.9 ms. Considered: ranking matches in memory from FTS5's rowids and
+  scores (no faster: sqlx hands each of thousands of rows across a
+  channel), and a per-connection temporary table of ranks (40% faster
+  ranking, but a build per connection). Sources:
+  [SQLite compile options](https://www.sqlite.org/compile.html#default_memstatus),
+  [levenshtein_automata](https://docs.rs/levenshtein_automata). #255.
+
 - **Explore and search pages get page methods** (2026-12-08). The explore
   table was already one List call on the totals (about 4 ms), but the page
   also read the whole subject list for codes and chip names, the term list

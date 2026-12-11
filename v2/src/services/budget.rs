@@ -31,7 +31,7 @@ use crate::{
         GetInstructorRequest, GetSubjectRequest, GetTermRequest, ListCourseOfferingsRequest,
         ListCoursesRequest, ListInstructorsRequest, ListSubjectsRequest, ListTermsRequest,
         ResolveCourseListingRequest, SearchCoursesRequest, SearchInstructorsRequest,
-        SearchSubjectsRequest, ShowExplorePageRequest, ShowSearchPageRequest,
+        SearchSubjectsRequest, ShowExplorePageRequest, ShowSearchPageRequest, SuggestRequest,
         course_service_client::CourseServiceClient,
         explore_page_service_client::ExplorePageServiceClient,
         instructor_service_client::InstructorServiceClient,
@@ -176,6 +176,7 @@ enum Rpc {
     ListTerms(ListTermsRequest),
     ShowExplorePage(ShowExplorePageRequest),
     ShowSearchPage(ShowSearchPageRequest),
+    Suggest(SuggestRequest),
 }
 
 impl Rpc {
@@ -268,6 +269,11 @@ impl Rpc {
             Self::ShowSearchPage(m) => c
                 .search_pages
                 .show_search_page(server.site_request(m.clone()))
+                .await
+                .err(),
+            Self::Suggest(m) => c
+                .search_pages
+                .suggest(server.site_request(m.clone()))
                 .await
                 .err(),
         };

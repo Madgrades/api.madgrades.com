@@ -4,7 +4,19 @@
 use super::{BUDGET_MS, Call, LIST_COURSES_MS, Rpc, SEARCH_COURSES_MS, call};
 use crate::proto::madgrades::v2::{
     ExploreEntity, ExploreSort, SearchPageSort, ShowExplorePageRequest, ShowSearchPageRequest,
+    SuggestRequest,
 };
+
+/// What people search for most: a title word, a course's code, a subject's
+/// abbreviation and an instructor's name. Each search page makes these calls
+/// with nothing cached.
+const TYPICAL_SEARCHES: [&str; 4] = ["calculus", "comp sci 300", "psych", "hobbes"];
+
+/// The budget of a typical search's page and suggestions, about 1.5 times
+/// the slowest's time on a runner: "comp sci 300", which ranks the 2,800
+/// courses that match some of its words with BM25 to fill the page after
+/// the one course that matches all of them. The others take 2 to 4 ms.
+const TYPICAL_SEARCH_MS: f64 = 15.0;
 
 /// Each explore view, its name, and its last pages on 2026-12-08's release
 /// with the default minimums and without them.
@@ -21,6 +33,7 @@ const VIEWS: [(ExploreEntity, &str, i32, i32); 3] = [
 pub(super) fn calls(subject: &str, instructor: &str) -> Vec<Call> {
     let mut calls = explore_calls(subject, instructor);
     calls.extend(search_calls(subject, instructor));
+    calls.extend(typical_calls());
     calls
 }
 
@@ -152,4 +165,30 @@ fn search_calls(subject: &str, instructor: &str) -> Vec<Call> {
             },
         ),
     ]
+}
+
+fn typical_calls() -> Vec<Call> {
+    TYPICAL_SEARCHES
+        .into_iter()
+        .flat_map(|query| {
+            [
+                call(
+                    &format!("ShowSearchPage {query:?}"),
+                    TYPICAL_SEARCH_MS,
+                    Rpc::ShowSearchPage(ShowSearchPageRequest {
+                        query: query.to_owned(),
+                        ..ShowSearchPageRequest::default()
+                    }),
+                ),
+                call(
+                    &format!("Suggest {query:?}"),
+                    TYPICAL_SEARCH_MS,
+                    Rpc::Suggest(SuggestRequest {
+                        query: query.to_owned(),
+                        limit: 0,
+                    }),
+                ),
+            ]
+        })
+        .collect()
 }

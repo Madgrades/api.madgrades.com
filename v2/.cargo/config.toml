@@ -1,7 +1,10 @@
 [env]
 # libsqlite3-sys's bundled SQLite leaves out SQL's math functions, which
-# search ranks with (`ln`), unless they're compiled in.
-LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_MATH_FUNCTIONS"
+# search ranks with (`ln`), unless they're compiled in. Without memory
+# statistics, which the server never reads, SQLite takes no global lock on
+# every allocation, so statements on different connections run in parallel
+# instead of waiting on each other.
+LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_DEFAULT_MEMSTATUS=0"
 
 [alias]
 xtask = "run --package xtask --"

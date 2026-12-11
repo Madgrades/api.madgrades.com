@@ -741,3 +741,30 @@ async fn has_sqls_math_functions() {
         .unwrap();
     assert!((e - 1.0).abs() < 1e-9);
 }
+
+#[gtest]
+#[tokio::test]
+async fn joins_a_releases_matches_by_rowid() {
+    // course-db builds `course_search` and `course_grades` in the same
+    // order, so searches skip reading each match's course ID to rank it.
+    let db = crate::data::testing::database().await;
+    expect_that!(db.search_rowids().await, ok(eq(&true)));
+}
+
+#[test]
+fn joins_by_course_id_when_rowids_differ() {
+    // These tests' databases number `course_grades` in another order, so
+    // they search the way any release can, and find the same.
+    let search = Input::default()
+        .offerings(&[
+            "1222,600,221,1,Calculus,600-221,",
+            "1222,600,222,1,Calculus 2,600-222,",
+        ])
+        .search();
+    let joins_by_rowid = search.runtime.block_on(search.db.search_rowids());
+    assert!(!joins_by_rowid.unwrap());
+    assert_eq!(
+        search.course_titles("calculus 2"),
+        ["Calculus 2", "Calculus"]
+    );
+}
