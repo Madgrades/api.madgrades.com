@@ -1,0 +1,40 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT DISTINCT s.subject_code AS \"subject_code!\",\n               coalesce(s.abbreviation, '') AS \"abbreviation!: String\",\n               coalesce(s.name, '') AS \"name!: String\" FROM courses c\n               JOIN course_listings l ON l.course_id = c.course_id\n               JOIN subjects s ON s.subject_code = l.subject_code\n               WHERE c.course_number = ? ORDER BY s.subject_code",
+  "describe": {
+    "columns": [
+      {
+        "name": "subject_code!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subjects",
+            "name": "subject_code"
+          }
+        }
+      },
+      {
+        "name": "abbreviation!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "name!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "0f3a062934aba3ff8f215d352e4f83a07f9d0b3522b2cf8e5d7fb2d406315823"
+}

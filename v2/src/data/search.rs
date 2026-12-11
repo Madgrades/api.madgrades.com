@@ -26,6 +26,7 @@
 //! same SQL as its FTS5 query, so a filter narrows every match and not a page
 //! of them ([`courses`]).
 
+mod exact;
 mod tiers;
 mod vocabulary;
 
@@ -37,6 +38,7 @@ use std::{
 use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 use tokio::task::spawn_blocking;
 
+pub use self::exact::SubjectNumber;
 use self::{tiers::Match, vocabulary::Vocabulary};
 use super::{
     Database, Error, Result,

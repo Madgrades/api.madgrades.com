@@ -117,6 +117,16 @@ impl ListRequest {
         self
     }
 
+    /// The request, restricted to items whose `field` is `value`.
+    pub(crate) fn equal_to(mut self, field: &str, value: &str) -> Self {
+        self.filter.push(Restriction {
+            field: field.to_owned(),
+            op: Op::Equals,
+            values: vec![value.to_owned()],
+        });
+        self
+    }
+
     /// The request, restricted to items whose `field` is at least `value`;
     /// for 0, unchanged.
     pub(crate) fn at_least(mut self, field: &str, value: u32) -> Self {

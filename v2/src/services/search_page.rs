@@ -54,6 +54,11 @@ const SUGGEST_ENTITY_LIMIT: usize = 3;
 /// How many matching instructors `ShowSearchPage` returns.
 const MATCHING_INSTRUCTORS_LIMIT: usize = 5;
 
+/// The most courses a subject and course number query names. One is usual;
+/// a subject named by the start of several abbreviations ("bio") can name a
+/// course in each.
+const EXACT_MATCHES_LIMIT: usize = 10;
+
 /// `SearchPageService`, which reads the current course data.
 pub(super) struct SearchPageService {
     pub(super) state: AppState,
@@ -206,17 +211,66 @@ async fn suggest_courses(
     query: &search::Query,
     limit: usize,
 ) -> Result<Vec<SearchPageCourse>, Status> {
-    let list = ListRequest::built(0, limit, "")?;
-    let found = courses::search(db, &CourseSearchRequest::from_query(query.clone(), list)).await?;
+    let mut exact = exact_matches(
+        db,
+        query,
+        ListRequest::built(0, limit, "graded desc")?,
+        WhenOffered::default(),
+    )
+    .await?;
+    exact.truncate(limit);
+    let others = if exact.len() < limit {
+        let list = ListRequest::built(0, limit - exact.len(), "")?;
+        let request = CourseSearchRequest::from_query(query.clone(), list);
+        courses::search_when(db, &request, WhenOffered::default(), &ids(&exact))
+            .await?
+            .page
+            .items
+    } else {
+        Vec::new()
+    };
     let (abbreviations, summaries) = tokio::try_join!(
-        page_filters::abbreviations(db, found.items.iter()),
-        page_filters::summaries(db, found.items.iter()),
+        page_filters::abbreviations(db, exact.iter().chain(&others)),
+        page_filters::summaries(db, exact.iter().chain(&others)),
     )?;
-    found
-        .items
+    let exact = exact
         .iter()
-        .map(|c| card(c, &abbreviations, &summaries, None))
-        .collect()
+        .map(|c| exact_card(c, &abbreviations, &summaries));
+    let others = others
+        .iter()
+        .map(|c| card(c, &abbreviations, &summaries, None));
+    exact.chain(others).collect()
+}
+
+/// The courses `query` names when it's a subject and a course number, as
+/// [`search::SubjectNumber`] reads it, that `list`'s filters and `when`
+/// keep, in `list`'s order.
+async fn exact_matches(
+    db: &Database,
+    query: &search::Query,
+    list: ListRequest,
+    when: WhenOffered,
+) -> Result<Vec<Course>, Status> {
+    let Some(subject_number) = search::SubjectNumber::of(query) else {
+        return Ok(Vec::new());
+    };
+    let subjects: Vec<String> = subject_number
+        .subjects(db)
+        .await?
+        .iter()
+        .map(|code| names::subject(code))
+        .collect();
+    if subjects.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list = list
+        .equal_to("number", subject_number.number())
+        .any_of("subjects", &subjects);
+    Ok(courses::list_when(db, &list, when).await?.items)
+}
+
+fn ids(courses: &[Course]) -> Vec<String> {
+    courses.iter().map(|c| c.id.clone()).collect()
 }
 
 async fn suggest_subjects(db: &Database, query: &search::Query) -> Result<Vec<Subject>, Status> {
@@ -276,6 +330,7 @@ async fn show_unfiltered(
     let total = found.total_size.unwrap_or_default();
     build_response(
         db,
+        Vec::new(),
         found.items,
         total,
         picked,
@@ -299,15 +354,22 @@ async fn show_query(
         .any_of("subjects", &picked.subject_names)
         .any_of("instructors", &picked.instructor_names());
     let search_req = CourseSearchRequest::from_query(parsed_query.clone(), list);
+    // The exact matches are read first, so the other matches leave them out
+    // on every page, and shown on the first.
+    let exact_list = ListRequest::built(0, EXACT_MATCHES_LIMIT, "graded desc")?
+        .any_of("subjects", &picked.subject_names)
+        .any_of("instructors", &picked.instructor_names());
+    let exact = exact_matches(db, &parsed_query, exact_list, page.when).await?;
+    let exact_ids = ids(&exact);
+    let exact = if page.offset == 0 { exact } else { Vec::new() };
     let (text_result, corrected, matching_ids) = tokio::try_join!(
-        courses::search_when(db, &search_req, page.when, &[]),
+        courses::search_when(db, &search_req, page.when, &exact_ids),
         search::corrected_course_query(db, &search_req),
         search::instructors(db, &parsed_query, MATCHING_INSTRUCTORS_LIMIT),
     )?;
 
-    let top_id = picked
-        .instructor_ids
-        .is_empty()
+    // A subject and number names its course, not an instructor's.
+    let top_id = (picked.instructor_ids.is_empty() && exact_ids.is_empty())
         .then(|| matching_ids.first().map(String::as_str))
         .flatten();
     let (matching_instructors, taught) =
@@ -326,6 +388,7 @@ async fn show_query(
         let total = text_result.page.total_size.unwrap_or_default();
         return build_response(
             db,
+            exact,
             text_result.page.items,
             total,
             picked,
@@ -357,6 +420,7 @@ async fn show_query(
 
     build_response(
         db,
+        Vec::new(),
         items,
         total,
         picked,
@@ -514,6 +578,7 @@ async fn batch_taught_slice(
 )]
 async fn build_response(
     db: &Database,
+    exact: Vec<Course>,
     items: Vec<Course>,
     total: i64,
     picked: Picked,
@@ -523,7 +588,7 @@ async fn build_response(
     top_instructor: Option<&SearchPageInstructor>,
     taught_map: &HashMap<String, (i64, i64)>,
 ) -> Result<ShowSearchPageResponse, Status> {
-    let shown = || items.iter().chain(compared.as_ref());
+    let shown = || exact.iter().chain(&items).chain(compared.as_ref());
     let (abbreviations, summaries) = tokio::try_join!(
         page_filters::abbreviations(db, shown()),
         page_filters::summaries(db, shown()),
@@ -555,6 +620,10 @@ async fn build_response(
             .transpose()?,
         corrected_query: corrected.unwrap_or_default(),
         matching_instructors,
+        exact_matches: exact
+            .iter()
+            .map(|c| exact_card(c, &abbreviations, &summaries))
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -621,5 +690,18 @@ fn card(
         recent_terms: summary.recent_terms,
         recent_graded_per_year: summary.recent_graded_per_year,
         matched_instructor,
+        exact_match: false,
+    })
+}
+
+/// A course's card, as an exact match.
+fn exact_card(
+    course: &courses::Course,
+    abbreviations: &HashMap<String, String>,
+    summaries: &HashMap<String, CourseSummary>,
+) -> Result<SearchPageCourse, Status> {
+    Ok(SearchPageCourse {
+        exact_match: true,
+        ..card(course, abbreviations, summaries, None)?
     })
 }
