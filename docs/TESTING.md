@@ -27,9 +27,12 @@ times slower than a dev machine. `services::budget` calls every method over
 gRPC against a real course-db release, at the worst inputs the release has
 (the course with the most offerings and grade reports, the offering with the
 most sections, the instructor with the most teachings, the largest subject,
-each explore order and filter, broad searches), and fails when a call's
-median of 7 uncached runs is over its budget. It prints each call's median,
-slowest run and budget.
+each explore order and filter, broad searches), and fails when the fastest
+of a call's 9 uncached runs is over its budget. It prints each call's
+fastest, median and slowest run and its budget. The fastest run, not the
+median, is checked because a shared runner only adds time: the median of
+"comp sci 300" swung from 10 to 33 ms across runs of one commit
+(2026-12-11), while a real slowdown moves every run.
 
 The fixture is too small to time, so the test is ignored unless asked for.
 CI's Budget job downloads the latest release, caches it by tag, and runs it in

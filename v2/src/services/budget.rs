@@ -4,7 +4,7 @@
 //! the release that `MADGRADES_BUDGET_DB` names, calls each method over gRPC
 //! at the worst inputs the release has (the course with the most offerings,
 //! the instructor with the most teachings, the largest subject, ...), and
-//! fails if a method's median time is over its budget. It's ignored unless
+//! fails if a method's fastest time is over its budget. It's ignored unless
 //! asked for, and CI's Budget job runs it in a release build; docs/TESTING.md
 //! has how to run it and what the budgets mean.
 //!
@@ -57,8 +57,11 @@ const LIST_INSTRUCTORS_MS: f64 = 35.0;
 /// Course search ranks every match with BM25 before it pages (#182).
 const SEARCH_COURSES_MS: f64 = 40.0;
 
-/// How many times each call is timed; its median is checked.
-const RUNS: usize = 7;
+/// How many times each call is timed; its fastest run is checked. A shared
+/// runner only ever adds time (another job, a throttled core), so the fastest
+/// of several runs is the call's own cost; the median of 7 swung from 10 to
+/// 33 ms between runs of one commit and failed changes that were fine.
+const RUNS: usize = 9;
 
 /// The worst inputs in the release, found by what makes each method read the
 /// most.
@@ -613,8 +616,8 @@ async fn every_method_is_within_its_budget() {
     let mut over = Vec::new();
     let mut flip = 0;
     println!(
-        "{:<72} {:>9} {:>9} {:>9}",
-        "method", "median", "max", "budget"
+        "{:<72} {:>9} {:>9} {:>9} {:>9}",
+        "method", "fastest", "median", "max", "budget"
     );
     for Call(name, budget_ms, rpc) in calls(&worst) {
         let mut times = Vec::with_capacity(RUNS);
@@ -630,10 +633,12 @@ async fn every_method_is_within_its_budget() {
             }
         }
         times.sort_by(f64::total_cmp);
-        let (median, max) = (times[RUNS / 2], times[RUNS - 1]);
-        let mark = if median > budget_ms { "  OVER" } else { "" };
-        println!("{name:<72} {median:>7.2}ms {max:>7.2}ms {budget_ms:>7.0}ms{mark}");
-        if median > budget_ms {
+        let (fastest, median, max) = (times[0], times[RUNS / 2], times[RUNS - 1]);
+        let mark = if fastest > budget_ms { "  OVER" } else { "" };
+        println!(
+            "{name:<72} {fastest:>7.2}ms {median:>7.2}ms {max:>7.2}ms {budget_ms:>7.0}ms{mark}"
+        );
+        if fastest > budget_ms {
             over.push(name);
         }
     }
