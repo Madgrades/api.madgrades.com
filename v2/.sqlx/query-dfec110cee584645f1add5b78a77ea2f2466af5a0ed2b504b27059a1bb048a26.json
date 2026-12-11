@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE api_tokens\nSET last_used_at = MAX(COALESCE(last_used_at, 0), ?2)\nWHERE\n  id = ?1\n  AND created_at <= ?2\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "dfec110cee584645f1add5b78a77ea2f2466af5a0ed2b504b27059a1bb048a26"
+}

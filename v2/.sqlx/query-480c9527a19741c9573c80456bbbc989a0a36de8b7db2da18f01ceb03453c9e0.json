@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT subject_code AS \"subject_code!\"\nFROM course_listings\nWHERE course_id = ?1\nORDER BY position\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "subject_code!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_listings",
+            "name": "subject_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "480c9527a19741c9573c80456bbbc989a0a36de8b7db2da18f01ceb03453c9e0"
+}

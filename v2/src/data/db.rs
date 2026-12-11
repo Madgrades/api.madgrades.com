@@ -583,7 +583,7 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
     }
     // An older build's views could have the same columns with another
     // meaning, so their version has to be at least the one this server reads.
-    let version: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM mv_schema")
+    let version: Option<i64> = sqlx::query_scalar("SELECT MAX(version) FROM mv_schema")
         .fetch_one(&mut connection)
         .await?;
     if version.is_none_or(|version| version < MV_SCHEMA_VERSION) {
@@ -702,7 +702,7 @@ mod tests {
         assert_eq!(db.version(), testing::VERSION);
         assert_eq!(db.path(), fixture.path());
         assert!(format!("{db:?}").contains(testing::VERSION));
-        let courses = sqlx::query_scalar!(r#"SELECT count(*) AS "n!: i64" FROM courses"#)
+        let courses = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "n!: i64" FROM courses"#)
             .fetch_one(db.pool())
             .await
             .unwrap();
@@ -837,7 +837,7 @@ mod tests {
             // The dev database the macros check against has no temporary
             // tables, so this one is checked when it runs.
             let words: i64 =
-                sqlx::query_scalar("SELECT count(*) FROM temp.course_search_vocabulary")
+                sqlx::query_scalar("SELECT COUNT(*) FROM temp.course_search_vocabulary")
                     .fetch_one(&mut **connection)
                     .await
                     .unwrap();

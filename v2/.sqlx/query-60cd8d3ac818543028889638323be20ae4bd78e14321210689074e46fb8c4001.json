@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT (SELECT COUNT(*) FROM personal_accounts)\n                    + (SELECT COUNT(*) FROM tokens)\n                    + (SELECT COUNT(*) FROM api_tokens) AS \"n!: i64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "n!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "60cd8d3ac818543028889638323be20ae4bd78e14321210689074e46fb8c4001"
+}

@@ -1,0 +1,98 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n  personal.github_id,\n  personal.github_login AS \"github_login!\",\n  personal.name,\n  personal.email,\n  account.rate_burst AS \"rate_burst: NonZeroU32\",\n  account.rate_per_second AS \"rate_per_second: NonZeroU32\",\n  account.created_at\nFROM accounts AS account\n-- This order of ON's sides has SQLite read accounts first, by the ID.\nINNER JOIN personal_accounts AS personal\n  ON personal.account_id = account.id -- noqa: ST09\nWHERE\n  account.id = ?1\n  AND personal.github_login IS NOT NULL\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "github_id",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "github_id"
+          }
+        }
+      },
+      {
+        "name": "github_login!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "github_login"
+          }
+        }
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "email",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_accounts",
+            "name": "email"
+          }
+        }
+      },
+      {
+        "name": "rate_burst: NonZeroU32",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "rate_burst"
+          }
+        }
+      },
+      {
+        "name": "rate_per_second: NonZeroU32",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "rate_per_second"
+          }
+        }
+      },
+      {
+        "name": "created_at",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "accounts",
+            "name": "created_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "08ab9363050566101420bb0eecf28454ae8dc3d9aa719e3497ec45ff8351d2a1"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO accounts (id, kind, rate_burst, rate_per_second, created_at, updated_at)\nVALUES (?1, 'personal', ?2, ?3, ?4, ?5)\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "eb23ca7e3d1ec0018b983e5be3ccc1bac546562e406190e0add0feccbfab7c87"
+}

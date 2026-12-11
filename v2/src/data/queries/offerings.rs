@@ -140,31 +140,36 @@ struct Row {
     title: String,
 }
 
-const SELECT: &str = "SELECT co.course_offering_id AS id, co.course_id AS course_id, \
-    co.term_code AS term_code, co.course_number AS number, \
-    coalesce(CASE WHEN co.title = c.title THEN c.full_title END, co.title, '') AS title \
-    FROM course_offerings co JOIN courses c USING (course_id)";
+const SELECT: &str = "SELECT course_offering.course_offering_id AS id, \
+    course_offering.course_id AS course_id, course_offering.term_code AS term_code, \
+    course_offering.course_number AS number, \
+    COALESCE(CASE WHEN course_offering.title = course.title THEN course.full_title END, \
+    course_offering.title, '') AS title \
+    FROM course_offerings AS course_offering INNER JOIN courses AS course USING (course_id)";
 
-const ORDER: &[(&str, &str)] = &[("term", "co.term_code"), ("name", "co.course_offering_id")];
+const ORDER: &[(&str, &str)] = &[
+    ("term", "course_offering.term_code"),
+    ("name", "course_offering.course_offering_id"),
+];
 
 const FILTERS: &[FilterField] = &[
     FilterField {
         name: "term",
         op: Op::Equals,
-        condition: "co.term_code = ?",
+        condition: "course_offering.term_code = ?",
         parse: term,
     },
     FilterField {
         name: "number",
         op: Op::Equals,
-        condition: "co.course_number = ?",
+        condition: "course_offering.course_number = ?",
         parse: text,
     },
     FilterField {
         name: "subjects",
         op: Op::Has,
         condition: concat!(
-            "co.course_offering_id IN (SELECT course_offering_id FROM offerings \
+            "course_offering.course_offering_id IN (SELECT course_offering_id FROM offerings \
              WHERE term_code IN (",
             term_codes!(),
             ") AND subject_code = ?)"
@@ -177,9 +182,9 @@ const FILTERS: &[FilterField] = &[
 /// session, which are the same across the offering's listings.
 type SectionKey = (String, String, String, String);
 
-// The queries below join a course-data table `x` to the listings `o` of the
-// offerings in `?1`, an [`ids_json`] array, by their term, subject, number and
-// offer, and key sections by `coalesce`d number, component and session. Each
+// The queries below join a course-data table to the listings (`offering`) of
+// the offerings in `?1`, an [`ids_json`] array, by their term, subject, number
+// and offer, and key sections by `coalesce`d number, component and session. Each
 // reads its table once for every offering, since a statement per offering
 // made a page of 100 cost about 500 statements.
 
@@ -188,17 +193,11 @@ type SectionKey = (String, String, String, String);
 async fn with_details(db: &Database, rows: Vec<Row>) -> Result<Vec<Offering>> {
     let ids = ids_json(rows.iter().map(|row| row.id.as_str()));
     let mut subjects = grouped(
-        sqlx::query!(
-            r#"SELECT o.course_offering_id AS "offering!", s.subject_code AS "subject_code!"
-               FROM offerings o JOIN subjects s USING (subject_code)
-               WHERE o.course_offering_id IN (SELECT value FROM json_each(?1))
-               ORDER BY o.course_offering_id, s.abbreviation"#,
-            ids
-        )
-        .fetch_all(db.pool())
-        .await?
-        .into_iter()
-        .map(|row| (row.offering, row.subject_code)),
+        sqlx::query_file!("src/data/queries/offerings/subjects.sql", ids)
+            .fetch_all(db.pool())
+            .await?
+            .into_iter()
+            .map(|row| (row.offering, row.subject_code)),
     );
     let mut legacy_ids = legacy_ids_of(db, Kind::CourseOffering, &ids).await?;
     let mut sections = sections(db, &ids).await?;
@@ -221,21 +220,9 @@ async fn with_details(db: &Database, rows: Vec<Row>) -> Result<Vec<Offering>> {
 /// offering, merged across each one's listings, with their meetings and
 /// instructors.
 async fn sections(db: &Database, ids: &str) -> Result<HashMap<String, Vec<Section>>> {
-    let rows = sqlx::query!(
-        r#"SELECT o.course_offering_id AS "offering!: String",
-               coalesce(x.section, '') AS "number!: String",
-               coalesce(x.component, '') AS "component!: String",
-               coalesce(x.session, '') AS "session!: String",
-               max(x.combined_enrollment) AS "enrollment?: i64"
-           FROM offerings o JOIN sections x ON x.term_code = o.term_code
-               AND x.subject_code = o.subject_code AND x.course_number = o.course_number
-               AND x.offer IS o.offer
-           WHERE o.course_offering_id IN (SELECT value FROM json_each(?1))
-           GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4"#,
-        ids
-    )
-    .fetch_all(db.pool())
-    .await?;
+    let rows = sqlx::query_file!("src/data/queries/offerings/sections.sql", ids)
+        .fetch_all(db.pool())
+        .await?;
     let mut keys: Vec<SectionKey> = Vec::with_capacity(rows.len());
     let mut sections: Vec<Section> = Vec::with_capacity(rows.len());
     for row in rows {
@@ -263,21 +250,9 @@ async fn sections(db: &Database, ids: &str) -> Result<HashMap<String, Vec<Sectio
         }
     }
 
-    let teachings = sqlx::query!(
-        r#"SELECT DISTINCT o.course_offering_id AS "offering!: String",
-               coalesce(x.section, '') AS "number!: String",
-               coalesce(x.component, '') AS "component!: String",
-               coalesce(x.session, '') AS "session!: String",
-               x.instructor_id AS "instructor_id!"
-           FROM offerings o JOIN teachings x ON x.term_code = o.term_code
-               AND x.subject_code = o.subject_code AND x.course_number = o.course_number
-               AND x.offer IS o.offer
-           WHERE o.course_offering_id IN (SELECT value FROM json_each(?1))
-           ORDER BY 1, 2, 3, 4, 5"#,
-        ids
-    )
-    .fetch_all(db.pool())
-    .await?;
+    let teachings = sqlx::query_file!("src/data/queries/offerings/teachings.sql", ids)
+        .fetch_all(db.pool())
+        .await?;
     for row in teachings {
         let key = (row.offering, row.number, row.component, row.session);
         if let Some(&i) = index.get(&key) {
@@ -295,24 +270,9 @@ async fn sections(db: &Database, ids: &str) -> Result<HashMap<String, Vec<Sectio
 /// The meetings of the sections of the offerings in `ids`, an [`ids_json`]
 /// array, by section.
 async fn meetings(db: &Database, ids: &str) -> Result<Vec<(SectionKey, Meeting)>> {
-    let rows = sqlx::query!(
-        r#"SELECT DISTINCT o.course_offering_id AS "offering!: String",
-               coalesce(x.section, '') AS "number!: String",
-               coalesce(x.component, '') AS "component!: String",
-               coalesce(x.session, '') AS "session!: String",
-               x.start_time AS "start_time?: String", x.end_time AS "end_time?: String",
-               x.mon AS "mon?: i64", x.tue AS "tue?: i64", x.wed AS "wed?: i64",
-               x.thu AS "thu?: i64", x.fri AS "fri?: i64", x.sat AS "sat?: i64",
-               x.sun AS "sun?: i64", coalesce(x.facility, '') AS "facility!: String"
-           FROM offerings o JOIN meetings x ON x.term_code = o.term_code
-               AND x.subject_code = o.subject_code AND x.course_number = o.course_number
-               AND x.offer IS o.offer
-           WHERE o.course_offering_id IN (SELECT value FROM json_each(?1))
-           ORDER BY 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14"#,
-        ids
-    )
-    .fetch_all(db.pool())
-    .await?;
+    let rows = sqlx::query_file!("src/data/queries/offerings/meetings.sql", ids)
+        .fetch_all(db.pool())
+        .await?;
     Ok(rows
         .into_iter()
         .map(|row| {
@@ -346,13 +306,10 @@ async fn meetings(db: &Database, ids: &str) -> Result<Vec<(SectionKey, Meeting)>
 pub(crate) async fn resolve(db: &Database, course: &str, id: &str) -> Result<(String, String)> {
     let course_id = courses::resolve(db, course).await?;
     let current = current_id(db, Kind::CourseOffering, id).await?;
-    let found = sqlx::query_scalar!(
-        "SELECT 1 AS x FROM course_offerings WHERE course_offering_id = ?1 AND course_id = ?2",
-        current,
-        course_id
-    )
-    .fetch_optional(db.pool())
-    .await?;
+    let found =
+        sqlx::query_file_scalar!("src/data/queries/offerings/exists.sql", current, course_id)
+            .fetch_optional(db.pool())
+            .await?;
     found
         .map(|_| (course_id, current))
         .ok_or_else(|| Error::NotFound(format!("courses/{course}/offerings/{id} doesn't exist.")))
@@ -367,19 +324,12 @@ pub(crate) async fn resolve(db: &Database, course: &str, id: &str) -> Result<(St
 pub async fn get(db: &Database, course: &str, id: &str) -> Result<Offering> {
     let (_, current) = resolve(db, course, id).await?;
     // [`SELECT`] with the macros' type overrides.
-    let row = sqlx::query_as!(
-        Row,
-        r#"SELECT co.course_offering_id AS "id!", co.course_id AS "course_id!",
-               co.term_code AS "term_code!", co.course_number AS "number!",
-               coalesce(CASE WHEN co.title = c.title THEN c.full_title END, co.title, '')
-                   AS "title!: String"
-           FROM course_offerings co JOIN courses c USING (course_id)
-           WHERE co.course_offering_id = ?1"#,
-        current
-    )
-    .fetch_optional(db.pool())
-    .await?
-    .ok_or_else(|| Error::NotFound(format!("courses/{course}/offerings/{id} doesn't exist.")))?;
+    let row = sqlx::query_file_as!(Row, "src/data/queries/offerings/get.sql", current)
+        .fetch_optional(db.pool())
+        .await?
+        .ok_or_else(|| {
+            Error::NotFound(format!("courses/{course}/offerings/{id} doesn't exist."))
+        })?;
     with_details(db, vec![row])
         .await?
         .pop()
@@ -406,10 +356,13 @@ pub async fn list(
         ORDER,
         FILTERS,
         "term desc, name",
-        "co.course_offering_id",
+        "course_offering.course_offering_id",
     )?;
     if let Some(course) = course {
-        plan = plan.and("co.course_id = ?", courses::resolve(db, course).await?);
+        plan = plan.and(
+            "course_offering.course_id = ?",
+            courses::resolve(db, course).await?,
+        );
     }
     let page = plan.page::<Row>(db, SELECT).await?;
     Ok(Page {

@@ -55,21 +55,21 @@ impl From<Row> for Subject {
 
 /// A subject's row, from its grade totals, which course-db keeps for every
 /// subject with an index per sort, so a page in any order is an index scan.
-/// Every condition reads only `g`, so SQLite skips the join to `s` until it
-/// reads the page's rows, and [`COUNT`] counts the same rows.
-const SELECT: &str = "SELECT g.subject_code AS code, \
-    coalesce(s.display_name, s.name, '') AS display_name, \
-    coalesce(s.abbreviation, '') AS abbreviation, g.graded AS graded, \
-    g.grade_reports AS grade_reports, g.gpa AS gpa \
-    FROM subject_grades g LEFT JOIN subjects s USING (subject_code)";
+/// Every condition reads only `grades`, so SQLite skips the join to `subject`
+/// until it reads the page's rows, and [`COUNT`] counts the same rows.
+const SELECT: &str = "SELECT grades.subject_code AS code, \
+    COALESCE(subject.display_name, subject.name, '') AS display_name, \
+    COALESCE(subject.abbreviation, '') AS abbreviation, grades.graded AS graded, \
+    grades.grade_reports AS grade_reports, grades.gpa AS gpa \
+    FROM subject_grades AS grades LEFT JOIN subjects AS subject USING (subject_code)";
 
 /// [`SELECT`]'s rows, to count.
-const COUNT: &str = "SELECT 1 FROM subject_grades g";
+const COUNT: &str = "SELECT 1 FROM subject_grades AS grades";
 
 const ORDER: &[(&str, &str)] = &[
-    ("name", "g.subject_code"),
-    ("gpa", "g.gpa"),
-    ("graded", "g.graded"),
+    ("name", "grades.subject_code"),
+    ("gpa", "grades.gpa"),
+    ("graded", "grades.graded"),
     AVERAGE_GRADED_ORDER,
 ];
 
@@ -77,7 +77,8 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "abbreviation",
         op: Op::Equals,
-        condition: "g.subject_code IN (SELECT subject_code FROM subjects WHERE abbreviation = ?)",
+        condition: "grades.subject_code IN \
+            (SELECT subject_code FROM subjects WHERE abbreviation = ?)",
         parse: text,
     },
     GRADED,
@@ -91,19 +92,9 @@ const FILTERS: &[FilterField] = &[
 /// Returns [`Error::NotFound`] if there's no such subject.
 pub async fn get(db: &Database, code: &str) -> Result<Subject> {
     // [`SELECT`] with the macros' type overrides.
-    let row = sqlx::query_as!(
-        Row,
-        r#"SELECT s.subject_code AS "code!",
-               coalesce(s.display_name, s.name, '') AS "display_name!: String",
-               coalesce(s.abbreviation, '') AS "abbreviation!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
-           FROM subjects s LEFT JOIN subject_grades g USING (subject_code)
-           WHERE s.subject_code = ?1"#,
-        code
-    )
-    .fetch_optional(db.pool())
-    .await?;
+    let row = sqlx::query_file_as!(Row, "src/data/queries/subjects/get.sql", code)
+        .fetch_optional(db.pool())
+        .await?;
     row.map(Subject::from)
         .ok_or_else(|| Error::NotFound(format!("subjects/{code} doesn't exist.")))
 }
@@ -135,22 +126,14 @@ pub async fn existing(db: &Database, codes: &[impl AsRef<str>]) -> Result<Vec<Su
 async fn found(db: &Database, codes: &[impl AsRef<str>]) -> Result<HashMap<String, Subject>> {
     let json = ids_json(codes.iter().map(AsRef::as_ref));
     // [`SELECT`] with the macros' type overrides.
-    Ok(sqlx::query_as!(
-        Row,
-        r#"SELECT s.subject_code AS "code!",
-               coalesce(s.display_name, s.name, '') AS "display_name!: String",
-               coalesce(s.abbreviation, '') AS "abbreviation!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64"
-           FROM subjects s LEFT JOIN subject_grades g USING (subject_code)
-           WHERE s.subject_code IN (SELECT value FROM json_each(?1))"#,
-        json
+    Ok(
+        sqlx::query_file_as!(Row, "src/data/queries/subjects/batch_get.sql", json)
+            .fetch_all(db.pool())
+            .await?
+            .into_iter()
+            .map(|row| (row.code.clone(), Subject::from(row)))
+            .collect(),
     )
-    .fetch_all(db.pool())
-    .await?
-    .into_iter()
-    .map(|row| (row.code.clone(), Subject::from(row)))
-    .collect())
 }
 
 /// Lists subjects, by code unless `request` sorts them by `name` (their
@@ -161,7 +144,7 @@ async fn found(db: &Database, codes: &[impl AsRef<str>]) -> Result<HashMap<Strin
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Subject>> {
-    let page = Plan::new(request, ORDER, FILTERS, "", "g.subject_code")?
+    let page = Plan::new(request, ORDER, FILTERS, "", "grades.subject_code")?
         .counting_from(COUNT)
         .page::<Row>(db, SELECT)
         .await?;

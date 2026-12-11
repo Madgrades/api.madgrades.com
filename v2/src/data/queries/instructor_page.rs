@@ -117,11 +117,9 @@ pub async fn read(db: &Database, id: &str) -> Result<InstructorPageRows> {
 }
 
 async fn total(db: &Database, instructor: &str) -> Result<Option<TotalRow>> {
-    Ok(sqlx::query_as!(
+    Ok(sqlx::query_file_as!(
         TotalRow,
-        "SELECT a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f, first_term_code, last_term_code FROM mv_instructor
-         WHERE instructor_id = ?1",
+        "src/data/queries/instructor_page/total.sql",
         instructor
     )
     .fetch_optional(db.pool())
@@ -129,11 +127,9 @@ async fn total(db: &Database, instructor: &str) -> Result<Option<TotalRow>> {
 }
 
 async fn terms(db: &Database, instructor: &str) -> Result<Vec<TermCounts>> {
-    let rows = sqlx::query_as!(
+    let rows = sqlx::query_file_as!(
         CountsRow,
-        "SELECT term_code, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f FROM mv_instructor_terms
-         WHERE instructor_id = ?1 ORDER BY term_code",
+        "src/data/queries/instructor_page/terms.sql",
         instructor
     )
     .fetch_all(db.pool())
@@ -142,11 +138,9 @@ async fn terms(db: &Database, instructor: &str) -> Result<Vec<TermCounts>> {
 }
 
 async fn course_rows(db: &Database, instructor: &str) -> Result<Vec<CourseRow>> {
-    Ok(sqlx::query_as!(
+    Ok(sqlx::query_file_as!(
         CourseRow,
-        "SELECT course_id, a_count AS a, ab_count AS ab, b_count AS b, bc_count AS bc, c_count AS c,
-             d_count AS d, f_count AS f, first_term_code, last_term_code
-         FROM mv_instructor_courses WHERE instructor_id = ?1 ORDER BY course_id",
+        "src/data/queries/instructor_page/courses.sql",
         instructor
     )
     .fetch_all(db.pool())

@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT LN(2.718281828459045) AS \"e!: f64\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "e!: f64",
+        "ordinal": 0,
+        "type_info": "Float",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "2123a9094ce5c0b95623a8b5fee039ad3311aa9e1ef4f8b84394d840ee0b0d85"
+}

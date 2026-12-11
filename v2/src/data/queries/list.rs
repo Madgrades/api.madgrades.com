@@ -289,34 +289,34 @@ pub(crate) fn count(value: &str) -> Option<Value> {
 }
 
 /// The `graded` filter, at least this many A to F grades in all, for a list
-/// whose query joins its resource's grade totals as `g`.
+/// whose query joins its resource's grade totals as `grades`.
 pub(crate) const GRADED: FilterField = FilterField {
     name: "graded",
     op: Op::AtLeast,
-    condition: "coalesce(g.graded, 0) >= ?",
+    condition: "COALESCE(grades.graded, 0) >= ?",
     parse: count,
 };
 
 /// The `average_graded` filter, at least this many A to F grades per grade
 /// report on average, for a list whose query joins its resource's grade
-/// totals as `g`. course-db has no average, so it's the totals' quotient:
+/// totals as `grades`. course-db has no average, so it's the totals' quotient:
 /// integer division rounds down, which for a whole-number bound keeps the
 /// same rows as the exact average, and dividing by no reports is `NULL`, so
 /// the resource counts as 0.
 pub(crate) const AVERAGE_GRADED: FilterField = FilterField {
     name: "average_graded",
     op: Op::AtLeast,
-    condition: "coalesce(g.graded / g.grade_reports, 0) >= ?",
+    condition: "COALESCE(grades.graded / grades.grade_reports, 0) >= ?",
     parse: count,
 };
 
 /// The `average_graded` order, by A to F grades per grade report on average,
-/// for a list whose query joins its resource's grade totals as `g`. Unlike
+/// for a list whose query joins its resource's grade totals as `grades`. Unlike
 /// the filter's, it's the exact quotient, so resources whose averages round
 /// down to the same number still sort apart; with no reports it's 0.
 pub(crate) const AVERAGE_GRADED_ORDER: (&str, &str) = (
     "average_graded",
-    "coalesce(g.graded * 1.0 / g.grade_reports, 0)",
+    "COALESCE(grades.graded * 1.0 / grades.grade_reports, 0)",
 );
 
 /// A filter value as text.
@@ -511,7 +511,7 @@ impl Plan {
 
     /// Counts the rows of `select` that match, as [`Plan::page`] does.
     pub async fn count(&self, db: &Database, select: &'static str) -> Result<i64> {
-        let mut count = QueryBuilder::<Sqlite>::new("SELECT count(*) FROM (");
+        let mut count = QueryBuilder::<Sqlite>::new("SELECT COUNT(*) FROM (");
         count.push(self.count_select.unwrap_or(select));
         self.push_where(&mut count);
         count.push(")");

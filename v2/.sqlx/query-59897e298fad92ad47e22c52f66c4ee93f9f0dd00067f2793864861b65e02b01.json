@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE accounts\nSET\n  created_at = MIN(created_at, ?2),\n  updated_at = ?3\nWHERE id = ?1\n",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "59897e298fad92ad47e22c52f66c4ee93f9f0dd00067f2793864861b65e02b01"
+}

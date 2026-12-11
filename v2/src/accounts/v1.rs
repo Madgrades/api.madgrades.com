@@ -368,18 +368,9 @@ async fn import_in(
                 None
             }
         };
-        let existing = sqlx::query!(
-            r#"SELECT p.account_id AS "account_id: [u8; 16]",
-                   (SELECT t.id FROM api_tokens t
-                    WHERE t.account_id = p.account_id AND t.source = 'v1') AS "v1_token: [u8; 16]",
-                   (SELECT count(*) FROM api_tokens t
-                    WHERE t.account_id = p.account_id) AS "tokens!: i64"
-               FROM personal_accounts p
-               WHERE p.github_id = ?1"#,
-            github_id
-        )
-        .fetch_optional(&mut *connection)
-        .await?;
+        let existing = sqlx::query_file!("src/accounts/v1/existing_account.sql", github_id)
+            .fetch_optional(&mut *connection)
+            .await?;
         let id = if let Some(existing) = &existing {
             summary.updated += 1;
             let id = AccountId::from_bytes(existing.account_id);
@@ -414,9 +405,8 @@ async fn insert(
     let bytes = &id.to_bytes()[..];
     let created_at = user.created_at.as_millis();
     let now = now()?;
-    sqlx::query!(
-        "INSERT INTO accounts (id, kind, rate_burst, rate_per_second, created_at, updated_at)
-         VALUES (?1, 'personal', ?2, ?3, ?4, ?5)",
+    sqlx::query_file!(
+        "src/accounts/v1/insert_account.sql",
         bytes,
         Limit::PERSONAL.burst,
         Limit::PERSONAL.per_second,
@@ -425,9 +415,8 @@ async fn insert(
     )
     .execute(&mut *connection)
     .await?;
-    sqlx::query!(
-        "INSERT INTO personal_accounts (account_id, kind, github_id, name, email)
-         VALUES (?1, 'personal', ?2, ?3, ?4)",
+    sqlx::query_file!(
+        "src/accounts/v1/insert_personal.sql",
         bytes,
         github_id,
         user.name,
@@ -444,23 +433,17 @@ async fn update(connection: &mut SqliteConnection, id: AccountId, user: &User) -
     let bytes = &id.to_bytes()[..];
     let created_at = user.created_at.as_millis();
     let now = now()?;
-    sqlx::query!(
-        "UPDATE personal_accounts SET name = ?2, email = ?3
-         WHERE account_id = ?1 AND github_login IS NULL",
+    sqlx::query_file!(
+        "src/accounts/v1/update_personal.sql",
         bytes,
         user.name,
         user.email,
     )
     .execute(&mut *connection)
     .await?;
-    sqlx::query!(
-        "UPDATE accounts SET created_at = min(created_at, ?2), updated_at = ?3 WHERE id = ?1",
-        bytes,
-        created_at,
-        now,
-    )
-    .execute(&mut *connection)
-    .await?;
+    sqlx::query_file!("src/accounts/v1/update_account.sql", bytes, created_at, now,)
+        .execute(&mut *connection)
+        .await?;
     Ok(())
 }
 
@@ -476,9 +459,8 @@ async fn insert_v1_token(
     let hash = &token::hash(token)[..];
     let hint = token::hint(token);
     let created_at = created_at.as_millis();
-    sqlx::query!(
-        "INSERT INTO api_tokens (id, account_id, name, hash, hint, source, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'v1', ?6)",
+    sqlx::query_file!(
+        "src/accounts/v1/insert_token.sql",
         id,
         account,
         IMPORTED_NAME,
@@ -506,11 +488,8 @@ async fn update_v1_token(
         let created_at = created_at.as_millis();
         // The right-hand sides all see the row as it was, so `hash = ?2`
         // compares the old hash.
-        sqlx::query!(
-            "UPDATE api_tokens
-             SET hash = ?2, hint = ?3, created_at = ?4,
-                 last_used_at = CASE WHEN hash = ?2 AND last_used_at >= ?4 THEN last_used_at END
-             WHERE id = ?1",
+        sqlx::query_file!(
+            "src/accounts/v1/update_token.sql",
             id,
             hash,
             hint,

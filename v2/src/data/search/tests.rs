@@ -735,7 +735,7 @@ fn caches_vocabularies() {
 async fn has_sqls_math_functions() {
     // Search ranks with `ln`, which SQLite has only when it's compiled in.
     let db = crate::data::testing::database().await;
-    let e = sqlx::query_scalar!(r#"SELECT ln(2.718281828459045) AS "e!: f64""#)
+    let e = sqlx::query_scalar!(r#"SELECT LN(2.718281828459045) AS "e!: f64""#)
         .fetch_one(db.pool())
         .await
         .unwrap();

@@ -60,7 +60,7 @@ async fn import(state: &AppState, tokens: &[&str; 4]) -> Summary {
 }
 
 async fn account_count(state: &AppState) -> i64 {
-    sqlx::query_scalar!(r#"SELECT count(*) AS "n!: i64" FROM accounts"#)
+    sqlx::query_scalar!(r#"SELECT COUNT(*) AS "n!: i64" FROM accounts"#)
         .fetch_one(state.accounts().db().pool())
         .await
         .unwrap()

@@ -79,20 +79,22 @@ impl From<Row> for Instructor {
 
 /// An instructor's row, from their grade totals, which course-db keeps for
 /// every instructor with an index per sort, so a page in any order is an
-/// index scan. Every condition reads only `g`, so SQLite skips the join to
-/// `i` until it reads the page's rows, and [`COUNT`] counts the same rows.
-const SELECT: &str = "SELECT g.instructor_id AS id, coalesce(i.name, '') AS display_name, \
-    g.graded AS graded, g.grade_reports AS grade_reports, \
-    g.gpa AS gpa, coalesce(i.code, '') AS code \
-    FROM instructor_grades g LEFT JOIN instructors i USING (instructor_id)";
+/// index scan. Every condition reads only `grades`, so SQLite skips the join
+/// to `instructor` until it reads the page's rows, and [`COUNT`] counts the same rows.
+const SELECT: &str = "SELECT grades.instructor_id AS id, \
+    COALESCE(instructor.name, '') AS display_name, \
+    grades.graded AS graded, grades.grade_reports AS grade_reports, \
+    grades.gpa AS gpa, COALESCE(instructor.code, '') AS code \
+    FROM instructor_grades AS grades \
+    LEFT JOIN instructors AS instructor USING (instructor_id)";
 
 /// [`SELECT`]'s rows, to count.
-const COUNT: &str = "SELECT 1 FROM instructor_grades g";
+const COUNT: &str = "SELECT 1 FROM instructor_grades AS grades";
 
 const ORDER: &[(&str, &str)] = &[
-    ("name", "g.instructor_id"),
-    ("gpa", "g.gpa"),
-    ("graded", "g.graded"),
+    ("name", "grades.instructor_id"),
+    ("gpa", "grades.gpa"),
+    ("graded", "grades.graded"),
     AVERAGE_GRADED_ORDER,
 ];
 
@@ -100,7 +102,8 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "display_name",
         op: Op::Equals,
-        condition: "g.instructor_id IN (SELECT instructor_id FROM instructors WHERE name = ?)",
+        condition: "grades.instructor_id IN \
+            (SELECT instructor_id FROM instructors WHERE name = ?)",
         parse: text,
     },
     // Each cross-listing has its own teachings, so a cross-listed course
@@ -109,9 +112,10 @@ const FILTERS: &[FilterField] = &[
         name: "subjects",
         op: Op::Has,
         condition: concat!(
-            "g.instructor_id IN (SELECT t.instructor_id FROM teachings t WHERE t.term_code IN (",
+            "grades.instructor_id IN (SELECT teaching.instructor_id \
+             FROM teachings AS teaching WHERE teaching.term_code IN (",
             term_codes!(),
-            ") AND t.subject_code = ?)"
+            ") AND teaching.subject_code = ?)"
         ),
         parse: subject,
     },
@@ -147,18 +151,9 @@ pub async fn get(db: &Database, id: &str) -> Result<Instructor> {
     let asked = id;
     let id = &resolve(db, asked).await?;
     // [`SELECT`] with the macros' type overrides.
-    let row = sqlx::query_as!(
-        Row,
-        r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
-               coalesce(i.code, '') AS "code!: String"
-           FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)
-           WHERE i.instructor_id = ?1"#,
-        id
-    )
-    .fetch_optional(db.pool())
-    .await?;
+    let row = sqlx::query_file_as!(Row, "src/data/queries/instructors/get.sql", id)
+        .fetch_optional(db.pool())
+        .await?;
     row.map(Instructor::from)
         .ok_or_else(|| Error::NotFound(format!("instructors/{asked} doesn't exist.")))
 }
@@ -188,16 +183,9 @@ pub async fn search_summaries(
         return Ok(Vec::new());
     }
     let json = ids_json(ids.iter().map(AsRef::as_ref));
-    let found: HashMap<String, SearchInstructor> = sqlx::query_as!(
+    let found: HashMap<String, SearchInstructor> = sqlx::query_file_as!(
         SearchInstructorRow,
-        r#"SELECT i.instructor_id AS "id!",
-               coalesce(i.name, '') AS "display_name!: String",
-               coalesce(i.code, '') AS "code!: String",
-               m.first_term_code AS "first_term_code?: i64",
-               m.last_term_code AS "last_term_code?: i64"
-           FROM instructors i
-           LEFT JOIN mv_instructor m USING (instructor_id)
-           WHERE i.instructor_id IN (SELECT value FROM json_each(?1))"#,
+        "src/data/queries/instructors/search_summaries.sql",
         json
     )
     .fetch_all(db.pool())
@@ -236,21 +224,14 @@ pub async fn existing(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Inst
 async fn found(db: &Database, ids: &[impl AsRef<str>]) -> Result<HashMap<String, Instructor>> {
     let json = ids_json(ids.iter().map(AsRef::as_ref));
     // [`SELECT`] with the macros' type overrides.
-    Ok(sqlx::query_as!(
-        Row,
-        r#"SELECT i.instructor_id AS "id!", coalesce(i.name, '') AS "display_name!: String",
-               coalesce(g.graded, 0) AS "graded!: i64",
-               coalesce(g.grade_reports, 0) AS "grade_reports!: i64", g.gpa AS "gpa?: f64",
-               coalesce(i.code, '') AS "code!: String"
-           FROM instructors i LEFT JOIN instructor_grades g USING (instructor_id)
-           WHERE i.instructor_id IN (SELECT value FROM json_each(?1))"#,
-        json
+    Ok(
+        sqlx::query_file_as!(Row, "src/data/queries/instructors/batch_get.sql", json)
+            .fetch_all(db.pool())
+            .await?
+            .into_iter()
+            .map(|row| (row.id.clone(), Instructor::from(row)))
+            .collect(),
     )
-    .fetch_all(db.pool())
-    .await?
-    .into_iter()
-    .map(|row| (row.id.clone(), Instructor::from(row)))
-    .collect())
 }
 
 /// Lists instructors, by ID unless `request` sorts them by `name` (their ID),
@@ -262,7 +243,7 @@ async fn found(db: &Database, ids: &[impl AsRef<str>]) -> Result<HashMap<String,
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Instructor>> {
-    let plan = Plan::new(request, ORDER, FILTERS, "", "g.instructor_id")?;
+    let plan = Plan::new(request, ORDER, FILTERS, "", "grades.instructor_id")?;
     page(db, plan).await
 }
 
@@ -277,8 +258,8 @@ pub async fn list_among(
     ids: &[String],
 ) -> Result<Page<Instructor>> {
     let ids = ids.iter().cloned().map(Value::Text).collect();
-    let plan = Plan::new(request, ORDER, FILTERS, "", "g.instructor_id")?
-        .and_any("g.instructor_id = ?", ids);
+    let plan = Plan::new(request, ORDER, FILTERS, "", "grades.instructor_id")?
+        .and_any("grades.instructor_id = ?", ids);
     page(db, plan).await
 }
 

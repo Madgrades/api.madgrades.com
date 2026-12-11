@@ -113,10 +113,12 @@ const INSTRUCTORS: Index = Index {
 
 impl Index {
     /// How well a row matches, lower first, for a query that joins the
-    /// index's grade totals as `g`.
+    /// index's grade totals as `grades`.
     fn rank(&self) -> String {
         let Self { table, weights, .. } = self;
-        format!("bm25({table}, 0, {weights}) * (1 + {POPULARITY} * ln(1 + coalesce(g.graded, 0)))")
+        format!(
+            "BM25({table}, 0, {weights}) * (1 + {POPULARITY} * LN(1 + COALESCE(grades.graded, 0)))"
+        )
     }
 }
 
@@ -344,9 +346,9 @@ impl CourseSearchRequest {
     }
 }
 
-/// A course search's `SELECT`, from `course_search s` joined to the course's
-/// grade totals as `g`, which the ranking reads, and its course as `c`:
-/// `by_rowid` joins `g` by rowid, for a release whose `course_search` and
+/// A course search's `SELECT`, from `course_search` joined to the course's
+/// grade totals as `grades`, which the ranking reads, and its course as
+/// `course`: `by_rowid` joins `grades` by rowid, for a release whose `course_search` and
 /// `course_grades` number each course's rows alike ([`rowids_match`]), and
 /// `by_course_id` by course ID, for any release.
 pub(crate) struct Select {
@@ -365,9 +367,9 @@ pub(crate) struct Select {
 /// Returns an error if SQLite fails.
 pub async fn rowids_match(pool: &SqlitePool) -> Result<bool> {
     let missing: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM course_search s \
-         LEFT JOIN course_grades g ON g.rowid = s.rowid \
-         WHERE g.course_id IS NOT s.course_id)",
+        "SELECT EXISTS (SELECT 1 FROM course_search \
+         LEFT JOIN course_grades AS grades ON course_search.rowid = grades.rowid \
+         WHERE grades.course_id IS NOT course_search.course_id)",
     )
     .fetch_one(pool)
     .await?;
@@ -408,9 +410,9 @@ where
 {
     let by_rowid = db.search_rowids().await?;
     let (select, id) = if by_rowid {
-        (select.by_rowid, "g.course_id")
+        (select.by_rowid, "grades.course_id")
     } else {
-        (select.by_course_id, "s.course_id")
+        (select.by_course_id, "course_search.course_id")
     };
     let vocabulary = db.vocabularies().get(db.pool(), COURSES.table).await?;
     let rank = format!(
@@ -432,19 +434,19 @@ where
     let plan = if plan.has_conditions() {
         plan
     } else {
-        plan.counting_from("SELECT 1 FROM course_search s")
+        plan.counting_from("SELECT 1 FROM course_search")
     };
     // Left out by the search table's own rowids where they're the grade
     // totals', so the count still reads only the FTS5 table.
     let plan = match (exclude_ids.is_empty(), by_rowid) {
         (true, _) => plan,
         (false, true) => plan.and(
-            "s.rowid NOT IN (SELECT rowid FROM course_grades \
-             WHERE course_id IN (SELECT value FROM json_each(?)))",
+            "course_search.rowid NOT IN (SELECT rowid FROM course_grades \
+             WHERE course_id IN (SELECT ids.value FROM JSON_EACH(?) AS ids))",
             Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
         ),
         (false, false) => plan.and(
-            "s.course_id NOT IN (SELECT value FROM json_each(?))",
+            "course_search.course_id NOT IN (SELECT ids.value FROM JSON_EACH(?) AS ids)",
             Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
         ),
     };
@@ -516,7 +518,7 @@ where
 }
 
 /// An SQL factor of a course's rank, for a query that joins its course as
-/// `c`: [`EXACT_TITLE`] when its title, the full title if it has one, is
+/// `course`: [`EXACT_TITLE`] when its title, the full title if it has one, is
 /// `query`'s words, misspelled ones as [`Query::corrected`] corrects them,
 /// and it has grades in the last [`RECENT_TERMS`], and 1 otherwise. Case,
 /// spaces and [`TITLE_PUNCTUATION`] don't count, so "gender women bodies and
@@ -537,19 +539,20 @@ fn exact_title(query: &Query, vocabulary: &Vocabulary) -> String {
         .filter(|c| !TITLE_PUNCTUATION.contains(c))
         .collect::<String>()
         .replace('\'', "''");
-    let title = "coalesce(c.full_title, c.title, '')";
-    let mut bare = format!("lower({title})");
+    let title = "COALESCE(course.full_title, course.title, '')";
+    let mut bare = format!("LOWER({title})");
     for c in TITLE_PUNCTUATION {
         let c = c.to_string().replace('\'', "''");
-        bare = format!("replace({bare}, '{c}', '')");
+        bare = format!("REPLACE({bare}, '{c}', '')");
     }
     // A title starting with the first word, which LIKE finds cheaply and
     // case-insensitively, is the only kind worth stripping and comparing,
     // and only an exact one worth looking up the terms of.
     format!(
         "(CASE WHEN {title} LIKE '{first}%' AND {bare} = '{key}' AND \
-         (SELECT max(term_code) FROM mv_course_terms t WHERE t.course_id = c.course_id) >= \
-         (SELECT max(term_code) FROM mv_subject_terms) - {RECENT_TERMS} \
+         (SELECT MAX(course_term.term_code) FROM mv_course_terms AS course_term \
+         WHERE course_term.course_id = course.course_id) >= \
+         (SELECT MAX(term_code) FROM mv_subject_terms) - {RECENT_TERMS} \
          THEN {EXACT_TITLE} ELSE 1 END)"
     )
 }
@@ -672,8 +675,8 @@ async fn run(pool: &SqlitePool, index: &Index, query: &str, limit: usize) -> Res
     } = index;
     let rank = index.rank();
     let sql = format!(
-        "SELECT s.{id} FROM {table} s LEFT JOIN {grades} g USING ({id}) \
-         WHERE {table} MATCH ?1 ORDER BY {rank}, s.{id} LIMIT ?2"
+        "SELECT {table}.{id} FROM {table} LEFT JOIN {grades} AS grades USING ({id}) \
+         WHERE {table} MATCH ?1 ORDER BY {rank}, {table}.{id} LIMIT ?2"
     );
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let ids = sqlx::query_scalar(AssertSqlSafe(sql))

@@ -1,0 +1,69 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n  course_offering.course_offering_id AS \"id!\",\n  course_offering.course_id AS \"course_id!\",\n  course_offering.term_code AS \"term_code!\",\n  course_offering.course_number AS \"number!\",\n  COALESCE(\n    CASE WHEN course_offering.title = course.title THEN course.full_title END,\n    course_offering.title,\n    ''\n  ) AS \"title!: String\"\nFROM course_offerings AS course_offering\nINNER JOIN courses AS course USING (course_id)\nWHERE course_offering.course_offering_id = ?1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "course_offering_id"
+          }
+        }
+      },
+      {
+        "name": "course_id!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "term_code!",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "term_code"
+          }
+        }
+      },
+      {
+        "name": "number!",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "course_number"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "b2d16d0d3702ec03421953754c48edf186c17f655fd0c064daee9afffcebe071"
+}

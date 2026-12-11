@@ -1,0 +1,21 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT MAX(term_code) FROM course_offerings",
+  "describe": {
+    "columns": [
+      {
+        "name": "MAX(term_code)",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "d3827f146d6756893093fbe737cc839ae855fa32afeec4ebd4511924e4d59f7f"
+}

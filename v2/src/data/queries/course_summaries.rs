@@ -20,7 +20,7 @@ pub const RECENT_YEARS: i64 = 3;
 ///
 /// Returns an error if SQLite fails.
 pub async fn recent_term_cutoff(db: &Database) -> Result<Option<i64>> {
-    let newest: Option<i64> = sqlx::query_scalar!("SELECT max(term_code) FROM course_offerings")
+    let newest: Option<i64> = sqlx::query_scalar!("SELECT MAX(term_code) FROM course_offerings")
         .fetch_one(db.pool())
         .await?;
     Ok(newest.map(|code| code - 10 * RECENT_YEARS))
@@ -57,23 +57,8 @@ pub async fn batch_get(
     // same season `RECENT_YEARS` years before the newest term is this much
     // less, and the terms after it are the last `RECENT_YEARS` years'.
     let window = 10 * RECENT_YEARS;
-    let rows = sqlx::query!(
-        r#"WITH newest(code) AS (SELECT max(term_code) FROM course_offerings)
-           SELECT m.course_id AS "course_id!", m.a_count, m.ab_count, m.b_count, m.bc_count,
-               m.c_count, m.d_count, m.f_count, m.s_count, m.u_count, m.cr_count, m.n_count,
-               m.p_count, m.i_count, m.nw_count, m.nr_count, m.other_count, m.grade_reports,
-               t.last_term_code AS "last_term_code!: i64",
-               t.recent_term_codes AS "recent_term_codes!: String",
-               t.recent_graded AS "recent_graded!: i64"
-           FROM (SELECT course_id, max(term_code) AS last_term_code,
-                   json_group_array(term_code) FILTER (WHERE recent) AS recent_term_codes,
-                   coalesce(sum(a_count + ab_count + b_count + bc_count + c_count + d_count
-                       + f_count) FILTER (WHERE recent), 0) AS recent_graded
-               FROM (SELECT *, term_code > (SELECT code FROM newest) - ?2 AS recent
-                   FROM mv_course_terms
-                   WHERE course_id IN (SELECT value FROM json_each(?1)))
-               GROUP BY course_id) t
-           JOIN mv_course m USING (course_id)"#,
+    let rows = sqlx::query_file!(
+        "src/data/queries/course_summaries/batch_get.sql",
         ids,
         window
     )

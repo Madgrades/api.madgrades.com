@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n  course_offering.course_id AS \"course_id!\",\n  subject.subject_code AS \"subject_code!\"\nFROM course_offerings AS course_offering\nINNER JOIN offerings USING (course_offering_id)\nINNER JOIN subjects AS subject USING (subject_code)\nWHERE course_offering.course_id IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)\nGROUP BY course_offering.course_id, subject.subject_code\nORDER BY course_offering.course_id, subject.abbreviation\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "subject_code!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subjects",
+            "name": "subject_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "9b3ecb27d6ea43dcc04b7020442f1a4c9f684f58d036bb1ced9d0ed767816e3e"
+}

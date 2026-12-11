@@ -172,9 +172,11 @@ enum Scope {
 
 // The queries are checked when they're compiled, so their SQL has to be
 // string literals, which these macros paste together: `in_scope!` gives a
-// query the scope's grade reports, as a `scope` table of `grades` rows with
-// each one's `rowid` as `grade_row`, and `with_sums!` the columns that total
-// a [`Distribution`], named for its fields.
+// query the scope's grade reports, as common table expressions ending in a
+// `scope` table of `grades` rows with each one's `rowid` as `grade_row`, and
+// `with_sums!` the columns that total a [`Distribution`], named for its
+// fields. Each scope passes every column of `grades` through, so `scope`'s
+// columns are the table's; the queries name the ones they read.
 
 /// Runs `$query!(sums, scope, ...)` with `$scope`'s SQL, which has one
 /// parameter, the scope's ID.
@@ -182,18 +184,45 @@ macro_rules! in_scope {
     ($scope:expr, $query:ident($($args:tt)*)) => {
         match $scope {
             Scope::Course => with_sums!($query(
-                "SELECT g.rowid AS grade_row, g.* FROM course_offerings co
-                 JOIN grades g USING (course_offering_id) WHERE co.course_id = ?1",
+                "scope AS (
+                  SELECT
+                    report.rowid AS grade_row,
+                    report.*
+                  FROM course_offerings AS course_offering
+                  INNER JOIN grades AS report USING (course_offering_id)
+                  WHERE course_offering.course_id = ?1
+                )",
                 $($args)*
             )),
             Scope::Offering => with_sums!($query(
-                "SELECT g.rowid AS grade_row, g.* FROM grades g WHERE g.course_offering_id = ?1",
+                "scope AS (
+                  SELECT
+                    rowid AS grade_row,
+                    *
+                  FROM grades
+                  WHERE course_offering_id = ?1
+                )",
                 $($args)*
             )),
             Scope::Instructor => with_sums!($query(
-                "SELECT g.rowid AS grade_row, g.* FROM (SELECT DISTINCT term_code, subject_code,
-                     course_number, section FROM teachings WHERE instructor_id = ?1) t
-                 JOIN grades g USING (term_code, subject_code, course_number, section)",
+                "taught AS (
+                  SELECT DISTINCT
+                    term_code,
+                    subject_code,
+                    course_number,
+                    section
+                  FROM teachings
+                  WHERE instructor_id = ?1
+                ),
+
+                scope AS (
+                  SELECT
+                    report.rowid AS grade_row,
+                    report.*
+                  FROM taught
+                  INNER JOIN grades AS report
+                    USING (term_code, subject_code, course_number, section)
+                )",
                 $($args)*
             )),
         }
@@ -205,16 +234,23 @@ macro_rules! in_scope {
 macro_rules! with_sums {
     ($query:ident($($args:tt)*)) => {
         $query!(
-            r#"coalesce(sum(a_count), 0) AS "a!: i64", coalesce(sum(ab_count), 0) AS "ab!: i64",
-               coalesce(sum(b_count), 0) AS "b!: i64", coalesce(sum(bc_count), 0) AS "bc!: i64",
-               coalesce(sum(c_count), 0) AS "c!: i64", coalesce(sum(d_count), 0) AS "d!: i64",
-               coalesce(sum(f_count), 0) AS "f!: i64", coalesce(sum(s_count), 0) AS "s!: i64",
-               coalesce(sum(u_count), 0) AS "u!: i64", coalesce(sum(cr_count), 0) AS "cr!: i64",
-               coalesce(sum(n_count), 0) AS "n!: i64", coalesce(sum(p_count), 0) AS "p!: i64",
-               coalesce(sum(i_count), 0) AS "i!: i64", coalesce(sum(nw_count), 0) AS "nw!: i64",
-               coalesce(sum(nr_count), 0) AS "nr!: i64",
-               coalesce(sum(other_count), 0) AS "other!: i64",
-               count(a_count) AS "grade_reports!: i64""#,
+            r#"COALESCE(SUM(a_count), 0) AS "a!: i64",
+  COALESCE(SUM(ab_count), 0) AS "ab!: i64",
+  COALESCE(SUM(b_count), 0) AS "b!: i64",
+  COALESCE(SUM(bc_count), 0) AS "bc!: i64",
+  COALESCE(SUM(c_count), 0) AS "c!: i64",
+  COALESCE(SUM(d_count), 0) AS "d!: i64",
+  COALESCE(SUM(f_count), 0) AS "f!: i64",
+  COALESCE(SUM(s_count), 0) AS "s!: i64",
+  COALESCE(SUM(u_count), 0) AS "u!: i64",
+  COALESCE(SUM(cr_count), 0) AS "cr!: i64",
+  COALESCE(SUM(n_count), 0) AS "n!: i64",
+  COALESCE(SUM(p_count), 0) AS "p!: i64",
+  COALESCE(SUM(i_count), 0) AS "i!: i64",
+  COALESCE(SUM(nw_count), 0) AS "nw!: i64",
+  COALESCE(SUM(nr_count), 0) AS "nr!: i64",
+  COALESCE(SUM(other_count), 0) AS "other!: i64",
+  COUNT(a_count) AS "grade_reports!: i64""#,
             $($args)*
         )
     };
@@ -250,15 +286,22 @@ macro_rules! distribution {
 macro_rules! section_instructors {
     ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
         sqlx::query!(
-            "WITH scope AS ("
+            "WITH "
                 + $scope
-                + ")
-             SELECT DISTINCT s.course_offering_id AS \"offering!: String\",
-                 s.section AS \"section!: String\", t.instructor_id AS \"instructor!: String\"
-             FROM scope s JOIN teachings t ON t.term_code = s.term_code
-                 AND t.subject_code = s.subject_code AND t.course_number = s.course_number
-                 AND t.section = s.section
-             WHERE s.course_offering_id IS NOT NULL ORDER BY 1, 2, 3",
+                + "
+             SELECT DISTINCT
+               scope.course_offering_id AS \"offering!: String\",
+               scope.section AS \"section!: String\",
+               teaching.instructor_id AS \"instructor!: String\"
+             FROM scope
+             INNER JOIN teachings AS teaching
+               ON
+                 scope.term_code = teaching.term_code
+                 AND scope.subject_code = teaching.subject_code
+                 AND scope.course_number = teaching.course_number
+                 AND scope.section = teaching.section
+             WHERE scope.course_offering_id IS NOT NULL
+             ORDER BY 1, 2, 3",
             $id
         )
         .fetch_all($db.pool())
@@ -277,17 +320,22 @@ macro_rules! section_instructors {
 macro_rules! sections {
     ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
         sqlx::query!(
-            "WITH scope AS ("
+            "WITH "
                 + $scope
-                + ")
-             SELECT s.course_offering_id AS \"offering?: String\",
-                 co.course_id AS \"course_id?: String\", co.term_code AS \"term_code?: i64\",
-                 coalesce(s.section, '') AS \"section!: String\",
-                 count(a_count) = 0 AS \"redacted!: bool\", "
+                + "
+             SELECT
+               scope.course_offering_id AS \"offering?: String\",
+               course_offering.course_id AS \"course_id?: String\",
+               course_offering.term_code AS \"term_code?: i64\",
+               COALESCE(scope.section, '') AS \"section!: String\",
+               COUNT(scope.a_count) = 0 AS \"redacted!: bool\",
+             "
                 + $sums
                 + "
-             FROM scope s LEFT JOIN course_offerings co USING (course_offering_id)
-             GROUP BY 1, 4 ORDER BY 1, 4",
+             FROM scope
+             LEFT JOIN course_offerings AS course_offering USING (course_offering_id)
+             GROUP BY 1, 4
+             ORDER BY 1, 4",
             $id
         )
         .fetch_all($db.pool())
@@ -314,17 +362,32 @@ macro_rules! sections {
 macro_rules! instructors {
     ($sums:literal, $scope:literal, $id:expr, $db:expr) => {
         sqlx::query!(
-            "WITH scope AS ("
+            "WITH "
                 + $scope
-                + "),
-                 credited AS (SELECT DISTINCT s.grade_row, t.instructor_id FROM scope s
-                     JOIN teachings t ON t.term_code = s.term_code
-                     AND t.subject_code = s.subject_code AND t.course_number = s.course_number
-                     AND t.section = s.section)
-             SELECT c.instructor_id AS \"instructor_id!: String\", "
+                + ",
+
+             credited AS (
+               SELECT DISTINCT
+                 scope.grade_row,
+                 teaching.instructor_id
+               FROM scope
+               INNER JOIN teachings AS teaching
+                 ON
+                   scope.term_code = teaching.term_code
+                   AND scope.subject_code = teaching.subject_code
+                   AND scope.course_number = teaching.course_number
+                   AND scope.section = teaching.section
+             )
+
+             SELECT
+               credited.instructor_id AS \"instructor_id!: String\",
+             "
                 + $sums
                 + "
-             FROM credited c JOIN scope USING (grade_row) GROUP BY 1 ORDER BY 1",
+             FROM credited
+             INNER JOIN scope USING (grade_row)
+             GROUP BY 1
+             ORDER BY 1",
             $id
         )
         .fetch_all($db.pool())
@@ -460,29 +523,9 @@ pub async fn instructor(db: &Database, id: &str) -> Result<InstructorGradesTotal
 /// Returns [`Error::NotFound`] if no offering is in such a term.
 pub async fn term(db: &Database, code: i64) -> Result<Distribution> {
     terms::get(db, code).await?;
-    let row = sqlx::query!(
-        r#"SELECT coalesce(sum(a_count), 0) AS "a!: i64",
-               coalesce(sum(ab_count), 0) AS "ab!: i64",
-               coalesce(sum(b_count), 0) AS "b!: i64",
-               coalesce(sum(bc_count), 0) AS "bc!: i64",
-               coalesce(sum(c_count), 0) AS "c!: i64",
-               coalesce(sum(d_count), 0) AS "d!: i64",
-               coalesce(sum(f_count), 0) AS "f!: i64",
-               coalesce(sum(s_count), 0) AS "s!: i64",
-               coalesce(sum(u_count), 0) AS "u!: i64",
-               coalesce(sum(cr_count), 0) AS "cr!: i64",
-               coalesce(sum(n_count), 0) AS "n!: i64",
-               coalesce(sum(p_count), 0) AS "p!: i64",
-               coalesce(sum(i_count), 0) AS "i!: i64",
-               coalesce(sum(nw_count), 0) AS "nw!: i64",
-               coalesce(sum(nr_count), 0) AS "nr!: i64",
-               coalesce(sum(other_count), 0) AS "other!: i64",
-               count(a_count) AS "grade_reports!: i64"
-           FROM grades WHERE term_code = ?1"#,
-        code
-    )
-    .fetch_one(db.pool())
-    .await?;
+    let row = sqlx::query_file!("src/data/queries/grades/term.sql", code)
+        .fetch_one(db.pool())
+        .await?;
     Ok(distribution!(row))
 }
 
