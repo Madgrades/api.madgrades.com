@@ -9,11 +9,14 @@
 //!   release before it's served.
 //! - [`queries`] gets and lists the API's resources, and [`search`] searches
 //!   them, each as plain Rust types.
+//! - [`requisite_graph`] holds a release's requisite links in memory, for
+//!   what a course leads to.
 
 pub mod db;
 pub mod github;
 pub mod queries;
 pub mod redact;
+pub mod requisite_graph;
 pub mod search;
 pub mod update;
 

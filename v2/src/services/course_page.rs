@@ -24,6 +24,7 @@ use crate::{
             course_page::{self, CoursePageRows, GpaCounts, TermCounts, TermSource},
             terms::{Season, Term},
         },
+        requisite_graph::RequisiteGraph,
     },
     proto::madgrades::v2::{
         CoursePageCourse, CoursePageInstructor, CoursePageSelection, CoursePageTerm,
@@ -81,15 +82,16 @@ impl course_page_service_server::CoursePageService for CoursePageService {
             &request,
             async |db| {
                 // Boxed: two courses' reads at once make a large future.
-                let (rows, compared_rows) = tokio::try_join!(
+                let (rows, compared_rows, graph) = tokio::try_join!(
                     Box::pin(read(db, &name.course, &selection)),
                     Box::pin(read_compared(db, compared.as_ref(), &compare_selection)),
+                    async { db.requisite_graph().await.map_err(Status::from) },
                 )?;
                 let compared_rows = compared_rows.filter(|c| c.course.id != rows.course.id);
                 Ok(ShowCoursePageResponse {
-                    course: Some(page_course(&rows, &selection)?),
+                    course: Some(page_course(&rows, &selection, graph)?),
                     compared: compared_rows
-                        .map(|rows| page_course(&rows, &compare_selection))
+                        .map(|rows| page_course(&rows, &compare_selection, graph))
                         .transpose()?,
                 })
             },
@@ -135,7 +137,11 @@ async fn read_compared(
 /// One course's part of the page, for `asked`. An instructor without grade
 /// rows in the course, or a term the selection has no grades in (letter or
 /// not), is dropped.
-fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCourse, Status> {
+fn page_course(
+    rows: &CoursePageRows,
+    asked: &Selection,
+    graph: &RequisiteGraph,
+) -> Result<CoursePageCourse, Status> {
     let course_terms: HashMap<i64, GpaCounts> =
         rows.terms.iter().map(|t| (t.term_code, t.counts)).collect();
     let instructor = asked
@@ -190,6 +196,7 @@ fn page_course(rows: &CoursePageRows, asked: &Selection) -> Result<CoursePageCou
     });
 
     Ok(CoursePageCourse {
+        has_prerequisites_page: graph.has_page(&rows.course.id),
         course: Some(wire_course(rows.course.clone())?),
         selection: Some(CoursePageSelection {
             instructor: instructor.map_or_default(|i| names::instructor(&i.instructor_id)),

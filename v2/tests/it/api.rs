@@ -307,6 +307,7 @@ async fn reflection_lists_the_services() {
     let expected = [
         "grpc.reflection.v1.ServerReflection",
         "madgrades.v2.CoursePageService",
+        "madgrades.v2.CoursePrerequisitesPageService",
         "madgrades.v2.CourseService",
         "madgrades.v2.ExplorePageService",
         "madgrades.v2.InstructorPageService",

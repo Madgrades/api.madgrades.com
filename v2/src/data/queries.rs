@@ -104,6 +104,7 @@ macro_rules! mv_distributions {
 
 pub mod catalog;
 pub mod course_page;
+pub mod course_prerequisites_page;
 pub mod course_summaries;
 pub mod courses;
 pub mod grades;
