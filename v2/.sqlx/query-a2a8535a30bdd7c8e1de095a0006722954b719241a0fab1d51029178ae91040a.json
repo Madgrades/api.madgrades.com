@@ -1,0 +1,170 @@
+{
+  "db_name": "SQLite",
+  "query": "-- A program's requirement items' alternatives, in order, with where each was\n-- printed.\nSELECT\n  item.group_number AS \"group_number!: i64\",\n  item.item_number AS \"item_number!: i64\",\n  item.courses AS \"courses!: String\",\n  item.title AS \"title?: String\",\n  item.credits_min AS \"credits_min?: i64\",\n  item.credits_max AS \"credits_max?: i64\",\n  item.source_page AS \"page?: i64\",\n  item.source_column AS \"column?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_program_requirement_item AS item\nINNER JOIN source_file AS pdf USING (source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE item.program_key = ?1\nORDER BY item.group_number, item.item_number, item.alternative\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "group_number!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_item",
+            "name": "group_number"
+          }
+        }
+      },
+      {
+        "name": "item_number!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_item",
+            "name": "item_number"
+          }
+        }
+      },
+      {
+        "name": "courses!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_item",
+            "name": "courses"
+          }
+        }
+      },
+      {
+        "name": "title?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_item",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "name": "credits_min?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_item",
+            "name": "credits_min"
+          }
+        }
+      },
+      {
+        "name": "credits_max?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_item",
+            "name": "credits_max"
+          }
+        }
+      },
+      {
+        "name": "page?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_item",
+            "name": "source_page"
+          }
+        }
+      },
+      {
+        "name": "column?: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_item",
+            "name": "source_column"
+          }
+        }
+      },
+      {
+        "name": "edition_id!: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "edition_id"
+          }
+        }
+      },
+      {
+        "name": "edition_key!: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "edition_url!: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "archive_commit!: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "archive_commit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "a2a8535a30bdd7c8e1de095a0006722954b719241a0fab1d51029178ae91040a"
+}

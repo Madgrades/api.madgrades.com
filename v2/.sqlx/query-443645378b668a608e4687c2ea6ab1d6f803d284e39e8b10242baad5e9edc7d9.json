@@ -1,0 +1,136 @@
+{
+  "db_name": "SQLite",
+  "query": "-- A course's current requisites, or its current description without them\n-- when the catalog prints none, with the PDF and edition that printed them.\nSELECT\n  requisite.text AS \"text?: String\",\n  requisite.status AS \"status?: String\",\n  requisite.tree AS \"tree?: String\",\n  requisite.exclusions AS \"exclusions?: String\",\n  COALESCE(requisite.source_page, description.source_page) AS \"page?: i64\",\n  COALESCE(requisite.source_column, description.source_column) AS \"column?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_course_description AS description\nLEFT JOIN current_course_requisite AS requisite USING (course_id)\nINNER JOIN source_file AS pdf\n  ON pdf.source_file_id = COALESCE(requisite.source_file_id, description.source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE description.course_id = ?1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "text?: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite",
+            "name": "text"
+          }
+        }
+      },
+      {
+        "name": "status?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "tree?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite",
+            "name": "tree"
+          }
+        }
+      },
+      {
+        "name": "exclusions?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite",
+            "name": "exclusions"
+          }
+        }
+      },
+      {
+        "name": "page?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "column?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "edition_id!: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "edition_id"
+          }
+        }
+      },
+      {
+        "name": "edition_key!: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "edition_url!: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "archive_commit!: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "archive_commit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "443645378b668a608e4687c2ea6ab1d6f803d284e39e8b10242baad5e9edc7d9"
+}

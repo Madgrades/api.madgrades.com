@@ -1,0 +1,122 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "google/protobuf/struct.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "RequisitesProto";
+option java_package = "com.madgrades.v2";
+
+// A course's requisites as the newest edition of the Guide's course catalog
+// prints them, with the tree Madgrades reads from the text and where the
+// catalog printed it. Requisites change from one catalog to the next, so
+// these are the current ones only.
+message CourseRequisites {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/CourseRequisites"
+    pattern: "courses/{course}/requisites"
+    singular: "courseRequisites"
+    plural: "courseRequisites"
+  };
+
+  // How much of the requisites' text Madgrades read into `tree`.
+  enum ParseCoverage {
+    // Not used.
+    PARSE_COVERAGE_UNSPECIFIED = 0;
+
+    // Every part of the text is in the tree.
+    PARSE_COVERAGE_FULL = 1;
+
+    // The tree has the text's parts it read, and `unparsed` nodes for the
+    // rest.
+    PARSE_COVERAGE_PARTIAL = 2;
+
+    // The tree is one `unparsed` node: show the text.
+    PARSE_COVERAGE_UNPARSED = 3;
+
+    // The catalog prints no requisites for the course, or only courses whose
+    // credit excludes it, which are in `exclusions`.
+    PARSE_COVERAGE_NONE = 4;
+
+    // The newest catalog doesn't print the course, so there are no current
+    // requisites. `text` and `source` are empty.
+    PARSE_COVERAGE_NOT_IN_CATALOG = 5;
+  }
+
+  // The resource name of the course's requisites, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/requisites`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The requisites as the catalog prints them, such as `MATH 222 and (COMP
+  // SCI/E C E 252 or 354)`, or empty if it prints none.
+  string text = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How much of `text` is in `tree`.
+  ParseCoverage parse_coverage = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The requisites read into a tree of nodes, or unset if there are none.
+  // Each node has a `type`: `and` and `or` have `args`, the nodes they join;
+  // `course` has `code`, the listing it requires such as `MATH 222`, and
+  // `concurrent_ok` when it may be taken at the same time; `concurrent` has
+  // `args` that must be taken at the same time; `standing` has `levels` such
+  // as `junior`, and `only` when no other standing qualifies; `program` has
+  // `verb` such as `declared in` and `names`; `consent` has `of`, such as
+  // `instructor`; `placement` has `targets`, courses placed into; `gened`
+  // has `code`, such as `QR-A`; `credits` has `count` and `subject`;
+  // `audience` and `unparsed` have the `text` they cover; `none` stands for
+  // no requisites. New types may appear: show their part of `text`.
+  google.protobuf.Struct tree = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The courses the catalog lists whose credit keeps a student out of this
+  // one, as listings such as `COMP SCI 300`.
+  repeated string exclusions = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Each listing in `tree` and `exclusions`, once, with the course it names.
+  repeated CourseReference courses = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Where the catalog printed the requisites.
+  CatalogSource source = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A listing a catalog prints, such as `MATH 222`, and the course it names.
+message CourseReference {
+  // The listing as the catalog prints it, such as `MATH 222`.
+  string listing = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The resource name of the course taught under the listing most recently,
+  // such as `courses/0a3b5f8c-6dd1-3cb1-9c45-6b2d0fbb31a9`, or empty if no
+  // course has been taught under it.
+  string course = 2 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Course"}
+  ];
+}
+
+// Where an edition of the Guide printed something: the PDF, its page and
+// column, and the edition. Editions are kept in Madgrades' PDF archive.
+message CatalogSource {
+  // The edition, such as `guide-catalog:ay:2026-27:2`, the second edition
+  // of the 2026–27 Guide.
+  string edition = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The academic year the edition is for, such as `2026-27`.
+  string academic_year = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The PDF where the Guide published it, such as
+  // `https://guide.wisc.edu/pdf/courses.pdf`. The Guide replaces it with
+  // each edition, so `archive_url` is the copy that stays.
+  string url = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Madgrades' archived copy of the PDF, which doesn't change, such as
+  // `https://github.com/Madgrades/madgrades-pdf-archive/blob/3390783/catalog/2026-27-spring/courses.pdf`.
+  string archive_url = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The page of the PDF, from 1, or 0 if unknown.
+  int32 page = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The column of the page, from 1, or 0 if unknown or the page has one.
+  int32 column = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

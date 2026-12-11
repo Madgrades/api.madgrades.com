@@ -3,7 +3,7 @@
 use tonic::{Request, Response, Status};
 
 use super::{
-    grades, int32,
+    catalog, grades, int32,
     names::{self, CourseName, CourseOfferingName, CourseParent},
     respond,
 };
@@ -15,17 +15,20 @@ use crate::{
             courses::{self, ListingKey},
             grades as data_grades,
             offerings::{self, Day, Meeting, Offering, Section, TimeOfDay},
+            requisites::{self as data_requisites, Coverage, Requisites},
         },
         search::CourseSearchRequest,
     },
     proto::{
         google::r#type::{DayOfWeek, TimeOfDay as WireTimeOfDay},
         madgrades::v2::{
-            Course, CourseGrades, CourseOffering, CourseOfferingGrades, GetCourseGradesRequest,
-            GetCourseOfferingGradesRequest, GetCourseOfferingRequest, GetCourseRequest,
-            ListCourseOfferingsRequest, ListCourseOfferingsResponse, ListCoursesRequest,
-            ListCoursesResponse, ResolveCourseListingRequest, ResolveCourseListingResponse,
-            SearchCoursesRequest, SearchCoursesResponse, course_offering, course_service_server,
+            Course, CourseGrades, CourseOffering, CourseOfferingGrades, CourseRequisites,
+            GetCourseGradesRequest, GetCourseOfferingGradesRequest, GetCourseOfferingRequest,
+            GetCourseRequest, GetCourseRequisitesRequest, ListCourseOfferingsRequest,
+            ListCourseOfferingsResponse, ListCoursesRequest, ListCoursesResponse,
+            ResolveCourseListingRequest, ResolveCourseListingResponse, SearchCoursesRequest,
+            SearchCoursesResponse, course_offering, course_requisites::ParseCoverage,
+            course_service_server,
         },
     },
 };
@@ -168,6 +171,26 @@ impl course_service_server::CourseService for CourseService {
         .await
     }
 
+    async fn get_course_requisites(
+        &self,
+        request: Request<GetCourseRequisitesRequest>,
+    ) -> Result<Response<CourseRequisites>, Status> {
+        let request = request.into_inner();
+        let name = CourseName::parse_requisites("name", &request.name)?;
+        respond(
+            &self.state,
+            "madgrades.v2.CourseService/GetCourseRequisites",
+            &request,
+            async |db| {
+                // The name has the course's current ID, which may not be the
+                // one asked for.
+                let current = courses::resolve(db, &name.course).await?;
+                course_requisites(&current, data_requisites::get(db, &current).await?)
+            },
+        )
+        .await
+    }
+
     async fn get_course_offering(
         &self,
         request: Request<GetCourseOfferingRequest>,
@@ -259,6 +282,38 @@ pub(super) fn course(course: courses::Course) -> Result<Course, Status> {
 }
 
 /// A course offering as its wire message.
+/// The requisites of the course with ID `course` as their wire message.
+fn course_requisites(course: &str, requisites: Requisites) -> Result<CourseRequisites, Status> {
+    let name = names::requisites(&names::course(course));
+    let Requisites::InCatalog(requisites) = requisites else {
+        return Ok(CourseRequisites {
+            name,
+            parse_coverage: ParseCoverage::NotInCatalog.into(),
+            ..CourseRequisites::default()
+        });
+    };
+    let coverage = match requisites.coverage {
+        Coverage::Full => ParseCoverage::Full,
+        Coverage::Partial => ParseCoverage::Partial,
+        Coverage::Unparsed => ParseCoverage::Unparsed,
+        Coverage::None => ParseCoverage::None,
+    };
+    let requisites = *requisites;
+    Ok(CourseRequisites {
+        name,
+        text: requisites.text,
+        parse_coverage: coverage.into(),
+        tree: requisites.tree.and_then(catalog::json_struct),
+        exclusions: requisites.exclusions,
+        courses: requisites
+            .courses
+            .into_iter()
+            .map(|(listing, course)| catalog::course_reference(listing, course.as_deref()))
+            .collect(),
+        source: Some(catalog::source(requisites.source)?),
+    })
+}
+
 fn course_offering(offering: Offering) -> Result<CourseOffering, Status> {
     Ok(CourseOffering {
         name: names::course_offering(&offering.course_id, &offering.id),

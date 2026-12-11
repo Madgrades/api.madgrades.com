@@ -3329,3 +3329,1014 @@ CREATE INDEX mv_subject_courses_gpa ON mv_subject_courses (subject_code, gpa, co
 CREATE INDEX mv_subject_courses_gpa_desc ON mv_subject_courses (subject_code, gpa DESC, course_id);
 CREATE INDEX mv_subject_courses_average_graded ON mv_subject_courses (subject_code, (coalesce(graded * 1.0 / grade_reports, 0)), course_id);
 CREATE INDEX mv_subject_courses_average_graded_desc ON mv_subject_courses (subject_code, (coalesce(graded * 1.0 / grade_reports, 0)) DESC, course_id);
+-- course-db's catalog facts and programs for the fixture's courses and a few programs, from a build of Madgrades/madgrades-course-db#43.
+CREATE TABLE period (period_id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('term', 'academic_year', 'award_year', 'calendar_year', 'pooled')), label TEXT NOT NULL, starts_on TEXT NOT NULL, ends_on TEXT NOT NULL, term_code INTEGER UNIQUE, academic_year_id TEXT REFERENCES period(period_id), CHECK ((kind = 'term') = (term_code IS NOT NULL)), CHECK ((kind = 'term') = (academic_year_id IS NOT NULL)), CHECK (starts_on <= ends_on)) STRICT;
+INSERT INTO period VALUES('ay:2026-27','academic_year','2026-27','2026-09-01','2027-08-31',NULL,NULL);
+CREATE TABLE source (source_id TEXT PRIMARY KEY, publisher TEXT NOT NULL, policy TEXT NOT NULL CHECK (policy IN ('series', 'latest')), landing_url TEXT NOT NULL) STRICT;
+INSERT INTO source VALUES('guide-catalog','University of Wisconsin-Madison, Office of the Registrar (Guide)','latest','https://guide.wisc.edu/courses/');
+CREATE TABLE source_edition (seq INTEGER PRIMARY KEY, edition_id TEXT NOT NULL UNIQUE, source_id TEXT NOT NULL REFERENCES source, key TEXT NOT NULL, n INTEGER NOT NULL CHECK (n >= 1), url TEXT NOT NULL, fetched_at TEXT NOT NULL, published_on TEXT, sha256 TEXT NOT NULL, supersedes INTEGER REFERENCES source_edition(seq), UNIQUE (source_id, key, n)) STRICT;
+INSERT INTO source_edition VALUES(35,'guide-catalog:ay:2026-27:1','guide-catalog','ay:2026-27',1,'https://guide.wisc.edu/pdf/','2026-12-11T18:18:53Z','2026-05-22','4c5cb442b4cc29fa97c1392c5d3f036fa199c5a9ce0be25e7803d6fba4be2f0c',NULL);
+INSERT INTO source_edition VALUES(36,'guide-catalog:ay:2026-27:2','guide-catalog','ay:2026-27',2,'https://guide.wisc.edu/pdf/','2026-12-11T18:20:57Z','2026-11-02','72ea6fbd9f3c5433c13fba2864c20b60219d2dfe35c4ab761558441bb9ab9e4f',35);
+CREATE TABLE source_file (source_file_id INTEGER PRIMARY KEY, seq INTEGER NOT NULL REFERENCES source_edition, path TEXT NOT NULL, archive_commit TEXT NOT NULL, UNIQUE (seq, path)) STRICT;
+INSERT INTO source_file VALUES(1,35,'catalog/2026-27-fall/courses.pdf','3390783ddc9a9833506f4759991a87d1deeead40');
+INSERT INTO source_file VALUES(2,36,'catalog/2026-27-spring/courses.pdf','3390783ddc9a9833506f4759991a87d1deeead40');
+INSERT INTO source_file VALUES(55,35,'catalog/2026-27-fall/undergrad.pdf','3390783ddc9a9833506f4759991a87d1deeead40');
+INSERT INTO source_file VALUES(56,36,'catalog/2026-27-spring/undergrad.pdf','3390783ddc9a9833506f4759991a87d1deeead40');
+CREATE TABLE current_course_description (course_id TEXT NOT NULL, period_id TEXT NOT NULL REFERENCES period, catalog_code TEXT NOT NULL, title TEXT NOT NULL, text TEXT, learning_outcomes TEXT, source_page INTEGER, source_column INTEGER, recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), source_file_id INTEGER NOT NULL REFERENCES source_file, PRIMARY KEY (course_id)) STRICT;
+INSERT INTO current_course_description VALUES('07eabcce-fdab-3781-99ca-7dc2dc3544ae','ay:2026-27','COMP SCI 300','PROGRAMMING II','Introduction to Object-Oriented Programming using classes and objects to solve more complex problems. Introduces array-based and linked data structures: including lists, stacks, and queues. Programming assignments require writing and developing multi-class (file) programs using interfaces, generics, and exception handling to solve challenging real world problems. Topics reviewed include reading/writing data and objects from/to files and exception handling, and command line arguments. Topics introduced: object-oriented design; class vs. object; create and define interfaces and iterators; searching and sorting; abstract data types (List,Stack,Queue,PriorityQueue(Heap),Binary Search Tree); generic interfaces (parametric polymorphism); how to design and write test methods and classes; array based vs. linked node implementations; introduction to complexity analysis; recursion.','1. List and describe common operations for List,
+Stack, Queue, Priority Queue, Tree.
+Audience: Undergraduate
+2. Analyze the time-complexity and compare the Big-Oh O(n) worse case
+complexity of different ADT implementations, and the complexity for any
+data structures and algorithms used to implement those operations.
+Audience: Undergraduate
+3. Identify and properly test all boundary conditions for comprehensive
+testing of their programs.
+Audience: Undergraduate
+4. Interpret and create a variety of diagrams: Call Stack trace; Stack,
+Queue, and Tree Data Structures; Recursive call (list or tree), control flow
+charts, class diagrams, object diagrams, and use-case diagrams.
+Audience: Undergraduate
+5. Implement Object-Oriented (multi-class) standalone programs that
+manage a variety of data storage and retrieval operations (Program
+development skills and experience).
+Audience: Undergraduate
+6. Evaluate models and arguments using quantitative information.
+Audience: Undergraduate',815,2,35,1);
+INSERT INTO current_course_description VALUES('0ccc7cf0-048e-35a3-8dd3-001dcf3334f7','ay:2026-27','SPANISH 102','SECOND SEMESTER SPANISH','Continuation of SPANISH 101. All basic language skills: listening comprehension, speaking, reading, and writing.','1. Communicate, with few errors, in Spanish using
+level-appropriate language for classroom and non-classroom situations.
+Audience: Undergraduate
+2. Comprehend and analyze basic, level-appropriate common auditory
+and written inputs such as classroom instructions and real-world examples.
+Audience: Undergraduate
+3. Identify and produce level-appropriate grammar and vocab, especially
+in written work.
+Audience: Undergraduate',3404,2,35,1);
+INSERT INTO current_course_description VALUES('2c825f2f-8ffd-32eb-b4a5-5ae0b15642db','ay:2026-27','MATH 221','CALCULUS AND ANALYTIC GEOMETRY 1','Introduction to differential and integral calculus and plane analytic geometry; applications; transcendental functions.','1. Apply differential calculus to analyze rates of
+change, and in particular to model real world phenomena (e.g., derivatives
+of exponential, logarithmic and trigonometric functions, first and second
+derivative tests for extrema, applied optimization, etc.).
+Audience: Undergraduate
+2. Analyze the behavior of functions of one variable, including their
+asymptotic behavior, local behavior and existence of extrema (e.g., limits,
+continuity, tangent lines, finding extrema, etc.).
+Audience: Undergraduate
+3. Apply integral calculus to model the cumulative effects of continuous
+processes (e.g., difference between indefinite and definite integral, the
+Fundamental Theorem of Calculus, computing areas, volumes, and surface
+areas, etc.).
+Audience: Undergraduate
+4. Successfully perform computations related to limits, differentiation,
+and integration.
+Audience: Undergraduate',2325,1,35,1);
+INSERT INTO current_course_description VALUES('6e9aa1b1-8d83-3978-8f70-d990571a58c0','ay:2026-27','M H R 365','CONTEMPORARY TOPICS','Exploration of subject areas possibly to be introduced into the business curriculum.',NULL,2251,1,35,1);
+INSERT INTO current_course_description VALUES('9c6bf9c7-02b9-3540-af32-ca0fce138f07','ay:2026-27','COMP SCI 540','INTRODUCTION TO ARTIFICIAL INTELLIGENCE','Principles of knowledge-based search techniques, automatic deduction, knowledge representation using predicate logic, machine learning, probabilistic reasoning. Applications in tasks such as problem solving, data mining, game playing, natural language understanding, computer vision, speech recognition, and robotics.','1. Identify, formulate and solve AI problems using
+appropriate computational approaches.
+Audience: Undergraduate
+2. Apply knowledge of computer science, mathematics, and statistics to
+the analysis and enhancement of AI systems
+Audience: Undergraduate
+3. Design and conduct AI experiments, and analyze and interpret data and
+outcomes.
+Audience: Undergraduate
+4. Demonstrate their awareness of major theories, approaches, concepts,
+and current and classical research findings in AI.
+Audience: Undergraduate
+5. Examine professional and ethical responsibility in AI practices for
+society.
+Audience: Undergraduate',833,1,35,1);
+INSERT INTO current_course_description VALUES('cac576c6-784e-3f56-8a53-6000c77c9a70','ay:2026-27','COMP SCI/E C E 252','INTRODUCTION TO COMPUTER ENGINEERING','Logic components built with transistors, rudimentary Boolean algebra, basic combinational logic design, basic synchronous sequential logic design, basic computer organization and design, introductory machine-and assembly-language programming.','1. Perform basic operations on binary
+representations for data
+Audience: Undergraduate
+2. Analyze simple combinational and sequential digital logic and memory
+systems
+Audience: Undergraduate
+3. Identify the components and operation of an instruction set processor
+and write programs using assembly language
+Audience: Undergraduate
+4. Recognize and analyze ethical and professional responsibilities in
+engineering contexts
+Audience: Undergraduate',814,2,35,1);
+INSERT INTO current_course_description VALUES('cb3d7c76-77ff-3904-81cb-3c4a4e2aa8d4','ay:2026-27','HISTORY 101','AMER HIST TO THE CIVIL WAR ERA, THE ORIGIN & GROWTH OF THE U S','American political, economic, and social development from the founding of the colonies to the Civil War.','1. Describe major developments of early American
+history, specifically: how the early American colonies developed in the
+context of a rich and interconnected world centered on the Atlantic Ocean;
+how those colonies created the United States; and how tensions in the
+nation''s early history ultimately led to the Civil War.
+Audience: Undergraduate
+2. Discuss how historians know what they know about the past and why
+understandings of the past change over time.
+Audience: Undergraduate
+3. Do what historians do: ask questions about the past and answer them
+using primary sources.
+Audience: Undergraduate',1744,2,35,1);
+INSERT INTO current_course_description VALUES('d7d1cfd4-742a-30c0-997e-00a3ce4c6086','ay:2026-27','MATH 340','ELEMENTARY MATRIX AND LINEAR ALGEBRA','An introduction to linear algebra. Topics include matrix algebra, linear systems of equations, vector spaces, sub-spaces, linear dependence, span, basis, rank of matrices, determinants, linear transformations, coordinate representations, kernel, range, eigenvalues and eigenvectors, diagonalization, inner products and orthogonal vectors, symmetric matrices. Covers linear algebra topics in greater depth and detail than MATH 320. Formal techniques in mathematical argument [MATH 341] not covered.','1. Recall and state the formal definitions, properties,
+and theorems associated to elementary linear algebra (e.g., matrix,
+eigenvector, rank, linear independence, vector space, etc.).
+Audience: Undergraduate
+2. Verify if a mathematical object has a given property used in elementary
+linear algebra (e.g., that a matrix is invertible, that a set is a vector
+subspace, that a vector is an eigenvector, etc.).
+Audience: Undergraduate
+3. Check the premises of theorems used in elementary linear algebra
+in order to apply their conclusions (e.g., that a given matrix has zero
+determinant and therefore cannot be inverted).
+Audience: Undergraduate
+4. Resolve algebraic statements related to elementary linear algebra
+through appropriate computations.
+Audience: Undergraduate
+5. Express informal mathematical arguments in English using appropriate
+mathematical terminology and notation.
+Audience: Undergraduate',2331,1,35,1);
+INSERT INTO current_course_description VALUES('ddd2b9ef-a078-3410-a9fc-57703c32e571','ay:2026-27','MATH 222','CALCULUS AND ANALYTIC GEOMETRY 2','Techniques of integration, improper integrals, first order ordinary differential equations, sequences and series, Taylor series, vector geometry in two and three dimensions.','1. Apply a variety of integration techniques to
+compute proper and improper integrals (e.g., integration by parts,
+substitution including trigonometric substitution, partial fractions, etc.).
+Audience: Undergraduate
+2. Find and analyze the solutions to first order differential equations and
+initial value problems (e.g., separable equations, equilibrium solutions,
+linear equations and integrating factors, etc.).
+Audience: Undergraduate
+3. Recall the main definitions and results related to limits, continuity,
+sequences, and series (e.g., convergence, divergence, convergence of
+geometric sequences, convergence of geometric series, different tests for
+convergence and divergence, the Integral test, etc.).
+Audience: Undergraduate
+4. Derive and manipulate asymptotic expansions of functions, and use
+these expansions to understand the properties of the functions they
+approximate (e.g., Taylor series, etc.).
+Audience: Undergraduate
+5. Describe objects in three dimensional space and how they interact
+with each other (the coordinate system, vector addition and scalar
+multiplication, the dot product and cross product, etc.).
+Audience: Undergraduate
+6. Describe physical and biological phenomena using mathematical
+models (e.g. linear growth models, logistic growth models, pressure and
+force, moments and center of mass, etc.).
+Audience: Undergraduate
+7. Offer informal mathematical arguments and formal computations
+in English using appropriate mathematical terminology, notation, and
+grammar.
+Audience: Undergraduate',2325,2,35,1);
+INSERT INTO current_course_description VALUES('e449f054-a344-3556-b18a-5333e51ceb82','ay:2026-27','COMP SCI 400','PROGRAMMING III','The third course in our programming fundamentals sequence. Covers balanced search trees, graphs, graph traversal algorithms, hash tables and sets, and complexity analysis and about classes of problems that require each data type. Involves design and implementation using high quality professional code, a medium sized program, that demonstrates knowledge and use of latest language features, tools, and conventions. Additional topics may include inheritance and polymorphism; anonymous inner classes, lambda functions, performance analysis to discover and optimize critical code blocks. Introduces industry standards for writing high-quality, maintainable code.','1. Select and use standard development tools,
+including shells, source control and build systems.
+Audience: Undergraduate
+2. Develop a program including making and describing high and low-level
+design decisions.
+Audience: Undergraduate
+3. Apply, implement, and analyze sorting, tree and graph algorithms.
+Audience: Undergraduate
+4. Select and apply common indexing data structures to represent sets
+and maps.
+Audience: Undergraduate
+5. Design and categorize different types of tests and pick types based on
+the testing scenario.
+Audience: Undergraduate
+6. Identify and solve problems by applying standard methods including
+graph algorithms, balanced trees, and sorting.
+Audience: Undergraduate
+7. Read, analyze and review programs to summarize and evaluate their
+functionality, performance and maintainability.
+Audience: Undergraduate',820,1,35,1);
+CREATE TABLE current_course_requisite (course_id TEXT NOT NULL, period_id TEXT NOT NULL REFERENCES period, text TEXT NOT NULL, tree TEXT CHECK (tree IS NULL OR json_valid(tree)), status TEXT NOT NULL, exclusions TEXT CHECK (exclusions IS NULL OR json_valid(exclusions)), source_page INTEGER, source_column INTEGER, recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), source_file_id INTEGER NOT NULL REFERENCES source_file, PRIMARY KEY (course_id)) STRICT;
+INSERT INTO current_course_requisite VALUES('07eabcce-fdab-3781-99ca-7dc2dc3544ae','ay:2026-27','Satisfied QR-A and (COMP SCI 200, 220, 310, 301, or placement into COMP SCI 300) or (E C E/COMP SCI 252 and E C E 203); graduate/professional standing; declared in Capstone Certificate in COMP SCI. Not open to students with credit for COMP SCI 367.','{"type":"or","args":[{"type":"and","args":[{"type":"gened","code":"QR-A"},{"type":"or","args":[{"type":"course","code":"COMP SCI 200","printed":"COMP SCI 200"},{"type":"course","code":"COMP SCI 220","printed":"COMP SCI 220"},{"type":"course","code":"COMP SCI 310","printed":"COMP SCI 310"},{"type":"course","code":"COMP SCI 301","printed":"COMP SCI 301"},{"type":"placement","targets":["COMP SCI 300"]}]}]},{"type":"and","args":[{"type":"course","code":"COMP SCI/E C E 252","printed":"E C E/COMP SCI 252"},{"type":"course","code":"E C E 203","printed":"E C E 203"}]},{"type":"standing","levels":["graduate/professional"],"only":false},{"type":"program","verb":"declared in","names":["Capstone Certificate in COMP SCI"]}]}','full','["COMP SCI 367"]',811,2,36,2);
+INSERT INTO current_course_requisite VALUES('0ccc7cf0-048e-35a3-8dd3-001dcf3334f7','ay:2026-27','SPANISH 101 or placement into SPANISH 102','{"type":"or","args":[{"type":"course","code":"SPANISH 101","printed":"SPANISH 101"},{"type":"placement","targets":["SPANISH 102"]}]}','full','[]',3404,2,35,1);
+INSERT INTO current_course_requisite VALUES('2c825f2f-8ffd-32eb-b4a5-5ae0b15642db','ay:2026-27','MATH 114 or (MATH 112 and 113) or placement into MATH 221. MATH 211 or MATH 213 does not fulfill the requisite.','{"type":"or","args":[{"type":"course","code":"MATH 114","printed":"MATH 114"},{"type":"and","args":[{"type":"course","code":"MATH 112","printed":"MATH 112"},{"type":"course","code":"MATH 113","printed":"MATH 113"}]},{"type":"placement","targets":["MATH 221"]}]}','full','[]',2325,1,35,1);
+INSERT INTO current_course_requisite VALUES('6e9aa1b1-8d83-3978-8f70-d990571a58c0','ay:2026-27','Sophomore standing. Not open to graduate/professional students','{"type":"and","args":[{"type":"standing","levels":["sophomore"],"only":false},{"type":"audience","text":"Not open to graduate/professional students"}]}','full','[]',2251,1,35,1);
+INSERT INTO current_course_requisite VALUES('9c6bf9c7-02b9-3540-af32-ca0fce138f07','ay:2026-27','(COMP SCI 300 or 320), (MATH 320, 340, 341, 345, 375 or M E/COMP SCI/E C E 532), and (STAT 311, 324, 333, 340, 371, MATH/STAT 309, 431, MATH 331, 531, or E C E 331), or grad/professional standing, or declared in Capstone Cert in Computer Science for Prof','{"type":"or","args":[{"type":"and","args":[{"type":"or","args":[{"type":"course","code":"COMP SCI 300","printed":"COMP SCI 300"},{"type":"course","code":"COMP SCI 320","printed":"COMP SCI 320"}]},{"type":"or","args":[{"type":"course","code":"MATH 320","printed":"MATH 320"},{"type":"course","code":"MATH 340","printed":"MATH 340"},{"type":"course","code":"MATH 341","printed":"MATH 341"},{"type":"course","code":"MATH 345","printed":"MATH 345"},{"type":"course","code":"MATH 375","printed":"MATH 375"},{"type":"course","code":"COMP SCI/E C E/M E 532","printed":"M E/COMP SCI/E C E 532"}]},{"type":"or","args":[{"type":"course","code":"STAT 311","printed":"STAT 311"},{"type":"course","code":"STAT 324","printed":"STAT 324"},{"type":"course","code":"STAT 333","printed":"STAT 333"},{"type":"course","code":"STAT 340","printed":"STAT 340"},{"type":"course","code":"STAT 371","printed":"STAT 371"},{"type":"course","code":"MATH/STAT 309","printed":"MATH/STAT 309"},{"type":"course","code":"MATH/STAT 431","printed":"MATH 431"},{"type":"course","code":"MATH 331","printed":"MATH 331"},{"type":"course","code":"MATH 531","printed":"MATH 531"},{"type":"course","code":"E C E 331","printed":"E C E 331"}]}]},{"type":"standing","levels":["grad/professional"],"only":false},{"type":"program","verb":"declared in","names":["Capstone Cert in Computer Science for Prof"]}]}','full','[]',833,1,35,1);
+INSERT INTO current_course_requisite VALUES('cac576c6-784e-3f56-8a53-6000c77c9a70','ay:2026-27','None','{"type":"none"}','none','[]',814,2,35,1);
+INSERT INTO current_course_requisite VALUES('cb3d7c76-77ff-3904-81cb-3c4a4e2aa8d4','ay:2026-27','None','{"type":"none"}','none','[]',1744,2,35,1);
+INSERT INTO current_course_requisite VALUES('d7d1cfd4-742a-30c0-997e-00a3ce4c6086','ay:2026-27','MATH 222. Not open to students with credit for MATH 341, 345, or 375','{"type":"course","code":"MATH 222","printed":"MATH 222"}','full','["MATH 341","MATH 345","MATH 375"]',2331,1,35,1);
+INSERT INTO current_course_requisite VALUES('ddd2b9ef-a078-3410-a9fc-57703c32e571','ay:2026-27','MATH 217 or 221. MATH 211 or 213 does not fulfill the requisite.','{"type":"or","args":[{"type":"course","code":"MATH 217","printed":"MATH 217"},{"type":"course","code":"MATH 221","printed":"MATH 221"}]}','full','[]',2325,2,35,1);
+INSERT INTO current_course_requisite VALUES('e449f054-a344-3556-b18a-5333e51ceb82','ay:2026-27','COMP SCI 300, graduate/professional standing, or declared in the Capstone Certificate in Computer Sciences for Professionals','{"type":"or","args":[{"type":"course","code":"COMP SCI 300","printed":"COMP SCI 300"},{"type":"standing","levels":["graduate/professional"],"only":false},{"type":"program","verb":"declared in","names":["Capstone Certificate in Computer Sciences for Professionals"]}]}','full','[]',820,1,35,1);
+CREATE TABLE current_program (program_key TEXT NOT NULL, period_id TEXT NOT NULL REFERENCES period, name TEXT NOT NULL, kind TEXT NOT NULL, degree TEXT, qualifier TEXT, parent_key TEXT, option_name TEXT, found INTEGER NOT NULL, cdr_edition_id TEXT, cip_code TEXT, major_code TEXT, cip_status TEXT, cip_reason TEXT, source_page INTEGER, recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), source_file_id INTEGER NOT NULL REFERENCES source_file, PRIMARY KEY (program_key)) STRICT;
+INSERT INTO current_program VALUES('biology-bs-cals','ay:2026-27','Biology, BS (CALS)','major','BS','(CALS)',NULL,NULL,1,'cdr-major-codes:ay:2025-26:1','26.0101','04011','linked',NULL,96,36,56);
+INSERT INTO current_program VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27','Biology: Evolutionary Biology','option','BS','(CALS)','biology-bs-cals','Evolutionary Biology',1,'cdr-major-codes:ay:2025-26:1','26.0101','04011','inherited',NULL,105,35,55);
+INSERT INTO current_program VALUES('computer-sciences-bs','ay:2026-27','Computer Sciences, BS','major','BS',NULL,NULL,NULL,1,'cdr-major-codes:ay:2025-26:1','11.0101','07011','linked',NULL,757,35,55);
+INSERT INTO current_program VALUES('computer-sciences-certificate','ay:2026-27','Computer Sciences, Certificate','certificate','Certificate',NULL,NULL,NULL,1,NULL,NULL,NULL,NULL,NULL,763,35,55);
+CREATE TABLE current_program_requirement_group (program_key TEXT NOT NULL, period_id TEXT NOT NULL REFERENCES period, group_number INTEGER NOT NULL, section TEXT NOT NULL, label TEXT, credits_min INTEGER, credits_max INTEGER, source_page INTEGER, source_column INTEGER, recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), source_file_id INTEGER NOT NULL REFERENCES source_file, PRIMARY KEY (program_key, group_number)) STRICT;
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',1,'CALS First-Year Seminars',NULL,NULL,NULL,98,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',2,'CALS First-Year Seminars','Learning Community/Student Group Courses',NULL,NULL,98,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',3,'CALS First-Year Seminars','The following learning community/student group courses are approved as CALS First-Year Seminars.',NULL,NULL,98,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',4,'CALS International Comparisons','The 3 credit requirement may be fulfilled as either a stand- alone 3 credit course or as a set of courses as listed below.',NULL,NULL,98,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',5,'CALS International Comparisons','The following study abroad courses fulfill the CALS International Comparisons requirement. Only the specific course numbers and titles listed, including Topics titles (in parentheses), are approved to meet the CALS International Comparisons requirement.',NULL,NULL,99,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',6,'CORE REQUIREMENTS Mathematics and Statistics','Complete one of the following:',4,5,99,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',7,'CORE REQUIREMENTS Mathematics and Statistics','Complete one of the following:',3,4,99,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',8,'Chemistry','General Chemistry (Complete one of the following):',5,10,99,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',9,'Chemistry','Organic Chemistry',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',10,'Physics','First Semester Physics (complete one of the following):',4,5,99,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',11,'Physics','Second Semester Physics (complete one of the following):',4,5,99,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',12,'Introductory Biology','Select one of the following options:',10,13,99,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',13,'Introductory Biology','Option A:',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',14,'Introductory Biology','Option B:',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',15,'Introductory Biology','Option C:',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',16,'Foundation Course (complete one of the following):',NULL,NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',17,'A. Cellular and Molecular Biology',NULL,NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',18,'B. Organismal Biology',NULL,NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',19,'B. Organismal Biology','3 ENTOM/ Introduction to Entomology 4',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',20,'B. Organismal Biology','F&W ECOL/3 Ornithology 3',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',21,'B. Organismal Biology','ZOOLOGY F&W ECOL/3 520 Birds of Southern Wisconsin 3',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',22,'B. Organismal Biology','GENETICS 3 545 Genetics Laboratory (approved lab 2 course) GENETICS/3 MD GENET Human Genetics 3 565 GEOSCI/3 ZOOLOGY Invertebrate Paleontology 3 542',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',23,'B. Organismal Biology','3 lab course) 2 MICROBIO 303 Biology of Microorganisms 3 MICROBIO 3 304 Biology of Microorganisms 2 Laboratory (approved lab course)',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',24,'B. Organismal Biology','M M & I/ENTOM/PATH-BIO/Credits Parasitology 3',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',25,'B. Organismal Biology','NTP/NEURODPT/1 Systems Neuroscience 4',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',26,'B. Organismal Biology','3 ZOOLOGY 611 Comparative and Evolutionary 3 Physiology ZOOLOGY 2 612 Comparative Physiology Laboratory 2 (approved lab course)',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',27,'C. Ecology',NULL,NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',28,'C. Ecology','3-4',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',29,'C. Ecology','3 AN SCI 420 Microbiomes of Animal Systems',3,3,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',30,'C. Ecology','BOTANY/3 ZOOLOGY 450 Midwestern Ecological Issues: A Case Study Approach',2,2,101,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',31,'C. Ecology','BOTANY/ General Ecology (approved lab',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',32,'C. Ecology','BOTANY/ENTOM/ Plant-Insect Interactions',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',33,'C. Ecology','BOTANY/ENVIR ST/ Conservation Biology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',34,'C. Ecology','Ecology and Conservation',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',35,'C. Ecology','ENVIR ST/ Wetlands Ecology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',36,'C. Ecology','course)',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',37,'C. Ecology','F&W ECOL/ Principles of Landscape Ecology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',38,'C. Ecology','F&W ECOL/ Climate Change Ecology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',39,'C. Ecology','Study in Animal Biodiversity',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',40,'C. Ecology','MICROBIO/ The Microbiome of Plants, Animals,',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',41,'C. Ecology','(approved lab course)',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',42,'C. Ecology','course)',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',43,'C. Ecology','ZOOLOGY/ Limnology-Conservation of Aquatic',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',44,'C. Ecology','Conservation of Aquatic Resources',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',45,'C. Ecology','(approved lab course)',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',46,'C. Ecology','course)',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',47,'C. Ecology','ZOOLOGY/ Ecology of Fishes',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',48,'C. Ecology','ZOOLOGY/ Ecology of Fishes Lab (approved lab',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',49,'D. Evolution and Systematics',NULL,NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',50,'D. Evolution and Systematics','4 BOTANY 305 Plant Morphology and Evolution 4 (approved lab course) 3 BOTANY 400 Plant Systematics (approved lab 4 course) 3 BOTANY 401 Vascular Flora of Wisconsin 4 (approved lab course)',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',51,'D. Evolution and Systematics','3 Immature Insects (approved lab course)',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',52,'D. Evolution and Systematics','ENVIR ST/3 Extinction of Species 3',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',53,'D. Evolution and Systematics','F&W ECOL/1',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',54,'D. Evolution and Systematics','GENETICS MICROBIO 3 633 Population Genetics 3 450 Diversity, Ecology and Evolution of 3 Microorganisms MICROBIO 1 520 Planetary Microbiology: What Life 3 Here Tells Us About Life Out There MICROBIO 3 525 Field Studies of Planetary 3 Microbiology and Life in the Universe (approved lab course)',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',55,'E. Applied Biology, Agriculture and Natural Resources',NULL,NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',56,'E. Applied Biology, Agriculture and Natural Resources','AMER IND/ANTHRO/Credits BOTANY 474 Ethnobotany',3,4,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',57,'E. Applied Biology, Agriculture and Natural Resources','3 AN SCI/DY SCI/ Comparative Animal Nutrition',3,3,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',58,'E. Applied Biology, Agriculture and Natural Resources','3 AN SCI 361 Breeding and Genetics of Livestock and Companion Animals',3,3,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',59,'E. Applied Biology, Agriculture and Natural Resources','3 BIOCORE 587 Biological Interactions',3,3,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',60,'E. Applied Biology, Agriculture and Natural Resources','3 B M E 430 Biological Interactions with Materials',3,3,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',61,'E. Applied Biology, Agriculture and Natural Resources','3 B M E/MED PHYS/ Microscopy of Life',3,3,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',62,'E. Applied Biology, Agriculture and Natural Resources','PHMCOL-2-3',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',63,'E. Applied Biology, Agriculture and Natural Resources','Sustainability',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',64,'E. Applied Biology, Agriculture and Natural Resources','ENTOM/ Medical Entomology: Biology of',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',65,'E. Applied Biology, Agriculture and Natural Resources','(approved lab course - 4th credit meets lab requirement) ENVIR ST/ Introduction to Environmental',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',66,'E. Applied Biology, Agriculture and Natural Resources','ENVIR ST/ Air Pollution and Human Health',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',67,'E. Applied Biology, Agriculture and Natural Resources','ENVIR ST/ Prescribed Fire: Ecology and',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',68,'E. Applied Biology, Agriculture and Natural Resources','course)',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',69,'E. Applied Biology, Agriculture and Natural Resources','and Ecology (approved lab course)',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',70,'E. Applied Biology, Agriculture and Natural Resources','(approved lab course - 4th credit meets lab requirement)',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',71,'E. Applied Biology, Agriculture and Natural Resources','F&W ECOL/ Diseases of Wildlife',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',72,'E. Applied Biology, Agriculture and Natural Resources','(approved lab course)',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',73,'E. Applied Biology, Agriculture and Natural Resources','FOOD SCI/ Food Microbiology Laboratory',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',74,'E. Applied Biology, Agriculture and Natural Resources','FOOD SCI/ Food Microbiology',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',75,'E. Applied Biology, Agriculture and Natural Resources','M&ENVTOX/ Toxicology I',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',76,'E. Applied Biology, Agriculture and Natural Resources','MED PHYS/ Introduction to Medical Physics',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',77,'E. Applied Biology, Agriculture and Natural Resources','Research',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',78,'E. Applied Biology, Agriculture and Natural Resources','Microbiologists',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',79,'E. Applied Biology, Agriculture and Natural Resources','MICROBIO/ Environmental Microbiology',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',80,'E. Applied Biology, Agriculture and Natural Resources','Bioterrorism',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',81,'E. Applied Biology, Agriculture and Natural Resources','Pathogen Surveillance',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',82,'E. Applied Biology, Agriculture and Natural Resources','PLANTSCI/ Woody Landscape Plant',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',83,'E. Applied Biology, Agriculture and Natural Resources','Science, Regulation & Controversy',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',84,'E. Applied Biology, Agriculture and Natural Resources','1-4 PLANTSCI 378 Study Abroad: Tropical Horticultural',2,2,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',85,'E. Applied Biology, Agriculture and Natural Resources','Systems International Field Study',NULL,NULL,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',86,'E. Applied Biology, Agriculture and Natural Resources','3 PLANTSCI/ Environmental Biophysics',3,3,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',87,'E. Applied Biology, Agriculture and Natural Resources','3-4',NULL,NULL,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',88,'E. Applied Biology, Agriculture and Natural Resources','Improvement',NULL,NULL,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',89,'E. Applied Biology, Agriculture and Natural Resources','Biological and Philosophical Issues',NULL,NULL,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',90,'CAPSTONE REQUIREMENT','Two credits minimum required. With advisor approval, directed study or research-based senior thesis in a 3-4 biological science discipline can also count. The experience must be completed after the first year of an introductory biology sequence above. The capstone experience will 3 normally be completed during the student’s final two or 3 three semesters. Also, a subset of laboratory courses has been approved for capstone. The following courses, along with 682s and 692s in biological science departments (taken senior year), can be accepted as fulfilling the capstone experience.',NULL,NULL,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',91,'CAPSTONE REQUIREMENT','3 BOTANY/ General Ecology',4,4,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',92,'CAPSTONE REQUIREMENT','2 access)',NULL,NULL,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',93,'CAPSTONE REQUIREMENT','3 Conservation and Regeneration',NULL,NULL,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',94,'CAPSTONE REQUIREMENT','3 ZOOLOGY 316 Laboratory for Limnology- Conservation of Aquatic Resources',2,3,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',95,'CAPSTONE REQUIREMENT','3 ZOOLOGY 555 Laboratory in Developmental Biology',3,3,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-bs-cals','ay:2026-27',96,'CAPSTONE REQUIREMENT','2 ZOOLOGY 612 Comparative Physiology Laboratory',2,2,103,2,36,56);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',1,'CORE REQUIREMENTS Mathematics and Statistics','Complete one of the following:',4,5,105,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',2,'CORE REQUIREMENTS Mathematics and Statistics','Complete one of the following:',3,4,105,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',3,'Chemistry','General Chemistry (Complete one of the following):',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',4,'Chemistry','Organic Chemistry',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',5,'Physics','First Semester Physics (Complete one of the following):',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',6,'Physics','Second Semester Physics (complete one of the following):',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',7,'Introductory Biology','Complete one sequence:',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',8,'Introductory Biology','Option A:',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',9,'Introductory Biology','Option B:',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',10,'Introductory Biology','Option C:',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',11,'Foundation Course (complete one of the following):',NULL,NULL,NULL,106,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',12,'Foundation Course (complete one of the following):','Credits',NULL,NULL,106,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',13,'Foundation Course (complete one of the following):','5-10',NULL,NULL,106,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',14,'Required Evolutionary Biology Course','ZOOLOGY/4-5 ANTHRO/ Evolutionary Biology',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',15,'A. Cellular and Molecular Biology','8-10',NULL,NULL,106,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',16,'A. Cellular and Molecular Biology','Credits',NULL,NULL,106,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',17,'A. Cellular and Molecular Biology','10-13',NULL,NULL,106,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',18,'A. Cellular and Molecular Biology','BIOCHEM/13 M M & I 575 Biology of Viruses',2,2,106,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',19,'A. Cellular and Molecular Biology','BIOCHEM/GENETICS/10 Eukaryotic Molecular Biology',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',20,'A. Cellular and Molecular Biology','BMOLCHEM/ Microbiology at Atomic Resolution',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',21,'A. Cellular and Molecular Biology','BOTANY/ENTOM/ Plant-Microbe Interactions:',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',22,'A. Cellular and Molecular Biology','Regenerative Biology',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',23,'A. Cellular and Molecular Biology','Disease',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',24,'A. Cellular and Molecular Biology','Diseases',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',25,'A. Cellular and Molecular Biology','Conservation and Regeneration',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',26,'A. Cellular and Molecular Biology','GENETICS/ Functional Genomics of Brain',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',27,'A. Cellular and Molecular Biology','GENETICS/ Cancer Genetics',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',28,'A. Cellular and Molecular Biology','H ONCOL/ Radiobiology',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',29,'A. Cellular and Molecular Biology','Machines',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',30,'A. Cellular and Molecular Biology','MICROBIO/ Soil Microbiology and Biochemistry',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',31,'A. Cellular and Molecular Biology','M M & I/PATH- Immunology',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',32,'A. Cellular and Molecular Biology','of Memory',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',33,'A. Cellular and Molecular Biology','NTP/ Cellular and Molecular Neuroscience',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',34,'A. Cellular and Molecular Biology','ONCOLOGY/ General Virology-Multiplication of M M & I/ Viruses',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',35,'A. Cellular and Molecular Biology','Uncultured Antibiotic-Producing',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',36,'A. Cellular and Molecular Biology','Microbes (approved lab course)',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',37,'A. Cellular and Molecular Biology','Pharmacology and Toxicology',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',38,'A. Cellular and Molecular Biology','(approved lab course)',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',39,'A. Cellular and Molecular Biology','Editing',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',40,'A. Cellular and Molecular Biology','Disease',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',41,'A. Cellular and Molecular Biology','ZOOLOGY/ Neurobiology',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',42,'A. Cellular and Molecular Biology','3 ZOOLOGY 555 Laboratory in Developmental',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',43,'A. Cellular and Molecular Biology','Biology (approved lab course)',NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',44,'A. Cellular and Molecular Biology','3 ZOOLOGY 570 Cell Biology',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',45,'A. Cellular and Molecular Biology','3 Disease/Disorder Research Lab',NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',46,'A. Cellular and Molecular Biology','(approved lab course)',NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',47,'A. Cellular and Molecular Biology','3 ZOOLOGY 655 Modeling Neurodevelopmental',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',48,'A. Cellular and Molecular Biology','Disease',NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',49,'B. Organismal Biology',NULL,NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',50,'B. Organismal Biology','ANTHRO/PSYCH/3 Biology of Mind',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',51,'B. Organismal Biology','2-3 (approved lab course)',NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',52,'B. Organismal Biology','BOTANY/3 Fungi (approved lab course)',4,4,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',53,'B. Organismal Biology','BOTANY/3 Biology of the Fungi',2,2,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',54,'B. Organismal Biology','BOTANY/3 F&W ECOL 402 Dendrology: Woody Plant Identification and Ecology (approved lab course)',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',55,'B. Organismal Biology','3 BOTANY 500 Plant Physiology (approved lab course)',3,4,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',56,'B. Organismal Biology','4 CS&D 503 Neural Mechanisms of Speech, Hearing and Language',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',57,'B. Organismal Biology','3 DY SCI 378 Lactation Physiology (approved lab course)',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',58,'B. Organismal Biology','ENTOM/3 ZOOLOGY 302 Introduction to Entomology (approved lab course)',4,4,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',59,'B. Organismal Biology','GENETICS/3 Human Genetics',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',60,'B. Organismal Biology','lab course)',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',61,'B. Organismal Biology','Laboratory (approved lab course)',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',62,'B. Organismal Biology','M M & I/ENTOM/ Parasitology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',63,'B. Organismal Biology','NTP/NEURODPT/ Systems Neuroscience',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',64,'B. Organismal Biology','Oncology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',65,'B. Organismal Biology','Human Diseases',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',66,'B. Organismal Biology','Vertebrates (approved lab course)',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',67,'B. Organismal Biology','Physiology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',68,'B. Organismal Biology','(approved lab course)',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,'C. Ecology',NULL,NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',70,'C. Ecology','4 F&W ECOL 550 Forest Ecology 3',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',71,'C. Ecology','2 F&W ECOL/ Principles of Landscape Ecology 2',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',72,'C. Ecology','F&W ECOL/2 Climate Change Ecology 3',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,'C. Ecology','GENETICS MICROBIO/4 528 Study Abroad: International Field 1 Study in Animal Biodiversity The Microbiome of Plants, Animals, 3',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',74,'D. Evolution and Systematics',NULL,NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',75,'D. Evolution and Systematics','Credits Populations',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',76,'D. Evolution and Systematics','BOTANY/3 Phylogenetic Analysis of Molecular',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',77,'D. Evolution and Systematics','ENTOM/GENETICS/3 Molecular Ecology',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',78,'D. Evolution and Systematics','ENVIR ST/3 F&W ECOL/ Extinction of Species',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',79,'D. Evolution and Systematics','3 GENETICS 468 General Genetics 2',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',80,'D. Evolution and Systematics','Microorganisms',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',81,'D. Evolution and Systematics','Here Tells Us About Life Out There',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',82,'D. Evolution and Systematics','Microbiology and Life in the',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',83,'D. Evolution and Systematics','Universe (approved lab course)',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',84,'D. Evolution and Systematics','Why Modern Medicine Needs',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',85,'D. Evolution and Systematics','Evolutionary Biology',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',86,'D. Evolution and Systematics','Human Behavior',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',87,'D. Evolution and Systematics','Lab (approved lab course)',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,'E. Applied Biology, Agriculture and Natural Resources',NULL,NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',89,'E. Applied Biology, Agriculture and Natural Resources','Silviculture: Applied Forest Ecology 3-4',NULL,NULL,109,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',90,'E. Applied Biology, Agriculture and Natural Resources','(approved lab course - 4th credit meets lab requirement) Environmental Data Science 3 Diseases of Wildlife 3 Wildlife Management Techniques 3 (approved lab course) Food Microbiology Laboratory 2 (approved lab course) Food Microbiology 3 The Genomic Revolution 3 Emerging Infectious Diseases and 2 Bioterrorism Introduction to Medical Physics 2 Methods for Neuroimaging 3 Research General Bioinformatics for 3 Microbiologists Environmental Microbiology 3 Human Nutritional Needs 3 Topics in Environmental Viral 3 Pathogen Surveillance Toxicology I 3 Woody Landscape Plant 4 Identification, Culture, and Use Cropping Systems 3 Forage Management and Utilization 3 Plant Breeding and Biotechnology 3 Genetically Modified Crops: 2 Science, Regulation & Controversy World Vegetable Crops 3 Study Abroad: Tropical Horticultural 2 Systems International Field Study Principles of Plant Breeding 3 Environmental Biophysics 3 Molecular Approaches for Crop 3 Improvement Plant Disease Resistance 2-3 Soil Biology 3 Soil and Environmental Chemistry 3 Human/Animal Relationships: 3 Biological and Philosophical Issues',NULL,NULL,109,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',91,'EVOLUTIONARY BIOLOGY SEMINAR',NULL,NULL,NULL,110,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,'CAPSTONE REQUIREMENT','Two credits minimum required. With advisor approval, directed study or research-based senior thesis in a biological science discipline can also count. The experience must be completed after the first year of an introductory biology sequence above. The capstone experience will normally be completed during the student’s final two or three semesters. Also, a subset of laboratory courses has been approved for capstone. The following courses, along with 682s and 692s in biological science departments (taken senior year), can be accepted as fulfilling the capstone experience.',NULL,NULL,110,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-bs','ay:2026-27',1,'REQUIREMENTS FOR THE MAJOR FOUNDATIONAL MATH COURSES',NULL,NULL,NULL,759,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-bs','ay:2026-27',2,'BASIC COMPUTER SCIENCES',NULL,NULL,NULL,759,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-bs','ay:2026-27',3,'ADDITIONAL MATHEMATICS Linear Algebra','Complete one:',NULL,NULL,759,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-bs','ay:2026-27',4,'Probability or Statistics','Complete one:',NULL,NULL,759,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-bs','ay:2026-27',5,'ADVANCED COMPUTER SCIENCE COURSES Theory of Computer Science','Complete one:',3,3,760,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-bs','ay:2026-27',6,'Software & Hardware','Complete two:',6,8,760,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-bs','ay:2026-27',7,'Software & Hardware','or COMP SCI 538Introduction to the Theory and Design of Programming Languages',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-bs','ay:2026-27',8,'Applications','Complete one:',3,3,760,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-bs','ay:2026-27',9,'Electives','Complete two:',6,8,760,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',1,'REQUIREMENTS REQUIREMENTS','Required Course',NULL,NULL,763,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',2,'REQUIREMENTS REQUIREMENTS','Two courses numbered 400-679:',6,8,763,1,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',3,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Software Engineering',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',4,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Numerical Linear Algebra',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',5,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Numerical Analysis',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',6,'REQUIREMENTS REQUIREMENTS','COMP SCI/DS/ Wearable Technology',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',7,'REQUIREMENTS REQUIREMENTS','Computing',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',8,'REQUIREMENTS REQUIREMENTS','COMP SCI/E C E/ Introduction to Optimization',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',9,'REQUIREMENTS REQUIREMENTS','COMP SCI/I SY E/ Linear Optimization',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',10,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Advanced Linear Programming',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',11,'REQUIREMENTS REQUIREMENTS','COMP SCI/E C E/ Matrix Methods in Machine Learning',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',12,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Image Processing',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',13,'REQUIREMENTS REQUIREMENTS','Languages and Compilers',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',14,'REQUIREMENTS REQUIREMENTS','Design of Programming Languages',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',15,'REQUIREMENTS REQUIREMENTS','COMP SCI/E C E/ Introduction to Artificial Neural',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',16,'REQUIREMENTS REQUIREMENTS','Science',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',17,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Introduction to Computer',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',18,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Probability and Information Theory',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',19,'REQUIREMENTS REQUIREMENTS','Design and Implementation',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',20,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Biomedical Image Analysis',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',21,'REQUIREMENTS REQUIREMENTS','Interaction',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',22,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Introduction to Bioinformatics',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',23,'REQUIREMENTS REQUIREMENTS','COMP SCI/ Virtual Reality',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',24,'REQUIREMENTS REQUIREMENTS','Computing',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_group VALUES('computer-sciences-certificate','ay:2026-27',25,'REQUIREMENTS REQUIREMENTS','Two additional courses, chosen from courses numbered 400-679 (above) or these:',5,8,764,1,35,55);
+CREATE TABLE current_program_requirement_item (program_key TEXT NOT NULL, period_id TEXT NOT NULL REFERENCES period, group_number INTEGER NOT NULL, item_number INTEGER NOT NULL, alternative INTEGER NOT NULL, courses TEXT NOT NULL CHECK (json_valid(courses)), title TEXT, credits_min INTEGER, credits_max INTEGER, source_page INTEGER, source_column INTEGER, recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), source_file_id INTEGER NOT NULL REFERENCES source_file, PRIMARY KEY (program_key, group_number, item_number, alternative)) STRICT;
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,1,1,'["AN SCI 135"]','Grand Challenges and Career Opportunities in Animal and Dairy Sciences',1,1,98,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,2,1,'["BIOCHEM 100"]','Biochemistry First-Year Seminar',1,1,98,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,3,1,'["COUN PSY 125"]','The Wisconsin Experience Seminar',1,1,98,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,4,1,'["FW ECOL 101"]','Orientation to Wildlife Ecology',1,1,98,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,5,1,'["FW ECOL 105"]','Environment, Pollutants, and You',3,3,98,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,6,1,'["GENETICS 155"]','Freshman Seminar in Genetics',1,1,98,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,7,1,'["INTEGSCI 100"]','Exploring Biology',2,2,98,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,8,1,'["INTEGSCI 140"]','Exploring Service in STEM',1,1,98,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,9,1,'["INTER-AG 155"]','Issues in Agriculture, Environment, and Life Sciences',1,1,98,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,10,1,'["LSC 155"]','First-Year Seminar in Science Communication',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,11,1,'["MICROBIO 150"]','Microbiomes and Microbiology - First-Year Seminar',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,12,1,'["PLANTSCI/AGROECOL 100"]','First-Year Seminar in Agroecology and Plant Science',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,13,1,'["PL PATH 155"]','Food Frontlines: Security, Sustainability, and Survival',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',1,14,1,'["SOIL SCI 155"]','First-year Seminar in Soil and Environmental Sciences',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',3,1,1,'["COUN PSY 117"]','PEOPLE First Year Seminar',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',3,2,1,'["INTEGSCI 110"]','BioHouse Seminar: Biology for the 21st Century',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',3,3,1,'["INTER-AG 117"]','GreenHouse Roots Seminar',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',3,4,1,'["INTER-AG 140"]','CALS QuickStart: Foundations',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',3,5,1,'["INTER-AG 175"]','WISE Seminar',1,1,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,1,1,'["A A E/ENVIR ST 244"]','The Environment and the Global Economy',4,4,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,2,1,'["A A E 319"]','The International Agricultural Economy',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,3,1,'["A A E/NUTR SCI 350"]','World Hunger and Malnutrition',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,4,1,'["A A E 352"]','Global Health: Economics, Natural Systems, and Policy (approved for enrollments Summer 2021 and later)',4,4,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,5,1,'["A A E/INTL ST 373"]','Globalization, Poverty and Development',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,6,1,'["A A E/INTL ST 374"]','The Growth and Development of Nations in the Global Economy',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,7,1,'["A A E/ECON 473"]','Economic Growth and Development in Southeast Asia',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,8,1,'["A A E/ECON 474"]','Economic Problems of Developing Areas',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,9,1,'["A A E/ECON/INTL BUS 462"]','Latin American Economic Development',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,10,1,'["A A E/ECON 477"]','Agricultural and Economic Development in Africa',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,11,1,'["AGROECOL 377"]','Global Food Production and Health',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,12,1,'["AN SCI/DY SCI 370"]','Livestock Production and Health in Agricultural Development',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,13,1,'["ASIAN/HISTORY/POLI SCI 255"]','Introduction to East Asian Civilizations (approved for enrollments Summer 2021 and later)',3,4,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,14,1,'["CE SOC/SOC 341"]','Labor in Global Food Systems (approved for enrollments Summer 2020 and later)',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,15,1,'["CE SOC/ENVIR ST/SOC 540"]','Sociology of International Development, Environment, and Sustainability',3,3,98,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,16,1,'["CSCS 500"]','Global Health and Communities: From Research to Praxis',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,17,1,'["DY SCI 471"]','Food Production Systems and Sustainability',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,18,1,'["ENTOM/ENVIR ST 201"]','Insects and Human Culture-a Survey Course in Entomology',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,19,1,'["ENTOM/ENVIR ST 205"]','Our Planet, Our Health (approved for enrollments Fall 2026 and later)',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,20,1,'["ENTOM/ZOOLOGY 371"]','Medical Entomology: Biology of Vector and Vector-borne Diseases',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,21,1,'["FW ECOL/ENVIR ST 100"]','Forests of the World (approved for enrollments Summer 2020 and later)',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,22,1,'["FW ECOL/ENVIR ST/ZOOLOGY 360"]','Extinction of Species',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,23,1,'["LSC 251"]','Science, Media and Society (approved for enrollments Summer 2020 and later)',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,24,1,'["PL PATH/BOTANY 123"]','Plants, Parasites, and People',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,25,1,'["PL PATH 311"]','Global Food Security',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',4,26,1,'["PLANTSCI 370"]','World Vegetable Crops',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',5,1,1,'["BIOCHEM 307"]','Study Abroad: Introduction to Biological Sciences Research in Japan (approved for enrollments Fall 2026 and later)',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',5,2,1,'["NUTR SCI/INTER-AG 421"]','Global Health Field Experience (UW Mobile Clinics and Health Care in Uganda)',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',5,3,1,'["INTER-AG 321","INTER-AG/NUTR SCI 421"]','Study Abroad Pre-Departure Seminar and Global Health Field Experience (UW Global Health Community Health and Asset-Based Community Development in Sri Lanka)',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',5,4,1,'["INTER-AG 321","INTER-AG/NUTR SCI 421"]','Study Abroad Pre-Departure Seminar and Global Health Field Experience (UW Agriculture, Health and Nutrition in Uganda)',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',5,5,1,'["INTER-AG/NUTR SCI 421"]','Global Health Field Experience (UW Health, Education and Tanzanian Culture)',3,3,99,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',6,1,1,'["MATH 221"]','Calculus and Analytic Geometry 1',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',6,2,1,'["MATH 211"]','Survey of Calculus 1',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',7,1,1,'["STAT 240"]','Data Science Modeling I',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',7,2,1,'["STAT 301"]','Introduction to Statistical Methods',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',7,3,1,'["STAT 324"]','Introduction to Statistics for Science and Engineering',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',7,4,1,'["STAT 371"]','Introductory Applied Statistics for the Life Sciences',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',8,1,1,'["CHEM 103","CHEM 104"]','General Chemistry I and General Chemistry II',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',8,2,1,'["CHEM 109"]','Advanced General Chemistry',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',8,3,1,'["CHEM 115","CHEM 116"]','Chemical Principles I and Chemical Principles II',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',9,1,1,'["CHEM 343"]','Organic Chemistry I',3,3,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',9,2,1,'["CHEM 344"]','Introductory Organic Chemistry Laboratory',2,2,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',9,3,1,'["CHEM 345"]','Organic Chemistry II',3,3,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',10,1,1,'["PHYSICS 103"]','General Physics',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',10,2,1,'["PHYSICS 201"]','General Physics',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',10,3,1,'["PHYSICS 207"]','General Physics',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',11,1,1,'["PHYSICS 104"]','General Physics',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',11,2,1,'["PHYSICS 202"]','General Physics',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',11,3,1,'["PHYSICS 208"]','General Physics',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',13,1,1,'["BIOLOGY/BOTANY/ZOOLOGY 151"]','Introductory Biology',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',13,2,1,'["BIOLOGY/BOTANY/ZOOLOGY 152"]','Introductory Biology',NULL,NULL,99,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',14,1,1,'["BIOCORE 381"]','Evolution, Ecology, and Genetics',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',14,2,1,'["BIOCORE 382"]','Evolution, Ecology, and Genetics Laboratory',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',14,3,1,'["BIOCORE 383"]','Cellular Biology',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',14,4,1,'["BIOCORE 384"]','Cellular Biology Laboratory',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',14,5,1,'["BIOCORE 485"]','Principles of Physiology',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',15,1,1,'["ZOOLOGY/BIOLOGY 101"]','Animal Biology',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',15,2,1,'["ZOOLOGY/BIOLOGY 102"]','Animal Biology Laboratory',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',15,3,1,'["BOTANY/BIOLOGY 130"]','General Botany',NULL,NULL,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',16,1,1,'["BIOCHEM 501"]','Introduction to Biochemistry',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',16,2,1,'["BIOCHEM 508"]','General Biochemistry II',3,4,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',16,3,1,'["BIOCORE 381","BIOCORE 383"]','Evolution, Ecology, and Genetics and Cellular Biology',6,6,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',16,4,1,'["GENETICS 466"]','Principles of Genetics',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',16,5,1,'["GENETICS 468"]','General Genetics 2',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',16,6,1,'["MICROBIO 470"]','Microbial Genetics & Molecular Machines',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,1,1,'["AN SCI 336"]','Animal Growth and Development',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,2,1,'["AN SCI 362"]','Veterinary Genetics',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,3,1,'["AN SCI 366"]','Concepts in Genomics',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,4,1,'["BIOCHEM 501"]','Introduction to Biochemistry',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,5,1,'["BIOCHEM 507"]','General Biochemistry I',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,6,1,'["BIOCHEM 508"]','General Biochemistry II',3,4,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,7,1,'["BIOCHEM/NUTR SCI 510"]','Nutritional Biochemistry and Metabolism',3,3,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,8,1,'["BIOCHEM/NUTR SCI 560"]','Principles of Human Disease and Biotechnology',2,2,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,9,1,'["BIOCHEM/M M","I 575"]','Biology of Viruses',2,2,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,10,1,'["BIOCHEM 601"]','Protein and Enzyme Structure and Function',2,2,100,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,11,1,'["BIOCHEM/GENETICS/MICROBIO 612"]','Prokaryotic Molecular Biology',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,12,1,'["BIOCHEM/GENETICS/MD GENET 620"]','Eukaryotic Molecular Biology',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,13,1,'["BIOCHEM/BOTANY 621"]','Plant Biochemistry',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,14,1,'["BIOCHEM 625"]','Mechanisms of Action of Vitamins and Minerals',2,2,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,15,1,'["BIOCHEM/GENETICS 631"]','Plant Genetics and Development',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,16,1,'["BMOLCHEM/MICROBIO 668"]','Microbiology at Atomic Resolution',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,17,1,'["BOTANY/ENTOM/PL PATH 505"]','Plant-Microbe Interactions: Molecular and Ecological Aspects',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,18,1,'["CRB 640"]','Fundamentals of Stem Cell and Regenerative Biology',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,19,1,'["CRB 670"]','Biology of Cardiac Function and Disease',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,20,1,'["DERM 601"]','Skin Biology and Skin Diseases',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,21,1,'["DERM 602"]','Advances in Skin Biology and Skin Diseases',2,2,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,22,1,'["GENETICS 466"]','Principles of Genetics',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,23,1,'["GENETICS 467"]','General Genetics 1',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,24,1,'["GENETICS 520"]','Neurogenetics',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,25,1,'["GENETICS 525"]','Epigenetics',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,26,1,'["GENETICS 527"]','Developmental Genetics for Conservation and Regeneration',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,27,1,'["GENETICS 588"]','Immunogenetics',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,28,1,'["GENETICS 605"]','Clinical Cases in Medical Genetics',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,29,1,'["GENETICS 627"]','Animal Developmental Genetics',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,30,1,'["GENETICS/NEURODPT 650"]','Functional Genomics of Brain Disorders',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,31,1,'["GENETICS/MD GENET 662"]','Cancer Genetics',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,32,1,'["H ONCOL/MED PHYS 410"]','Radiobiology',2,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,33,1,'["MICROBIO 345"]','Introduction to Disease Biology',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,34,1,'["MICROBIO 470"]','Microbial Genetics & Molecular Machines',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,35,1,'["MICROBIO/SOIL SCI 523"]','Soil Microbiology and Biochemistry',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,36,1,'["MICROBIO 626"]','Microbial and Cellular Metabolomics',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,37,1,'["M M","I 341"]','Immunology',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,38,1,'["M M","I/PATH-BIO 528"]','Immunology',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,39,1,'["NEURODPT/NTP 610"]','Cellular and Molecular Neuroscience',4,4,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,40,1,'["NEURODPT 629"]','Molecular and Cellular Mechanisms of Memory',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,41,1,'["ONCOLOGY/M M","I/PL PATH 640"]','General Virology-Multiplication of Viruses',3,3,100,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,42,1,'["PHM SCI 254"]','Tiny Earth Genomics - Researching Uncultured Antibiotic-Producing Microbes (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,43,1,'["PHM SCI 558"]','Laboratory Techniques in Pharmacology and Toxicology (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,44,1,'["PLANTSCI 340"]','Plant Genome Engineering and Editing',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,45,1,'["ZOOLOGY 370"]','General Molecular Biology',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,46,1,'["ZOOLOGY 444"]','Neuronal Cell Biology in Health and Disease',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,47,1,'["ZOOLOGY 470"]','Introduction to Animal Development',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,48,1,'["ZOOLOGY/PSYCH 523"]','Neurobiology',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,49,1,'["ZOOLOGY 555"]','Laboratory in Developmental Biology (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,50,1,'["ZOOLOGY 570"]','Cell Biology',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,51,1,'["ZOOLOGY 604"]','Computer-based Gene and Disease/Disorder Research Lab (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',17,52,1,'["ZOOLOGY 655"]','Modeling Neurodevelopmental Disease',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,1,1,'["AN SCI/DY SCI 373"]','Animal Physiology',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,2,1,'["AN SCI 377"]','Integrative Animal Physiology Laboratory (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,3,1,'["AN SCI/DY SCI 434"]','Reproductive Physiology (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,4,1,'["ANAT&PHY 335"]','Physiology (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,5,1,'["ANAT&PHY 337"]','Human Anatomy',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,6,1,'["ANAT&PHY 338"]','Human Anatomy Laboratory (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,7,1,'["ANAT&PHY 435"]','Fundamentals of Human Physiology (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,8,1,'["ANTHRO/PSYCH/ZOOLOGY 619"]','Biology of Mind',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,9,1,'["BIOCORE 486"]','Principles of Physiology Laboratory (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,10,1,'["BOTANY 300"]','Plant Anatomy (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,11,1,'["BOTANY 330"]','Algae (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,12,1,'["BOTANY/PL PATH 332"]','Fungi (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,13,1,'["BOTANY/PL PATH 333"]','Biology of the Fungi',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,14,1,'["BOTANY/F&W ECOL 402"]','Dendrology: Woody Plant Identification and Ecology (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,15,1,'["BOTANY 500"]','Plant Physiology (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,16,1,'["CS&D 503"]','Neural Mechanisms of Speech, Hearing and Language',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',18,17,1,'["DY SCI 378"]','Lactation Physiology (approved lab course)',NULL,NULL,101,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',19,1,1,'["ZOOLOGY ENTOM 321"]','302 (approved lab course) Physiology of Insects 3',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',19,2,1,'["ENTOM 331"]','Taxonomy of Mature Insects 4 (approved lab course)',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',21,1,1,'["ZOOLOGY 2"]','521',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',22,1,1,'["KINES 314"]','Physiology of Exercise (approved 4',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',23,1,1,'["MICROBIO M M","I 301"]','526 Physiology of Microorganisms 3 Pathogenic Bacteriology 2',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',24,1,1,'["ZOOLOGY 3"]','350',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,1,1,'["PSYCH 611"]',NULL,NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,2,1,'["NUTR SCI 3"]','431 Nutrition in the Life Span 3',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,3,1,'["NUTR SCI ONCOLOGY 5"]','631 Clinical Nutrition I 3 401 Introduction to Experimental 2 Oncology',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,4,1,'["PATH 404"]','Pathophysiologic Principles of 3 Human Diseases',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,5,1,'["PSYCH 406"]','Psychology of Perception 3-4',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,6,1,'["PSYCH 414"]','Cognitive Psychology 3',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,7,1,'["PSYCH 454"]','Behavioral Neuroscience 3',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,8,1,'["PSYCH 513"]','Hormones, Brain, and Behavior 4',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,9,1,'["ZOOLOGY 2"]','303 Aquatic Invertebrate Biology 3',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',25,10,1,'["ZOOLOGY 4"]','ZOOLOGY 403 Endocrinology 3 430 Comparative Anatomy of 5 Vertebrates (approved lab course)',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',26,1,1,'["ZOOLOGY 3"]','620 Neuroethology Seminar 2',NULL,NULL,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',27,1,1,'["AGROECOL 370"]','Grassland Ecology',3,3,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',28,1,1,'["ANTHRO 444"]','Primate Nutritional Ecology',3,3,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',30,1,1,'["BOTANY 455"]','The Vegetation of Wisconsin (approved lab course)',4,4,101,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',31,1,1,'["ZOOLOGY 460"]','course)',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',32,1,1,'["ZOOLOGY 473"]',NULL,NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',33,1,1,'["F&W ECOL/ZOOLOGY 516"]',NULL,NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',33,2,1,'["ENTOM 344"]','From Flowers to Food: Pollinator',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',34,1,1,'["ENTOM 450"]','Basic and Applied Insect Ecology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',34,2,1,'["ENTOM 490"]','Biodiversity and Global Change',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',35,1,1,'["LAND ARC 361"]',NULL,NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',35,2,1,'["F&W ECOL 448"]','Disturbance Ecology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',35,3,1,'["F&W ECOL 550"]','Forest Ecology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',35,4,1,'["F&W ECOL 551"]','Forest Ecology Lab (approved lab',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',37,1,1,'["LAND ARC/ZOOLOGY 565"]',NULL,NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',38,1,1,'["ZOOLOGY 660"]',NULL,NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',38,2,1,'["GENETICS 528"]','Study Abroad: International Field',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',40,1,1,'["BOTANY 335"]','and Humans',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',40,2,1,'["PL PATH 300"]','Introduction to Plant Pathology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',41,1,1,'["PL PATH 315"]','Plant Microbiomes (approved lab',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',42,1,1,'["ZOOLOGY 304"]','Marine Biology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',43,1,1,'["ENVIR ST 315"]','Resources',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',43,2,1,'["ZOOLOGY 316"]','Laboratory for Limnology-',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',45,1,1,'["ZOOLOGY 320"]','Field Marine Biology (approved lab',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',46,1,1,'["ZOOLOGY 333"]','Marine Ecology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',47,1,1,'["ENVIR ST 510"]',NULL,NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',48,1,1,'["ENVIR ST 511"]','course)',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',49,1,1,'["ANTHRO 302"]','Hominoid Evolution',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',49,2,1,'["ANTHRO 304"]','Heredity, Environment and Human Populations',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',49,3,1,'["ANTHRO/BOTANY/ZOOLOGY 410"]','Evolutionary Biology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',49,4,1,'["ANTHRO 411"]','The Evolution of the Genus, Homo',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',49,5,1,'["ANTHRO 458"]','Primate Behavioral Ecology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',49,6,1,'["ANTHRO 603"]','Seminar in Evolutionary Theory',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',49,7,1,'["BIOLOGY/GENETICS 522"]','Communicating Evolutionary Biology',NULL,NULL,102,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',50,1,1,'["BOTANY 422"]','Plant Geography 3',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',50,2,1,'["BOTANY/PL PATH 563"]','Phylogenetic Analysis of Molecular 3 Data',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',50,3,1,'["ENTOM 432"]','Taxonomy and Bionomics of 4',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',51,1,1,'["ENTOM/GENETICS/ZOOLOGY 3"]','Molecular Ecology 3 624',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',53,1,1,'["ZOOLOGY GENETICS 2"]','360 468 General Genetics 2 3',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',54,1,1,'["PATH-BIO 4"]','307 Superbugs, Sex, & Drugs: 2 Why Modern Medicine Needs Evolutionary Biology',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',54,2,1,'["PSYCH 449"]','Animal Behavior 3',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',54,3,1,'["PSYCH 450"]','Primate Psychology: Insights into 3 Human Behavior',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',54,4,1,'["ZOOLOGY ZOOLOGY 2"]','-3 300 Invertebrate Biology and Evolution 3 301 Invertebrate Biology and Evolution 2 Lab (approved lab course)',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',54,5,1,'["ZOOLOGY 3"]','ZOOLOGY 415 Genetics of Human History 3 425 Behavioral Ecology 3',NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',55,1,1,'["A A E/NUTR SCI 350"]','World Hunger and Malnutrition',3,3,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',55,2,1,'["AGROECOL 377"]','Global Food Production and Health',3,3,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',57,1,1,'["NUTR SCI 311"]',NULL,NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',57,2,1,'["AN SCI/DY SCI 320"]','Animal Health and Disease',3,3,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',62,1,1,'["M/PHYSICS/RADIOL 619"]',NULL,NULL,NULL,102,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',62,2,1,'["BOTANY 403"]','Field Collections and Identification',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',62,3,1,'["DY SCI 471"]','Food Production Systems and',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',63,1,1,'["ENTOM 351"]','Principles of Economic Entomology',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',64,1,1,'["ZOOLOGY 371"]','Vector and Vector-borne Diseases',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',65,1,1,'["POP HLTH 471"]','Health',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',66,1,1,'["POP HLTH 502"]',NULL,NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',67,1,1,'["LAND ARC 581"]','Implementation (approved lab',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',68,1,1,'["F&W ECOL 306"]','Terrestrial Vertebrates: Life History',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',69,1,1,'["F&W ECOL 410"]','Silviculture: Applied Forest Ecology',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',70,1,1,'["F&W ECOL 458"]','Environmental Data Science',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',71,1,1,'["SURG SCI 548"]',NULL,NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',71,2,1,'["F&W ECOL 561"]','Wildlife Management Techniques',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',73,1,1,'["MICROBIO 324"]','(approved lab course)',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',74,1,1,'["MICROBIO 325"]',NULL,NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',74,2,1,'["GENETICS 548"]','The Genomic Revolution',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',75,1,1,'["ONCOLOGY/PHM SCI/PHMCOL-M/POP HLTH 625"]',NULL,NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',76,1,1,'["PHYSICS 265"]',NULL,NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',76,2,1,'["MED PHYS 651"]','Methods for Neuroimaging',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',77,1,1,'["MICROBIO 357"]','General Bioinformatics for',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',79,1,1,'["SOIL SCI 425"]',NULL,NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',79,2,1,'["M M","I 554"]','Emerging Infectious Diseases and',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',80,1,1,'["NUTR SCI 332"]','Human Nutritional Needs',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',80,2,1,'["PATH 501"]','Topics in Environmental Viral',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',82,1,1,'["LAND ARC 263"]','Identification, Culture, and Use',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',82,2,1,'["PLANTSCI 300"]','Cropping Systems',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',82,3,1,'["PLANTSCI 302"]','Forage Management and Utilization',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',82,4,1,'["PLANTSCI 338"]','Plant Breeding and Biotechnology',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',82,5,1,'["PLANTSCI 360"]','Genetically Modified Crops:',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',83,1,1,'["PLANTSCI 370"]','World Vegetable Crops',NULL,NULL,103,1,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',85,1,1,'["PLANTSCI 501"]','Principles of Plant Breeding',3,3,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',86,1,1,'["ATM OCN 532"]',NULL,NULL,NULL,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',87,1,1,'["PLANTSCI 550"]','Molecular Approaches for Crop',3,3,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',88,1,1,'["PL PATH 517"]','Plant Disease Resistance',2,3,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',88,2,1,'["SOIL SCI 323"]','Soil Biology',3,3,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',88,3,1,'["SOIL SCI 621"]','Soil and Environmental Chemistry',3,3,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',88,4,1,'["ZOOLOGY 335"]','Human/Animal Relationships:',3,3,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',90,1,1,'["ANAT&PHY 435"]','Fundamentals of Human Physiology',5,5,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',90,2,1,'["BIOCORE 486"]','Principles of Physiology Laboratory',2,2,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',90,3,1,'["BOTANY 455"]','The Vegetation of Wisconsin',4,4,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',91,1,1,'["ZOOLOGY 460"]',NULL,NULL,NULL,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',91,2,1,'["ENVIR ST/ZOOLOGY 511"]','Ecology of Fishes Lab',2,2,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',91,3,1,'["F&W ECOL 595"]','Wildlife Research Capstone (limited',3,3,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',92,1,1,'["GENETICS 527"]','Developmental Genetics for',3,3,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-bs-cals','ay:2026-27',93,1,1,'["PL PATH 315"]','Plant Microbiomes',4,4,103,2,36,56);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',1,1,1,'["MATH 221"]','Calculus and Analytic Geometry 1',NULL,NULL,105,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',1,2,1,'["MATH 211"]','Survey of Calculus 1',NULL,NULL,105,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',2,1,1,'["STAT 240"]','Data Science Modeling I',NULL,NULL,105,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',2,2,1,'["STAT 301"]','Introduction to Statistical Methods',NULL,NULL,105,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',2,3,1,'["STAT 324"]','Introduction to Statistics for Science and Engineering',NULL,NULL,105,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',2,4,1,'["STAT 371"]','Introductory Applied Statistics for the Life Sciences',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',3,1,1,'["CHEM 103","CHEM 104"]','General Chemistry I and General Chemistry II',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',3,2,1,'["CHEM 109"]','Advanced General Chemistry',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',3,3,1,'["CHEM 115","CHEM 116"]','Chemical Principles I and Chemical Principles II',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',4,1,1,'["CHEM 343"]','Organic Chemistry I',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',4,2,1,'["CHEM 344"]','Introductory Organic Chemistry Laboratory',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',4,3,1,'["CHEM 345"]','Organic Chemistry II',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',5,1,1,'["PHYSICS 103"]','General Physics',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',5,2,1,'["PHYSICS 201"]','General Physics',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',5,3,1,'["PHYSICS 207"]','General Physics',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',6,1,1,'["PHYSICS 104"]','General Physics',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',6,2,1,'["PHYSICS 202"]','General Physics',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',6,3,1,'["PHYSICS 208"]','General Physics',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',8,1,1,'["BIOLOGY/BOTANY/ZOOLOGY 151"]','Introductory Biology',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',8,2,1,'["BIOLOGY/BOTANY/ZOOLOGY 152"]','Introductory Biology',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',9,1,1,'["BIOCORE 381"]','Evolution, Ecology, and Genetics',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',9,2,1,'["BIOCORE 382"]','Evolution, Ecology, and Genetics Laboratory',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',9,3,1,'["BIOCORE 383"]','Cellular Biology',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',9,4,1,'["BIOCORE 384"]','Cellular Biology Laboratory',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',9,5,1,'["BIOCORE 485"]','Principles of Physiology',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',10,1,1,'["ZOOLOGY/BIOLOGY 101"]','Animal Biology',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',10,2,1,'["ZOOLOGY/BIOLOGY 102"]','Animal Biology Laboratory',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',10,3,1,'["BOTANY/BIOLOGY 130"]','General Botany',NULL,NULL,106,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',11,1,1,'["BIOCORE 381"]','Evolution, Ecology, and Genetics',6,6,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',12,1,1,'["BIOCORE 383"]','and Cellular Biology',NULL,NULL,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',13,1,1,'["GENETICS 466"]','Principles of Genetics',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',13,2,1,'["GENETICS 468"]','General Genetics 2',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',14,1,1,'["BOTANY 410"]',NULL,NULL,NULL,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',15,1,1,'["AN SCI 336"]','Animal Growth and Development',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',15,2,1,'["AN SCI 362"]','Veterinary Genetics',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',15,3,1,'["AN SCI 366"]','Concepts in Genomics',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',16,1,1,'["BIOCHEM 501"]','Introduction to Biochemistry',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',17,1,1,'["BIOCHEM 507"]','General Biochemistry I',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',17,2,1,'["BIOCHEM 508"]','General Biochemistry II',3,4,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',17,3,1,'["BIOCHEM/NUTR SCI 510"]','Nutritional Biochemistry and Metabolism',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',17,4,1,'["BIOCHEM/NUTR SCI 560"]','Principles of Human Disease and Biotechnology',2,2,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',18,1,1,'["BIOCHEM 601"]','Protein and Enzyme Structure and Function',2,2,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',18,2,1,'["BIOCHEM/GENETICS/MICROBIO 612"]','Prokaryotic Molecular Biology',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',19,1,1,'["MD GENET 620"]',NULL,NULL,NULL,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',19,2,1,'["BIOCHEM/BOTANY 621"]','Plant Biochemistry',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',19,3,1,'["BIOCHEM 625"]','Mechanisms of Action of Vitamins and Minerals',2,2,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',19,4,1,'["BIOCHEM/GENETICS 631"]','Plant Genetics and Development',3,3,106,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',20,1,1,'["MICROBIO 668"]',NULL,NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',21,1,1,'["PL PATH 505"]','Molecular and Ecological Aspects',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',21,2,1,'["CRB 640"]','Fundamentals of Stem Cell and',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',22,1,1,'["CRB 670"]','Biology of Cardiac Function and',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',23,1,1,'["DERM 601"]','Skin Biology and Skin Diseases',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',23,2,1,'["DERM 602"]','Advances in Skin Biology and Skin',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',24,1,1,'["GENETICS 466"]','Principles of Genetics',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',24,2,1,'["GENETICS 467"]','General Genetics 1',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',24,3,1,'["GENETICS 520"]','Neurogenetics',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',24,4,1,'["GENETICS 525"]','Epigenetics',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',24,5,1,'["GENETICS 527"]','Developmental Genetics for',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',25,1,1,'["GENETICS 588"]','Immunogenetics',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',25,2,1,'["GENETICS 605"]','Clinical Cases in Medical Genetics',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',25,3,1,'["GENETICS 627"]','Animal Developmental Genetics',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',26,1,1,'["NEURODPT 650"]','Disorders',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',27,1,1,'["MD GENET 662"]',NULL,NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',28,1,1,'["MED PHYS 410"]',NULL,NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',28,2,1,'["MICROBIO 345"]','Introduction to Disease Biology',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',28,3,1,'["MICROBIO 470"]','Microbial Genetics & Molecular',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',30,1,1,'["SOIL SCI 523"]',NULL,NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',30,2,1,'["MICROBIO 626"]','Microbial and Cellular Metabolomics',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',30,3,1,'["M M","I 341"]','Immunology',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',31,1,1,'["BIO 528"]',NULL,NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',31,2,1,'["NEURODPT 629"]','Molecular and Cellular Mechanisms',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',33,1,1,'["NEURODPT 610"]',NULL,NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',34,1,1,'["PL PATH 640"]',NULL,NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',34,2,1,'["PHM SCI 254"]','Tiny Earth Genomics - Researching',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',36,1,1,'["PHM SCI 558"]','Laboratory Techniques in',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',38,1,1,'["PLANTSCI 340"]','Plant Genome Engineering and',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',39,1,1,'["ZOOLOGY 370"]','General Molecular Biology',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',39,2,1,'["ZOOLOGY 444"]','Neuronal Cell Biology in Health and',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',40,1,1,'["ZOOLOGY 470"]','Introduction to Animal Development',NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',41,1,1,'["PSYCH 523"]',NULL,NULL,NULL,107,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',44,1,1,'["ZOOLOGY 604"]','Computer-based Gene and',2,2,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',49,1,1,'["AN SCI/DY SCI 373"]','Animal Physiology',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',49,2,1,'["AN SCI 377"]','Integrative Animal Physiology Laboratory (approved lab course)',1,1,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',49,3,1,'["AN SCI/DY SCI 434"]','Reproductive Physiology (approved lab course)',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',49,4,1,'["ANAT&PHY 335"]','Physiology (approved lab course)',5,5,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',49,5,1,'["ANAT&PHY 337"]','Human Anatomy',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',49,6,1,'["ANAT&PHY 338"]','Human Anatomy Laboratory (approved lab course)',2,2,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',49,7,1,'["ANAT&PHY 435"]','Fundamentals of Human Physiology (approved lab course)',5,5,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',50,1,1,'["ZOOLOGY 619"]',NULL,NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',50,2,1,'["BIOCORE 486"]','Principles of Physiology Laboratory',2,2,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',51,1,1,'["BOTANY 300"]','Plant Anatomy (approved lab course)',4,4,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',51,2,1,'["BOTANY 330"]','Algae (approved lab course)',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',52,1,1,'["PL PATH 332"]',NULL,NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',53,1,1,'["PL PATH 333"]',NULL,NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',58,1,1,'["ENTOM 321"]','Physiology of Insects',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',58,2,1,'["ENTOM 331"]','Taxonomy of Mature Insects (approved lab course)',4,4,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',58,3,1,'["F&W ECOL/ZOOLOGY 520"]','Ornithology',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',58,4,1,'["F&W ECOL/ZOOLOGY 521"]','Birds of Southern Wisconsin',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',58,5,1,'["GENETICS 545"]','Genetics Laboratory (approved lab course)',2,2,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',59,1,1,'["MD GENET 565"]',NULL,NULL,NULL,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',59,2,1,'["GEOSCI/ZOOLOGY 542"]','Invertebrate Paleontology',3,3,107,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',59,3,1,'["KINES 314"]','Physiology of Exercise (approved',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',60,1,1,'["MICROBIO 303"]','Biology of Microorganisms',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',60,2,1,'["MICROBIO 304"]','Biology of Microorganisms',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',61,1,1,'["MICROBIO 526"]','Physiology of Microorganisms',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',61,2,1,'["M M","I 301"]','Pathogenic Bacteriology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',62,1,1,'["PATH-BIO/ZOOLOGY 350"]',NULL,NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',63,1,1,'["PSYCH 611"]',NULL,NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',63,2,1,'["NUTR SCI 431"]','Nutrition in the Life Span',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',63,3,1,'["NUTR SCI 631"]','Clinical Nutrition I',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',63,4,1,'["ONCOLOGY 401"]','Introduction to Experimental',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',64,1,1,'["PATH 404"]','Pathophysiologic Principles of',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',65,1,1,'["PSYCH 406"]','Psychology of Perception',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',65,2,1,'["PSYCH 414"]','Cognitive Psychology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',65,3,1,'["PSYCH 454"]','Behavioral Neuroscience',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',65,4,1,'["PSYCH 513"]','Hormones, Brain, and Behavior',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',65,5,1,'["ZOOLOGY 303"]','Aquatic Invertebrate Biology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',65,6,1,'["ZOOLOGY 403"]','Endocrinology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',65,7,1,'["ZOOLOGY 430"]','Comparative Anatomy of',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',66,1,1,'["ZOOLOGY 611"]','Comparative and Evolutionary',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',67,1,1,'["ZOOLOGY 612"]','Comparative Physiology Laboratory',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',68,1,1,'["ZOOLOGY 620"]','Neuroethology Seminar',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,1,1,'["AGROECOL 370"]','Grassland Ecology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,2,1,'["ANTHRO 444"]','Primate Nutritional Ecology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,3,1,'["AN SCI 420"]','Microbiomes of Animal Systems',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,4,1,'["BOTANY/ZOOLOGY 450"]','Midwestern Ecological Issues: A Case Study Approach',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,5,1,'["BOTANY 455"]','The Vegetation of Wisconsin (approved lab course)',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,6,1,'["BOTANY/ZOOLOGY 460"]','General Ecology (approved lab course)',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,7,1,'["BOTANY/ENTOM/ZOOLOGY 473"]','Plant-Insect Interactions',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,8,1,'["BOTANY/ENVIR ST/F&W ECOL/ZOOLOGY 516"]','Conservation Biology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,9,1,'["ENTOM 344"]','From Flowers to Food: Pollinator Ecology and Conservation',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,10,1,'["ENTOM 450"]','Basic and Applied Insect Ecology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,11,1,'["ENTOM 490"]','Biodiversity and Global Change',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,12,1,'["ENVIR ST/LAND ARC 361"]','Wetlands Ecology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',69,13,1,'["F&W ECOL 448"]','Disturbance Ecology',NULL,NULL,108,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',70,1,1,'["F&W ECOL 3"]','551 Forest Ecology Lab (approved lab 1 course)',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',71,1,1,'["LAND ARC/ZOOLOGY 3"]','565',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',72,1,1,'["ZOOLOGY 3"]','660',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,1,1,'["BOTANY 335"]','and Humans',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,2,1,'["PL PATH 300"]','Introduction to Plant Pathology 4 (approved lab course)',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,3,1,'["PL PATH 315"]','Plant Microbiomes (approved lab 4 course)',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,4,1,'["ZOOLOGY 3"]','304 Marine Biology 2',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,5,1,'["ZOOLOGY/ENVIR ST 3"]','-4 Limnology-Conservation of Aquatic 2 315 Resources',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,6,1,'["ZOOLOGY 3"]','316 Laboratory for Limnology- 2-3 Conservation of Aquatic Resources (approved lab course)',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,7,1,'["ZOOLOGY 3"]','320 Field Marine Biology (approved lab 3 course)',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,8,1,'["ZOOLOGY 5"]','333 Marine Ecology 2',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,9,1,'["ZOOLOGY/ENVIR ST 3"]','Ecology of Fishes 3 510',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',73,10,1,'["ZOOLOGY/ENVIR ST 2"]','Ecology of Fishes Lab (approved lab 2 511 course)',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',74,1,1,'["ANTHRO 302"]','Hominoid Evolution',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',74,2,1,'["ANTHRO 304"]','Heredity, Environment and Human',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',75,1,1,'["ANTHRO 411"]','The Evolution of the Genus, Homo',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',75,2,1,'["ANTHRO 458"]','Primate Behavioral Ecology',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',75,3,1,'["ANTHRO 603"]','Seminar in Evolutionary Theory',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',75,4,1,'["BOTANY 305"]','Plant Morphology and Evolution (approved lab course)',4,4,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',75,5,1,'["BOTANY 400"]','Plant Systematics (approved lab course)',4,4,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',75,6,1,'["BOTANY 401"]','Vascular Flora of Wisconsin (approved lab course)',4,4,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',75,7,1,'["BOTANY 422"]','Plant Geography',3,3,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',76,1,1,'["PL PATH 563"]','Data',NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',76,2,1,'["ENTOM 432"]','Taxonomy and Bionomics of Immature Insects (approved lab course)',4,4,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',77,1,1,'["ZOOLOGY 624"]',NULL,NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',78,1,1,'["ZOOLOGY 360"]',NULL,NULL,NULL,108,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',79,1,1,'["GENETICS 633"]','Population Genetics 3',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',79,2,1,'["MICROBIO 450"]','Diversity, Ecology and Evolution of 3',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',80,1,1,'["MICROBIO 520"]','Planetary Microbiology: What Life 3',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',81,1,1,'["MICROBIO 525"]','Field Studies of Planetary 3',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',83,1,1,'["PATH-BIO 307"]','Superbugs, Sex, & Drugs: 2',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',85,1,1,'["PSYCH 449"]','Animal Behavior 3-4',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',85,2,1,'["PSYCH 450"]','Primate Psychology: Insights into 3',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',86,1,1,'["ZOOLOGY 300"]','Invertebrate Biology and Evolution 3',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',86,2,1,'["ZOOLOGY 301"]','Invertebrate Biology and Evolution 2',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',87,1,1,'["ZOOLOGY 415"]','Genetics of Human History 3',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',87,2,1,'["ZOOLOGY 425"]','Behavioral Ecology 3',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,1,1,'["A A E/NUTR SCI 350"]','World Hunger and Malnutrition',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,2,1,'["AGROECOL 377"]','Global Food Production and Health',3,3,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,3,1,'["AMER IND/ANTHRO/BOTANY 474"]','Ethnobotany',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,4,1,'["AN SCI/DY SCI/NUTR SCI 311"]','Comparative Animal Nutrition',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,5,1,'["AN SCI/DY SCI 320"]','Animal Health and Disease',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,6,1,'["AN SCI 361"]','Breeding and Genetics of Livestock and Companion Animals',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,7,1,'["BIOCORE 587"]','Biological Interactions',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,8,1,'["B M E 430"]','Biological Interactions with Materials',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,9,1,'["B M E/MED PHYS/PHMCOL-M/PHYSICS/RADIOL 619"]','Microscopy of Life',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,10,1,'["BOTANY 403"]','Field Collections and Identification',1,4,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,11,1,'["DY SCI 471"]','Food Production Systems and Sustainability',3,3,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,12,1,'["ENTOM 351"]','Principles of Economic Entomology',3,3,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,13,1,'["ENTOM/ZOOLOGY 371"]','Medical Entomology: Biology of Vector and Vector-borne Diseases (approved lab course - 4th credit meets lab requirement)',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,14,1,'["ENVIR ST/POP HLTH 471"]','Introduction to Environmental Health',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,15,1,'["ENVIR ST/POP HLTH 502"]','Air Pollution and Human Health',NULL,NULL,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,16,1,'["ENVIR ST/LAND ARC 581"]','Prescribed Fire: Ecology and Implementation (approved lab course)',3,3,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',88,17,1,'["F&W ECOL 306"]','Terrestrial Vertebrates: Life History and Ecology (approved lab course)',4,4,109,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',91,1,1,'["BIOLOGY/GENETICS 522"]','Communicating Evolutionary Biology',2,3,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,1,1,'["ANAT&PHY 435"]','Fundamentals of Human Physiology',5,5,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,2,1,'["BIOCORE 486"]','Principles of Physiology Laboratory',2,2,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,3,1,'["BOTANY 455"]','The Vegetation of Wisconsin',4,4,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,4,1,'["BOTANY/ZOOLOGY 460"]','General Ecology',4,4,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,5,1,'["ENVIR ST/ZOOLOGY 511"]','Ecology of Fishes Lab',2,2,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,6,1,'["F&W ECOL 595"]','Wildlife Research Capstone (limited access)',3,3,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,7,1,'["GENETICS 527"]','Developmental Genetics for Conservation and Regeneration',3,3,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,8,1,'["PL PATH 315"]','Plant Microbiomes',4,4,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,9,1,'["ZOOLOGY 316"]','Laboratory for Limnology- Conservation of Aquatic Resources',2,3,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,10,1,'["ZOOLOGY 555"]','Laboratory in Developmental Biology',3,3,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('biology-evolutionary-biology-bs-cals','ay:2026-27',92,11,1,'["ZOOLOGY 612"]','Comparative Physiology Laboratory',2,2,110,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',1,1,1,'["MATH 221"]','Calculus and Analytic Geometry 1',5,5,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',1,2,1,'["MATH 222"]','Calculus and Analytic Geometry 2',4,4,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',2,1,1,'["COMP SCI/MATH 240"]','Introduction to Discrete Mathematics',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',2,2,1,'["COMP SCI/E C E 252"]','Introduction to Computer Engineering',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',2,3,1,'["COMP SCI 300"]','Programming II',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',2,4,1,'["COMP SCI/E C E 354"]','Machine Organization and Programming',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',2,5,1,'["COMP SCI 400"]','Programming III',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',3,1,1,'["MATH 320"]','Linear Algebra and Differential Equations',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',3,2,1,'["MATH 340"]','Elementary Matrix and Linear Algebra',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',3,3,1,'["MATH 345"]','Linear Algebra and Optimization',4,4,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',3,4,1,'["MATH 341"]','Linear Algebra',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',3,5,1,'["MATH 375"]','Topics in Multi-Variable Calculus and Linear Algebra',5,5,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',4,1,1,'["STAT/MATH 309"]','Introduction to Probability and Mathematical Statistics I',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',4,2,1,'["STAT 311"]','Introduction to Theory and Methods of Mathematical Statistics I',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',4,3,1,'["STAT 324"]','Introduction to Statistics for Science and Engineering',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',4,4,1,'["MATH 331"]','Introductory Probability',3,3,759,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',4,5,1,'["STAT 333"]','Applied Regression Analysis',3,3,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',4,6,1,'["STAT 340"]','Data Science Modeling II',4,4,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',4,7,1,'["STAT 371"]','Introductory Applied Statistics for the Life Sciences',3,3,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',4,8,1,'["STAT/MATH 431"]','Introduction to the Theory of Probability',3,3,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',4,9,1,'["MATH 531"]','Probability Theory',3,3,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',5,1,1,'["COMP SCI 577"]','Introduction to Algorithms',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',5,2,1,'["COMP SCI 520"]','Introduction to Theory of Computing',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',6,1,1,'["COMP SCI 407"]','Foundations of Mobile Systems and Applications',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',6,2,1,'["COMP SCI/E C E 506"]','Software Engineering',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',6,3,1,'["COMP SCI 536"]','Introduction to Programming Languages and Compilers',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',7,1,1,'["COMP SCI 537"]','Introduction to Operating Systems',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',7,2,1,'["COMP SCI 542"]','Introduction to Software Security',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',7,3,1,'["COMP SCI 544"]','Introduction to Big Data Systems',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',7,4,1,'["COMP SCI/E C E 552"]','Introduction to Computer Architecture',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',7,5,1,'["COMP SCI 557"]','Parallel & Throughput- Optimized Programming',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',7,6,1,'["COMP SCI 564"]','Database Management Systems: Design and Implementation',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',7,7,1,'["COMP SCI 574"]','Data Management for Data Science',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',7,8,1,'["COMP SCI 640"]','Introduction to Computer Networks',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',7,9,1,'["COMP SCI 642"]','Introduction to Information Security',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,1,1,'["COMP SCI 412"]','Introduction to Numerical Methods',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,2,1,'["COMP SCI/I SY E/MATH 425"]','Introduction to Combinatorial Optimization',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,3,1,'["COMP SCI/MATH 513"]','Numerical Linear Algebra',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,4,1,'["COMP SCI/MATH 514"]','Numerical Analysis',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,5,1,'["COMP SCI/E C E/I SY E 524"]','Introduction to Optimization',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,6,1,'["COMP SCI/I SY E/MATH/STAT 525"]','Linear Optimization',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,7,1,'["COMP SCI 540"]','Introduction to Artificial Intelligence',NULL,NULL,760,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,8,1,'["COMP SCI 541"]','Theory & Algorithms for Data Science',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,9,1,'["COMP SCI 559"]','Computer Graphics',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,10,1,'["COMP SCI 565"]','Introduction to Data Visualization',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,11,1,'["COMP SCI 566"]','Introduction to Computer Vision',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,12,1,'["COMP SCI 570"]','Introduction to Human-Computer Interaction',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',8,13,1,'["COMP SCI 571"]','Building User Interfaces',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,1,1,'["COMP SCI 407"]','Foundations of Mobile Systems and Applications',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,2,1,'["COMP SCI 412"]','Introduction to Numerical Methods',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,3,1,'["COMP SCI/I SY E/MATH 425"]','Introduction to Combinatorial Optimization',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,4,1,'["COMP SCI/E C E/MATH 435"]','Introduction to Cryptography',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,5,1,'["COMP SCI/STAT 471"]','Introduction to Computational Statistics',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,6,1,'["COMP SCI/MATH/STAT 475"]','Introduction to Combinatorics',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,7,1,'["COMP SCI/E C E 506"]','Software Engineering',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,8,1,'["COMP SCI/MATH 513"]','Numerical Linear Algebra',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,9,1,'["COMP SCI/MATH 514"]','Numerical Analysis',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,10,1,'["COMP SCI/DS/I SY E 518"]','Wearable Technology',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,11,1,'["COMP SCI 520"]','Introduction to Theory of Computing',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,12,1,'["COMP SCI/E C E/I SY E 524"]','Introduction to Optimization',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,13,1,'["COMP SCI/I SY E/MATH/STAT 525"]','Linear Optimization',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,14,1,'["COMP SCI/I SY E 526"]','Advanced Linear Programming',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,15,1,'["COMP SCI/E C E/M E 532"]','Matrix Methods in Machine Learning',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,16,1,'["COMP SCI/E C E 533"]','Image Processing',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,17,1,'["COMP SCI 536"]','Introduction to Programming Languages and Compilers',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,18,1,'["COMP SCI 537"]','Introduction to Operating Systems',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,19,1,'["COMP SCI 538"]','Introduction to the Theory and Design of Programming Languages',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,20,1,'["COMP SCI/E C E/M E 539"]','Introduction to Artificial Neural Networks',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,21,1,'["COMP SCI 540"]','Introduction to Artificial Intelligence',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,22,1,'["COMP SCI 541"]','Theory & Algorithms for Data Science',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,23,1,'["COMP SCI 542"]','Introduction to Software Security',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,24,1,'["COMP SCI 544"]','Introduction to Big Data Systems',NULL,NULL,760,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,25,1,'["COMP SCI 550"]','Algorithmic Game Theory & Learning',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,26,1,'["COMP SCI/E C E 552"]','Introduction to Computer Architecture',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,27,1,'["COMP SCI 557"]','Parallel & Throughput- Optimized Programming',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,28,1,'["COMP SCI 559"]','Computer Graphics',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,29,1,'["COMP SCI/E C E 561"]','Probability and Information Theory in Machine Learning',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,30,1,'["COMP SCI 564"]','Database Management Systems: Design and Implementation',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,31,1,'["COMP SCI 565"]','Introduction to Data Visualization',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,32,1,'["COMP SCI 566"]','Introduction to Computer Vision',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,33,1,'["COMP SCI/B M I 567"]','Biomedical Image Analysis',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,34,1,'["COMP SCI 570"]','Introduction to Human-Computer Interaction',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,35,1,'["COMP SCI 571"]','Building User Interfaces',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,36,1,'["COMP SCI 574"]','Data Management for Data Science',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,37,1,'["COMP SCI/B M I 576"]','Introduction to Bioinformatics',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,38,1,'["COMP SCI 577"]','Introduction to Algorithms',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,39,1,'["COMP SCI/DS 579"]','Virtual Reality',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,40,1,'["COMP SCI 580"]','Intelligent Robotics',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,41,1,'["COMP SCI 620"]','Computer Sciences Capstone',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,42,1,'["COMP SCI 640"]','Introduction to Computer Networks',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,43,1,'["COMP SCI 642"]','Introduction to Information Security',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-bs','ay:2026-27',9,44,1,'["COMP SCI 639"]','Undergraduate Elective Topics in Computing',NULL,NULL,761,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',1,1,1,'["COMP SCI 300"]','Programming II',3,3,763,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',2,1,1,'["COMP SCI 400"]','Programming III',NULL,NULL,763,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',2,2,1,'["COMP SCI 407"]','Foundations of Mobile Systems and Applications',NULL,NULL,763,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',2,3,1,'["COMP SCI 412"]','Introduction to Numerical Methods',NULL,NULL,763,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',2,4,1,'["COMP SCI/I SY E/MATH 425"]','Introduction to Combinatorial Optimization',NULL,NULL,763,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',2,5,1,'["COMP SCI/E C E/MATH 435"]','Introduction to Cryptography',NULL,NULL,763,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',2,6,1,'["COMP SCI/STAT 471"]','Introduction to Computational Statistics',NULL,NULL,763,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',2,7,1,'["COMP SCI/MATH/STAT 475"]','Introduction to Combinatorics',NULL,NULL,763,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',3,1,1,'["E C E 506"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',4,1,1,'["MATH 513"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',5,1,1,'["MATH 514"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',6,1,1,'["I SY E 518"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',6,2,1,'["COMP SCI 520"]','Introduction to Theory of',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',8,1,1,'["I SY E 524"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',9,1,1,'["MATH/STAT 525"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',10,1,1,'["I SY E 526"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',11,1,1,'["M E 532"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',12,1,1,'["E C E 533"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',12,2,1,'["COMP SCI 536"]','Introduction to Programming',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',13,1,1,'["COMP SCI 537"]','Introduction to Operating Systems',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',13,2,1,'["COMP SCI 538"]','Introduction to the Theory and',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',15,1,1,'["M E 539"]','Networks',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',15,2,1,'["COMP SCI 540"]','Introduction to Artificial Intelligence',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',15,3,1,'["COMP SCI 541"]','Theory & Algorithms for Data',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',16,1,1,'["COMP SCI 542"]','Introduction to Software Security',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',16,2,1,'["COMP SCI 544"]','Introduction to Big Data Systems',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',17,1,1,'["E C E 552"]','Architecture',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',17,2,1,'["COMP SCI 559"]','Computer Graphics',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',18,1,1,'["E C E 561"]','in Machine Learning',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',18,2,1,'["COMP SCI 564"]','Database Management Systems:',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',19,1,1,'["COMP SCI 565"]','Introduction to Data Visualization',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',19,2,1,'["COMP SCI 566"]','Introduction to Computer Vision',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',20,1,1,'["B M I 567"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',20,2,1,'["COMP SCI 570"]','Introduction to Human-Computer',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',21,1,1,'["COMP SCI 571"]','Building User Interfaces',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',21,2,1,'["COMP SCI 574"]','Data Management for Data Science',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',22,1,1,'["B M I 576"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',22,2,1,'["COMP SCI 577"]','Introduction to Algorithms',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',23,1,1,'["DS 579"]',NULL,NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',23,2,1,'["COMP SCI 640"]','Introduction to Computer Networks',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',23,3,1,'["COMP SCI 642"]','Introduction to Information Security',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',23,4,1,'["COMP SCI 639"]','Undergraduate Elective Topics in',NULL,NULL,763,2,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',25,1,1,'["COMP SCI/MATH 240"]','Introduction to Discrete Mathematics',NULL,NULL,764,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',25,2,1,'["COMP SCI/E C E 252"]','Introduction to Computer Engineering',NULL,NULL,764,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',25,3,1,'["COMP SCI/E C E 352"]','Digital System Fundamentals',NULL,NULL,764,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',25,4,1,'["COMP SCI 310"]','Problem Solving Using Computers',NULL,NULL,764,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',25,5,1,'["COMP SCI 320"]','Data Science Programming II',NULL,NULL,764,1,35,55);
+INSERT INTO current_program_requirement_item VALUES('computer-sciences-certificate','ay:2026-27',25,6,1,'["COMP SCI/E C E 354"]','Machine Organization and Programming',NULL,NULL,764,1,35,55);
+CREATE TABLE current_program_requirement_range (program_key TEXT NOT NULL, period_id TEXT NOT NULL REFERENCES period, group_number INTEGER NOT NULL, range_number INTEGER NOT NULL, subject TEXT NOT NULL, from_number INTEGER NOT NULL, to_number INTEGER, recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), source_file_id INTEGER NOT NULL REFERENCES source_file, PRIMARY KEY (program_key, group_number, range_number)) STRICT;

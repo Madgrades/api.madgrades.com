@@ -1,0 +1,224 @@
+//! `courses/{course}/requisites`: a course's requisites as the newest course
+//! catalog prints them, from course-db's `current_course_requisite`.
+
+use serde_json::Value;
+
+use super::catalog::{self, CatalogSource, SourceRow};
+use crate::data::{Database, Error, Result};
+
+/// How much of the requisites' text course-db read into a tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Coverage {
+    /// All of it.
+    Full,
+    /// Some of it, with `unparsed` nodes for the rest.
+    Partial,
+    /// None of it: the tree is one `unparsed` node.
+    Unparsed,
+    /// There are no requisites, only exclusions if anything.
+    None,
+}
+
+/// A course's current requisites.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Requisites {
+    /// The newest catalog prints the course.
+    InCatalog(Box<CatalogRequisites>),
+    /// The newest catalog doesn't print the course.
+    NotInCatalog,
+}
+
+/// A course's requisites as the newest catalog prints them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogRequisites {
+    /// The text, or empty if there's none.
+    pub text: String,
+    /// How much of it is in `tree`.
+    pub coverage: Coverage,
+    /// The tree course-db read from the text, if any.
+    pub tree: Option<Value>,
+    /// Listings whose credit keeps a student out of the course.
+    pub exclusions: Vec<String>,
+    /// Each listing in `tree` and `exclusions`, once, in order, with the ID
+    /// of the course it names, if any.
+    pub courses: Vec<(String, Option<String>)>,
+    /// Where the catalog printed them.
+    pub source: CatalogSource,
+}
+
+/// The requisites of the course with current ID `course`.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails or course-db's row isn't valid.
+pub async fn get(db: &Database, course: &str) -> Result<Requisites> {
+    let Some(row) = sqlx::query_file!("src/data/queries/requisites/get.sql", course)
+        .fetch_optional(db.pool())
+        .await?
+    else {
+        return Ok(Requisites::NotInCatalog);
+    };
+    let coverage = match row.status.as_deref() {
+        Some("full") => Coverage::Full,
+        Some("partial") => Coverage::Partial,
+        Some("unparsed") => Coverage::Unparsed,
+        Some("none") | None => Coverage::None,
+        Some(other) => return Err(invalid_row(course, &format!("status {other:?}"))),
+    };
+    let tree = row
+        .tree
+        .map(|tree| serde_json::from_str::<Value>(&tree))
+        .transpose()
+        .map_err(|e| invalid_row(course, &e.to_string()))?;
+    let exclusions: Vec<String> = row
+        .exclusions
+        .map(|json| serde_json::from_str(&json))
+        .transpose()
+        .map_err(|e| invalid_row(course, &e.to_string()))?
+        .unwrap_or_default();
+    let mut listings = Vec::new();
+    if let Some(tree) = &tree {
+        tree_listings(tree, &mut listings);
+    }
+    for listing in &exclusions {
+        if !listings.contains(listing) {
+            listings.push(listing.clone());
+        }
+    }
+    let found = catalog::courses(db, listings.iter().map(String::as_str)).await?;
+    let courses = listings
+        .into_iter()
+        .map(|listing| {
+            let course = found.get(&listing).cloned();
+            (listing, course)
+        })
+        .collect();
+    Ok(Requisites::InCatalog(Box::new(CatalogRequisites {
+        text: row.text.unwrap_or_default(),
+        coverage,
+        tree,
+        exclusions,
+        courses,
+        source: CatalogSource::from(SourceRow {
+            edition_id: row.edition_id,
+            edition_key: row.edition_key,
+            edition_url: row.edition_url,
+            path: row.path,
+            archive_commit: row.archive_commit,
+            page: row.page,
+            column: row.column,
+        }),
+    })))
+}
+
+/// Adds the listings `node` and its descendants name, in order, each once:
+/// the `code` of a `course` node and the `targets` of a `placement` one.
+fn tree_listings(node: &Value, listings: &mut Vec<String>) {
+    let mut add = |listing: Option<&str>| {
+        if let Some(listing) = listing
+            && !listings.iter().any(|l| l == listing)
+        {
+            listings.push(listing.to_owned());
+        }
+    };
+    match node.get("type").and_then(Value::as_str) {
+        Some("course") => add(node.get("code").and_then(Value::as_str)),
+        Some("placement") => {
+            for target in node
+                .get("targets")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                add(target.as_str());
+            }
+        }
+        _ => {}
+    }
+    for arg in node
+        .get("args")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        tree_listings(arg, listings);
+    }
+}
+
+fn invalid_row(course: &str, what: &str) -> Error {
+    Error::Sqlite(sqlx::Error::Decode(
+        format!("course-db's requisites of {course} have an invalid {what}").into(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+
+    use super::*;
+    use crate::data::testing::database;
+
+    const CS_300: &str = "07eabcce-fdab-3781-99ca-7dc2dc3544ae";
+    const CS_252: &str = "cac576c6-784e-3f56-8a53-6000c77c9a70";
+
+    #[gtest]
+    #[tokio::test]
+    async fn gets_a_course_s_requisites_with_their_courses_and_source() {
+        let db = database().await;
+        let Requisites::InCatalog(requisites) = get(&db, CS_300).await.unwrap() else {
+            panic!("COMP SCI 300 is in the catalog");
+        };
+        expect_that!(
+            requisites.text,
+            starts_with("Satisfied QR-A and (COMP SCI 200")
+        );
+        expect_that!(requisites.coverage, eq(Coverage::Full));
+        expect_that!(requisites.exclusions, elements_are![eq("COMP SCI 367")]);
+        expect_that!(
+            requisites.courses,
+            contains((eq("COMP SCI/E C E 252"), some(eq(CS_252))))
+        );
+        expect_that!(
+            requisites.courses.last(),
+            some((eq("COMP SCI 367"), anything()))
+        );
+        expect_that!(requisites.source.page, some(eq(811)));
+        expect_that!(requisites.source.column, some(eq(2)));
+        expect_that!(requisites.source.edition, eq("guide-catalog:ay:2026-27:2"));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_course_without_requisites_has_none() {
+        let db = database().await;
+        let Requisites::InCatalog(requisites) = get(&db, CS_252).await.unwrap() else {
+            panic!("COMP SCI 252 is in the catalog");
+        };
+        expect_that!(requisites.coverage, eq(Coverage::None));
+        expect_that!(requisites.text, eq("None"));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn a_course_the_catalog_doesn_t_print_has_no_requisites() {
+        let db = database().await;
+        expect_that!(
+            get(&db, "00000000-0000-0000-0000-000000000000")
+                .await
+                .unwrap(),
+            eq(&Requisites::NotInCatalog)
+        );
+    }
+
+    #[gtest]
+    fn reads_listings_from_courses_and_placements_once() {
+        let tree = serde_json::json!({"type": "or", "args": [
+            {"type": "course", "code": "MATH 221"},
+            {"type": "placement", "targets": ["MATH 221", "MATH 222"]},
+            {"type": "standing", "levels": ["junior"]},
+        ]});
+        let mut listings = Vec::new();
+        tree_listings(&tree, &mut listings);
+        expect_that!(listings, elements_are![eq("MATH 221"), eq("MATH 222")]);
+    }
+}
