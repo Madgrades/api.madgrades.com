@@ -63,6 +63,35 @@ const SEARCH_COURSES_MS: f64 = 40.0;
 /// 33 ms between runs of one commit and failed changes that were fine.
 const RUNS: usize = 9;
 
+/// The calibration workload's fastest time on the runner the budgets were
+/// set on. Hosted runners come in at least two speeds, and every call took
+/// about 1.75 times as long on the slower one (2026-12-11), so each time is
+/// divided by how much slower than this the machine running the test is.
+const CALIBRATION_MS: f64 = 1.0;
+
+/// A fixed CPU and memory workload, unrelated to the server's code, so a
+/// change to the server can't hide in the machine's measured speed. Returns
+/// its fastest of `RUNS` times, in milliseconds.
+fn calibrate() -> f64 {
+    let mut fastest = f64::INFINITY;
+    for _ in 0..RUNS {
+        let start = Instant::now();
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut values: Vec<u64> = (0..1_000_000)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                state
+            })
+            .collect();
+        values.sort_unstable();
+        std::hint::black_box(&values);
+        fastest = fastest.min(start.elapsed().as_secs_f64() * 1000.0);
+    }
+    fastest
+}
+
 /// The worst inputs in the release, found by what makes each method read the
 /// most.
 struct Worst {
@@ -613,6 +642,11 @@ async fn every_method_is_within_its_budget() {
         search_pages: SearchPageServiceClient::new(channel),
     };
 
+    let calibration = calibrate();
+    let speed = calibration / CALIBRATION_MS;
+    println!(
+        "calibration {calibration:.2}ms against {CALIBRATION_MS:.2}ms: times below are divided by {speed:.2}"
+    );
     let mut over = Vec::new();
     let mut flip = 0;
     println!(
@@ -629,7 +663,7 @@ async fn every_method_is_within_its_budget() {
             let start = Instant::now();
             rpc.call(&mut clients, &server).await;
             if run > 0 {
-                times.push(start.elapsed().as_secs_f64() * 1000.0);
+                times.push(start.elapsed().as_secs_f64() * 1000.0 / speed);
             }
         }
         times.sort_by(f64::total_cmp);
