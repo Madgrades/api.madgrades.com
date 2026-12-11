@@ -45,6 +45,7 @@ fn defaults_without_a_file() {
             base_url: eq(&Url::parse("http://localhost:8080").unwrap()),
             github: none(),
             cookie_key: none(),
+            check_key: none(),
             trusted_proxy: eq(&false),
             v1_url: none(),
             site_url: eq(&Url::parse("https://madgrades.com").unwrap()),
@@ -76,6 +77,7 @@ fn reads_every_field() {
             (GITHUB_CLIENT_SECRET, "client-secret"),
             (COOKIE_KEY, &STANDARD.encode(key)),
             (GITHUB_TOKEN, "github-token"),
+            (CHECK_KEY, " 0123456789abcdef0123456789abcdef \n"),
         ],
     )
     .unwrap();
@@ -99,6 +101,7 @@ fn reads_every_field() {
                 Secret::new("client-secret")
             )),
             cookie_key: Some(Secret::new(key)),
+            check_key: Some(Secret::new("0123456789abcdef0123456789abcdef")),
             trusted_proxy: true,
             v1_url: Some(Url::parse("http://api-v1:80").unwrap()),
             site_url: Url::parse("https://staging.madgrades.com").unwrap(),
@@ -330,6 +333,25 @@ fn rejects_invalid_cookie_key_without_showing_it() {
             )
         );
     }
+}
+
+#[gtest]
+fn takes_a_check_key_of_32_characters_or_none() {
+    let short = "0123456789abcdef0123456789abcde";
+    expect_that!(
+        error("", &[(CHECK_KEY, short)]),
+        all!(
+            starts_with("MADGRADES_CHECK_KEY isn't valid"),
+            not(contains_substring(short))
+        )
+    );
+    expect_that!(
+        config("", &[(CHECK_KEY, "  ")]),
+        ok(matches_pattern!(Config {
+            check_key: none(),
+            ..
+        }))
+    );
 }
 
 #[gtest]

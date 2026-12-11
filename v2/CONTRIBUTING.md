@@ -45,6 +45,7 @@ Secrets never go in the file. The server reads them from environment variables:
 
 - `MADGRADES_GITHUB_CLIENT_SECRET`: the GitHub OAuth app's client secret, required with `github_app`.
 - `MADGRADES_COOKIE_KEY`: the key that signs and encrypts cookies, at least 64 bytes in base64. Without it, the server makes one when it starts, so everyone is signed out when it restarts.
+- `MADGRADES_CHECK_KEY`: the key our automated checks send through the site, in `madgrades-check`, at least 32 characters, such as from `openssl rand -hex 32`. The site key's calls that carry it count against one bucket of their own rather than their address's, so a check never spends the budget of the visitors who share its network. Without it, every call through the site is a visitor's.
 - `MADGRADES_GITHUB_TOKEN`: a GitHub token the server checks course-db's releases with, which raises GitHub's rate limit of 60 calls an hour per address. It needs no scopes, since the releases are public. Without it, the server checks without one.
 
 Over plain HTTP, as on `localhost`, all of them are optional, but when `base_uri` is `https`, the server refuses to start without `github_app` and the cookie key. It also refuses to start while a variable it used to read instead of the file is set, such as `MADGRADES_BASE_URL`, and names the field that replaced it, so a deployment that hasn't moved to the file doesn't run on the defaults.
@@ -85,11 +86,11 @@ cargo run -- site-key create --origin https://madgrades.com
 
 It prints the key, which isn't stored anywhere, so it's shown only this once. Running it again for the same origin makes a new key and the old one stops working. For a local copy of the site, use its origin, such as `http://localhost:3000`.
 
-A new key gets the default limit, `Limit::SITE` in `src/accounts/store.rs`: a bucket of 960 calls that refills at 16 a second, 60 pages and a page a second, since each page the site renders is charged as 16 calls ([design](docs/design.md#rate-limits)). A new key for an origin keeps the old key's limit, and changing the default doesn't change existing keys. List the keys' limits, and change one, with:
+A new key gets the default limit, `Limit::SITE` in `src/accounts/store.rs`: a bucket of 9,600 calls that refills at 96 a second, 600 pages and 6 pages a second, since each page the site renders is charged as 16 calls ([design](docs/design.md#rate-limits)). A new key for an origin keeps the old key's limit, and changing the default doesn't change existing keys. List the keys' limits, and change one, with:
 
 ```sh
 cargo run -- site-key list
-cargo run -- site-key set-limit --origin https://madgrades.com --burst 960 --per-second 16
+cargo run -- site-key set-limit --origin https://madgrades.com --burst 9600 --per-second 96
 ```
 
 The burst is at least 16, one page. The new limit takes effect on the key's next call, without a restart. On a server, run them in the api-v2 container, such as `docker compose exec api-v2 madgrades-api site-key list`.

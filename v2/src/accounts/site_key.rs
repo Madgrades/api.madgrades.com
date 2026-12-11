@@ -260,8 +260,8 @@ mod tests {
     fn describes_limits() {
         assert_eq!(
             describe(Limit::SITE),
-            "a bucket of 960 calls that refills at 16 a second; in pages of 16 calls, 60 that \
-             refills at 1 a second"
+            "a bucket of 9600 calls that refills at 96 a second; in pages of 16 calls, 600 \
+             that refills at 6 a second"
         );
     }
 }

@@ -95,8 +95,8 @@ fn lists_and_sets_site_key_limits() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
-        "https://staging.madgrades.com: a bucket of 960 calls that refills at 16 a second; in \
-         pages of 16 calls, 60 that refills at 1 a second\n"
+        "https://staging.madgrades.com: a bucket of 9600 calls that refills at 96 a second; in \
+         pages of 16 calls, 600 that refills at 6 a second\n"
     );
 
     let set = |burst: &str, per_second: &str| {
@@ -118,10 +118,10 @@ fn lists_and_sets_site_key_limits() {
     assert!(output.status.success(), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
-        "https://staging.madgrades.com's site key was a bucket of 960 calls that refills at 16 \
-         a second; in pages of 16 calls, 60 that refills at 1 a second.\nIt's now a bucket of \
-         1920 calls that refills at 32 a second; in pages of 16 calls, 120 that refills at 2 a \
-         second.\n"
+        "https://staging.madgrades.com's site key was a bucket of 9600 calls that refills at \
+         96 a second; in pages of 16 calls, 600 that refills at 6 a second.\nIt's now a bucket \
+         of 1920 calls that refills at 32 a second; in pages of 16 calls, 120 that refills at \
+         2 a second.\n"
     );
     let output = run(dir.path(), &["site-key", "list"]);
     assert!(

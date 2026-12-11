@@ -96,7 +96,7 @@ impl AppState {
             course_db: CourseDb::empty(),
             updater: Updater::new(releases, &updates.data_dir, updates.interval),
             accounts,
-            limits: Arc::new(Limits::new(config.trusted_proxy)),
+            limits: Arc::new(Limits::new(config.trusted_proxy, config.check_key.as_ref())),
             cache: ResponseCache::default(),
             v1: config
                 .v1_url
