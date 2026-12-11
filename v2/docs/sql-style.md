@@ -107,6 +107,14 @@ ORDER BY COALESCE(grades.graded, 0) DESC, listing.course_id ASC
 - Mozilla's BigQuery and Presto notes (`UNNEST`, grouping by aliases) don't
   apply to SQLite.
 
+## Restyling a query
+
+Restyling must not change what SQLite does. Compare `EXPLAIN QUERY PLAN`
+before and after on a course-db release: even the order of an `ON`
+condition's sides can change which table SQLite reads first. Where the
+guide's order would, keep the old one and end the line with
+`-- noqa: ST09`, with a comment saying why.
+
 ## Where SQL lives
 
 - A static query that doesn't fit on one line of its Rust call is a `.sql`
@@ -115,8 +123,12 @@ ORDER BY COALESCE(grades.graded, 0) DESC, listing.course_id ASC
   module that runs it, such as `src/data/queries/course_page/terms.sql`
   for `course_page.rs`, and is named for what it reads or does.
 - A statement that fits on one line
-  (`DELETE FROM api_tokens WHERE id = ?1`) and a test's setup can stay an
-  inline literal, written to the same rules.
+  (`DELETE FROM api_tokens WHERE id = ?1`) stays an inline literal, written
+  to the same rules. So do tests' queries; their setup and helper SQL
+  (inserts, the budget test's worst-input lookups) is exempt.
+- `src/data/redact.rs` keeps course-db's own queries for its materialized
+  views word for word, so they can be checked against course-db's source;
+  they're exempt.
 - SQL that depends on a request (a List's filters and order, search's
   matches) is built with `QueryBuilder` from fixed strings in the Rust
   code, every value from the request bound as a parameter, never
