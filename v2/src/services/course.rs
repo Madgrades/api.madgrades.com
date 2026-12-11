@@ -311,6 +311,7 @@ fn course_requisites(course: &str, requisites: Requisites) -> Result<CourseRequi
             .map(|(listing, course)| catalog::course_reference(listing, course.as_deref()))
             .collect(),
         source: Some(catalog::source(requisites.source)?),
+        requirement_edition: requisites.since_edition.unwrap_or_default(),
     })
 }
 

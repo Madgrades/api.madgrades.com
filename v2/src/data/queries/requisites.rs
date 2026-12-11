@@ -44,6 +44,9 @@ pub struct CatalogRequisites {
     pub courses: Vec<(String, Option<String>)>,
     /// Where the catalog printed them.
     pub source: CatalogSource,
+    /// The edition since which the tree has been the same, if there are
+    /// requisites.
+    pub since_edition: Option<String>,
 }
 
 /// The requisites of the course with current ID `course`.
@@ -99,6 +102,7 @@ pub async fn get(db: &Database, course: &str) -> Result<Requisites> {
         tree,
         exclusions,
         courses,
+        since_edition: row.since_edition_id,
         source: CatalogSource::from(SourceRow {
             edition_id: row.edition_id,
             edition_key: row.edition_key,
@@ -185,6 +189,10 @@ mod tests {
         expect_that!(requisites.source.page, some(eq(811)));
         expect_that!(requisites.source.column, some(eq(2)));
         expect_that!(requisites.source.edition, eq("guide-catalog:ay:2026-27:2"));
+        expect_that!(
+            requisites.since_edition.as_deref(),
+            some(eq("guide-catalog:ay:2026-27:2"))
+        );
     }
 
     #[gtest]
@@ -196,6 +204,12 @@ mod tests {
         };
         expect_that!(requisites.coverage, eq(Coverage::None));
         expect_that!(requisites.text, eq("None"));
+        // The text has read "None" since 2017-18, and the newest edition printing it is cited.
+        expect_that!(
+            requisites.since_edition.as_deref(),
+            some(eq("guide-catalog:ay:2017-18:2"))
+        );
+        expect_that!(requisites.source.edition, eq("guide-catalog:ay:2026-27:2"));
     }
 
     #[gtest]
