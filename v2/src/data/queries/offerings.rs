@@ -47,8 +47,8 @@ pub struct Section {
     pub number: String,
     /// The section's session, such as `A1` for the whole term.
     pub session: String,
-    /// How many students enrolled, across the offering's listings, if the
-    /// registrar reported it.
+    /// How many of the offering's students enrolled, counting each listing
+    /// once and no other course's students, if the registrar reported it.
     pub enrollment: Option<i64>,
     /// When and where the section meets.
     pub meetings: Vec<Meeting>,
@@ -442,6 +442,33 @@ mod tests {
         assert_eq!(Times::parse(Some("09:05"), None), None);
         assert_eq!(Times::parse(None, Some("09:55")), None);
         assert_eq!(Times::parse(Some("09:05"), Some("9")), None);
+    }
+
+    #[tokio::test]
+    async fn counts_each_sections_own_students() {
+        let db = database().await;
+        let enrollments = async |course, offering| {
+            get(&db, course, offering)
+                .await
+                .unwrap()
+                .sections
+                .into_iter()
+                .map(|s| (s.number, s.enrollment))
+                .collect::<Vec<_>>()
+        };
+        // A section that isn't combined has no combined count, only its own.
+        let cs_300 = enrollments(
+            "07eabcce-fdab-3781-99ca-7dc2dc3544ae",
+            "305adfe9-d7e7-3fa3-bc6c-27acea20eb05",
+        )
+        .await;
+        assert_eq!(cs_300[0], ("001".to_owned(), Some(224)));
+        // LEC 002 meets with another course: 17 combined, 12 of them in this one.
+        let intl_bus_365 = enrollments(INTL_BUS_365, "b0aff6c4-7f34-3af7-8eb9-d79fe6112e78").await;
+        assert_eq!(
+            intl_bus_365,
+            [("001".to_owned(), Some(24)), ("002".to_owned(), Some(12))]
+        );
     }
 
     #[tokio::test]
