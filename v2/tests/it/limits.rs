@@ -11,6 +11,8 @@ use axum::{
 use madgrades_api::{
     AppState, Config,
     accounts::site_key::{self, Origin},
+    config::Secret,
+    limits::CHECK_HEADER,
 };
 use tower::ServiceExt;
 
@@ -209,6 +211,45 @@ async fn the_site_key_counts_pages_not_calls() {
     assert!(
         (10..=16).contains(&retry_after),
         "expected Retry-After in 10..=16, got {retry_after}"
+    );
+}
+
+#[tokio::test]
+async fn checks_with_the_check_key_have_their_own_bucket() {
+    const CHECK_KEY: &str = "0123456789abcdef0123456789abcdef";
+    let config = Config {
+        api_db: ":memory:".into(),
+        check_key: Some(Secret::new(CHECK_KEY)),
+        ..Config::default()
+    };
+    let state = AppState::new(&config).await.unwrap();
+    let key = site_key(&state).await;
+    set_limits(&state, 16, 1).await;
+    let check = [("origin", SITE), (CHECK_HEADER, CHECK_KEY)];
+    let visitor = [("origin", SITE)];
+
+    // A check empties its bucket, from any address.
+    let response = send(&state, SEARCH_COURSES, &key, "192.0.2.1:1", &check).await;
+    assert!(response.reached_the_service(), "{:?}", response.headers);
+    let response = send(&state, SEARCH_COURSES, &key, "198.51.100.1:1", &check).await;
+    assert_eq!(response.grpc_status(), Some("8"));
+    assert_eq!(
+        response.headers["grpc-message"],
+        "The checks are over the site key's rate limit. Try again in 16 s."
+    );
+    // The visitors at its address still have theirs.
+    let response = send(&state, SEARCH_COURSES, &key, "192.0.2.1:2", &visitor).await;
+    assert!(response.reached_the_service(), "{:?}", response.headers);
+    // A wrong key is a visitor's call.
+    let wrong = [
+        ("origin", SITE),
+        (CHECK_HEADER, "0123456789abcdef0123456789abcdeX"),
+    ];
+    let response = send(&state, SEARCH_COURSES, &key, "192.0.2.1:3", &wrong).await;
+    assert_eq!(
+        response.headers["grpc-message"],
+        "This address is over the site key's rate limit. Try again in 16 s, or get your own \
+         API token."
     );
 }
 

@@ -2,8 +2,10 @@
 //!
 //! A personal token has one bucket, from any address. The site key has one
 //! per client network, since it's public: copying it into a script gets one
-//! visitor's worth of calls, and it counts pages rather than calls
-//! ([`pages`]). A request without a token counts against its
+//! network's worth of calls, and it counts pages rather than calls
+//! ([`pages`]). The site key's calls from our own automated checks, which
+//! carry the [check key](check_key), share one bucket of their own, so a
+//! check never spends the budget of the visitors on its network. A request without a token counts against its
 //! client network's own bucket, a tighter one for the sign-in routes and
 //! another for the MCP server, so neither eats into the other's room. A
 //! client's network is its IPv4 address, or its IPv6 address's `/56`, since
@@ -14,13 +16,15 @@
 //! full again is the same as a new one, so [`Limits::evict`] drops it, which
 //! keeps memory to the callers seen in the last minute or so.
 
+mod check_key;
+mod network;
 mod pages;
 
 use std::{
     cmp::Reverse,
     collections::{HashMap, hash_map::Entry},
     fmt,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, SocketAddr},
     num::NonZeroU32,
     sync::{Arc, Mutex, PoisonError, RwLock},
     time::Duration,
@@ -40,11 +44,20 @@ use governor::{
 };
 use tokio::time::{self, MissedTickBehavior};
 
-pub use self::pages::{PAGE_CALLS, PAGE_HEADER};
-use self::pages::{PageId, Pages};
+pub use self::{
+    check_key::CHECK_HEADER,
+    network::client_ip,
+    pages::{PAGE_CALLS, PAGE_HEADER},
+};
+use self::{
+    check_key::CheckKey,
+    network::Network,
+    pages::{PageId, Pages},
+};
 use crate::{
     AppState,
     accounts::{self, AccountId, Caller, Kind, Limit, auth},
+    config::Secret,
     services,
 };
 
@@ -64,32 +77,12 @@ const SUMMARY_TOP: usize = 10;
 /// together.
 const SUMMARY_CALLERS: usize = 10_000;
 
-/// A client's network, which per-address limits count against: an IPv4
-/// address, or an IPv6 address's `/56`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct Network(IpAddr);
-
-impl Network {
-    /// The network `address` is in. An IPv4 address mapped into IPv6 is the
-    /// IPv4 address.
-    fn of(address: IpAddr) -> Self {
-        Self(match address {
-            IpAddr::V4(_) => address,
-            IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
-                Some(v4) => IpAddr::V4(v4),
-                None => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !((1_u128 << 72) - 1))),
-            },
-        })
-    }
-}
-
-impl fmt::Display for Network {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            IpAddr::V4(address) => write!(f, "{address}"),
-            IpAddr::V6(address) => write!(f, "{address}/56"),
-        }
-    }
+/// Who sent a request through the site: a visitor, or one of our automated
+/// checks, which carries the check key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sender {
+    Visitor,
+    Check,
 }
 
 /// What a bucket belongs to.
@@ -99,6 +92,8 @@ enum Key {
     Account(AccountId),
     /// A site key's account and a client network.
     Address(AccountId, Network),
+    /// A site key's account, for our automated checks from any network.
+    Check(AccountId),
     /// A client network's requests without a token, other than signing in.
     Anonymous(Network),
     /// A client network's requests to the sign-in routes.
@@ -110,8 +105,14 @@ enum Key {
 impl Key {
     /// The bucket a request to `path` from `client` counts against, and its
     /// limit: its caller's, if it has a valid token, or else its client
-    /// network's.
-    fn for_request(caller: Option<&Caller>, path: &str, client: IpAddr) -> (Self, Limit) {
+    /// network's. A site key's call from a check counts against the checks'
+    /// bucket rather than its network's.
+    fn for_request(
+        caller: Option<&Caller>,
+        path: &str,
+        client: IpAddr,
+        sender: Sender,
+    ) -> (Self, Limit) {
         let network = Network::of(client);
         match caller {
             Some(Caller {
@@ -125,7 +126,10 @@ impl Key {
                 kind: Kind::Site { .. },
                 limit,
                 ..
-            }) => (Self::Address(*account, network), *limit),
+            }) => match sender {
+                Sender::Visitor => (Self::Address(*account, network), *limit),
+                Sender::Check => (Self::Check(*account), *limit),
+            },
             None if accounts::is_sign_in(path) => (Self::SignIn(network), Limit::SIGN_IN),
             None if path == services::mcp::PATH => (Self::Mcp(network), Limit::MCP),
             None => (Self::Anonymous(network), Limit::ANONYMOUS),
@@ -138,6 +142,7 @@ impl fmt::Display for Key {
         match self {
             Self::Account(account) => write!(f, "account {account}"),
             Self::Address(account, network) => write!(f, "{network} with site key {account}"),
+            Self::Check(account) => write!(f, "checks with site key {account}"),
             Self::Anonymous(network) => write!(f, "{network} without a token"),
             Self::SignIn(network) => write!(f, "{network} signing in"),
             Self::Mcp(network) => write!(f, "{network} over MCP"),
@@ -169,6 +174,7 @@ struct Counts {
 pub struct Limits<C: Clock = DefaultClock> {
     clock: C,
     trusted_proxy: bool,
+    check_key: Option<CheckKey>,
     limiters: RwLock<HashMap<Limit, Arc<Limiter<C>>>>,
     pages: Pages<C::Instant>,
     calls: Mutex<Counts>,
@@ -176,19 +182,21 @@ pub struct Limits<C: Clock = DefaultClock> {
 
 impl Limits {
     /// Limits with the system's clock. With `trusted_proxy`, a client's
-    /// address is the last one in `X-Forwarded-For`.
+    /// address is the last one in `X-Forwarded-For`. With `check_key`, the
+    /// site key's calls that carry it count as our checks'.
     #[must_use]
-    pub fn new(trusted_proxy: bool) -> Self {
-        Self::with_clock(trusted_proxy, DefaultClock::default())
+    pub fn new(trusted_proxy: bool, check_key: Option<&Secret>) -> Self {
+        Self::with_clock(trusted_proxy, check_key, DefaultClock::default())
     }
 }
 
 impl<C: Clock + Clone> Limits<C> {
     /// Limits with a clock, such as a fake one for tests.
-    pub fn with_clock(trusted_proxy: bool, clock: C) -> Self {
+    pub fn with_clock(trusted_proxy: bool, check_key: Option<&Secret>, clock: C) -> Self {
         Self {
             clock,
             trusted_proxy,
+            check_key: check_key.map(CheckKey::new),
             limiters: RwLock::default(),
             pages: Pages::default(),
             calls: Mutex::default(),
@@ -201,6 +209,15 @@ impl<C: Clock + Clone> Limits<C> {
         self.trusted_proxy
     }
 
+    /// Who sent a request with `headers`: one of our checks if it carries
+    /// the check key, or else a visitor.
+    fn sender(&self, headers: &HeaderMap) -> Sender {
+        match &self.check_key {
+            Some(key) if key.matches(headers) => Sender::Check,
+            _ => Sender::Visitor,
+        }
+    }
+
     /// Counts a call, of `page` if the caller named one, against `key`'s
     /// bucket, which holds `limit`. A site key's call is charged as part of a
     /// page ([`pages`]); any other call is charged as one call.
@@ -211,7 +228,7 @@ impl<C: Clock + Clone> Limits<C> {
     /// empty.
     fn check(&self, key: Key, limit: Limit, page: Option<PageId>) -> Result<(), Duration> {
         let result = match key {
-            Key::Address(..) => {
+            Key::Address(..) | Key::Check(_) => {
                 // A bucket smaller than a page is charged in full, rather
                 // than never letting a call through.
                 let charge = || self.charge(key, limit, PAGE_CALLS.min(limit.burst));
@@ -361,34 +378,6 @@ impl Limits {
     }
 }
 
-/// The client's address for a request from `peer`. With `trusted_proxy`,
-/// the server is behind a proxy that appends the address it got the request
-/// from to `X-Forwarded-For`, so the last address there is the client's;
-/// the ones before it are whatever the client sent. Without the header, or
-/// without `trusted_proxy`, it's the peer's address.
-#[must_use]
-pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>, trusted_proxy: bool) -> IpAddr {
-    let peer = peer.map_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED), |peer| peer.ip());
-    if !trusted_proxy {
-        return peer;
-    }
-    headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .next_back()
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.rsplit(',').next())
-        .and_then(|hop| parse_hop(hop.trim()))
-        .unwrap_or(peer)
-}
-
-/// An address in `X-Forwarded-For`, which may have a port.
-fn parse_hop(hop: &str) -> Option<IpAddr> {
-    hop.parse()
-        .ok()
-        .or_else(|| hop.parse::<SocketAddr>().ok().map(|addr| addr.ip()))
-}
-
 /// Middleware that counts every request against its bucket, as
 /// [`Key::for_request`] picks it, and rejects one over the limit with a
 /// `retry-after` header with the seconds until it can be retried: a gRPC
@@ -403,7 +392,8 @@ pub async fn rate_limit(State(state): State<AppState>, request: Request, next: N
         .map(|info| info.0);
     let client = client_ip(request.headers(), peer, limits.trusted_proxy());
     let caller = request.extensions().get::<Caller>();
-    let (key, limit) = Key::for_request(caller, request.uri().path(), client);
+    let sender = limits.sender(request.headers());
+    let (key, limit) = Key::for_request(caller, request.uri().path(), client, sender);
     let page = PageId::from_headers(request.headers());
     let Err(wait) = limits.check(key, limit, page) else {
         return next.run(request).await;
@@ -418,6 +408,9 @@ pub async fn rate_limit(State(state): State<AppState>, request: Request, next: N
         Key::Address(..) => grpc(&format!(
             "This address is over the site key's rate limit. Try again in {seconds} s, or get \
              your own API token."
+        )),
+        Key::Check(_) => grpc(&format!(
+            "The checks are over the site key's rate limit. Try again in {seconds} s."
         )),
         Key::Anonymous(_) | Key::SignIn(_) => {
             let message =
@@ -444,7 +437,7 @@ fn retry_after(wait: Duration) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU32;
+    use std::{net::Ipv4Addr, num::NonZeroU32};
 
     use axum::http::HeaderName;
     use googletest::prelude::*;
@@ -465,14 +458,26 @@ mod tests {
         }
     }
 
+    /// A site key with a small limit, 60 pages that refill at a page a
+    /// second, so the tests of how pages are counted stay short.
     fn site(id: u128) -> Caller {
+        site_with(
+            id,
+            Limit {
+                burst: NonZeroU32::new(960).unwrap(),
+                per_second: NonZeroU32::new(16).unwrap(),
+            },
+        )
+    }
+
+    fn site_with(id: u128, limit: Limit) -> Caller {
         Caller {
             account: account(id),
             token: TokenId::from(uuid::Uuid::from_u128(id)),
             kind: Kind::Site {
                 origin: Origin::parse("https://madgrades.com").unwrap(),
             },
-            limit: Limit::SITE,
+            limit,
         }
     }
 
@@ -491,7 +496,7 @@ mod tests {
 
     fn limits() -> (Limits<FakeRelativeClock>, FakeRelativeClock) {
         let clock = FakeRelativeClock::default();
-        (Limits::with_clock(false, clock.clone()), clock)
+        (Limits::with_clock(false, None, clock.clone()), clock)
     }
 
     /// Counts a call with a token from `client`, without a page.
@@ -500,7 +505,12 @@ mod tests {
         caller: &Caller,
         client: &str,
     ) -> std::result::Result<(), Duration> {
-        let (key, limit) = Key::for_request(Some(caller), "/madgrades.v2.X/Y", ip(client));
+        let (key, limit) = Key::for_request(
+            Some(caller),
+            "/madgrades.v2.X/Y",
+            ip(client),
+            Sender::Visitor,
+        );
         limits.check(key, limit, None)
     }
 
@@ -523,7 +533,12 @@ mod tests {
         page: u128,
         calls: u32,
     ) -> std::result::Result<(), Duration> {
-        let (key, limit) = Key::for_request(Some(caller), "/madgrades.v2.X/Y", ip(client));
+        let (key, limit) = Key::for_request(
+            Some(caller),
+            "/madgrades.v2.X/Y",
+            ip(client),
+            Sender::Visitor,
+        );
         let page = page_id(page);
         (0..calls).try_for_each(|_| limits.check(key, limit, Some(page)))
     }
@@ -534,7 +549,7 @@ mod tests {
         path: &str,
         client: &str,
     ) -> std::result::Result<(), Duration> {
-        let (key, limit) = Key::for_request(None, path, ip(client));
+        let (key, limit) = Key::for_request(None, path, ip(client), Sender::Visitor);
         limits.check(key, limit, None)
     }
 
@@ -615,54 +630,109 @@ mod tests {
         );
     }
 
-    /// Browses for `duration` in steps of `step`, loading `pages(step)`
-    /// pages at each, of 12 calls each, and returns how many were rejected.
-    fn browse(step: Duration, duration: Duration, pages: impl Fn(u32) -> u32) -> u32 {
+    /// Browses with the site key's default limit for `duration` in steps of
+    /// a second, loading `pages(second)` pages at each, of 12 calls each,
+    /// all from one address, and returns how many were rejected.
+    fn browse(duration: Duration, pages: impl Fn(u64) -> u32) -> u32 {
         let (limits, clock) = limits();
-        let caller = site(1);
+        let caller = site_with(1, Limit::SITE);
         let mut rejected = 0;
         let mut page = 0;
-        let steps = u32::try_from(duration.as_millis() / step.as_millis()).unwrap();
-        for i in 0..steps {
-            for _ in 0..pages(i) {
+        for second in 0..duration.as_secs() {
+            for _ in 0..pages(second) {
                 if load_page(&limits, &caller, "192.0.2.1", page, 12).is_err() {
                     rejected += 1;
                 }
                 page += 1;
             }
-            clock.advance(step);
+            clock.advance(Duration::from_secs(1));
         }
         rejected
     }
 
     #[gtest]
-    fn lets_a_fast_person_browse_and_stops_a_scraper() {
-        let second = Duration::from_secs(1);
-        // A page a second for ten minutes.
-        expect_that!(browse(second, Duration::from_mins(10), |_| 1), eq(0));
-        // 10 pages at once (tabs opened from a search), then a page a second
-        // for a minute, then the same again.
+    fn lets_a_shared_address_browse_and_stops_a_scraper() {
+        // One person clicking through a page a second, with 10 tabs opened
+        // at once from a search every minute.
         expect_that!(
-            browse(second, Duration::from_mins(2), |i| if i % 60 == 0 {
+            browse(Duration::from_mins(10), |s| if s % 60 == 0 {
                 11
             } else {
                 1
             }),
             eq(0)
         );
-        // Bursts of 10 pages every 10 seconds for ten minutes.
+        // A campus or carrier NAT address carrying more than the whole
+        // site's peak hour (3.4 pages a second): 4 pages a second for half
+        // an hour, plus a class of 100 opening the same link at once every
+        // minute.
         expect_that!(
-            browse(second, Duration::from_mins(10), |i| if i % 10 == 0 {
-                10
+            browse(Duration::from_mins(30), |s| if s % 60 == 0 {
+                104
             } else {
-                0
+                4
             }),
             eq(0)
         );
-        // A scraper at two pages a second is stopped within two minutes, and
-        // one at ten a second within ten seconds.
-        expect_that!(browse(second, Duration::from_mins(2), |_| 2), gt(0));
-        expect_that!(browse(second, Duration::from_secs(10), |_| 10), gt(0));
+        // A scraper at 10 pages a second is stopped within three minutes,
+        // and one at 20 a second within one.
+        expect_that!(browse(Duration::from_mins(3), |_| 10), gt(0));
+        expect_that!(browse(Duration::from_mins(1), |_| 20), gt(0));
+    }
+
+    #[gtest]
+    fn counts_checks_in_their_own_bucket() {
+        let (limits, _) = limits();
+        let caller = site(1);
+        let from_check = |client: &str| {
+            let (key, limit) = Key::for_request(
+                Some(&caller),
+                "/madgrades.v2.X/Y",
+                ip(client),
+                Sender::Check,
+            );
+            limits.check(key, limit, None)
+        };
+        // Checks from any network share one bucket of the site key's size.
+        for i in 0..60 {
+            expect_that!(from_check(&format!("192.0.2.{i}")), ok(eq(())));
+        }
+        expect_that!(from_check("198.51.100.1"), err(anything()));
+        // The visitors on a check's network still have all of theirs.
+        for _ in 0..60 {
+            expect_that!(check(&limits, &caller, "192.0.2.1"), ok(eq(())));
+        }
+        // A personal token's calls count against the token either way.
+        let personal = personal(2, 5, 1);
+        expect_that!(
+            Key::for_request(Some(&personal), "/x", ip("192.0.2.1"), Sender::Check).0,
+            eq(Key::Account(account(2)))
+        );
+    }
+
+    #[gtest]
+    fn knows_a_check_by_its_key() {
+        let secret = Secret::new("0123456789abcdef0123456789abcdef");
+        let headers = |value: &'static str| {
+            HeaderMap::from_iter([(
+                HeaderName::from_static(CHECK_HEADER),
+                HeaderValue::from_static(value),
+            )])
+        };
+        let clock = FakeRelativeClock::default();
+        let limits = Limits::with_clock(false, Some(&secret), clock.clone());
+        expect_that!(
+            limits.sender(&headers("0123456789abcdef0123456789abcdef")),
+            eq(Sender::Check)
+        );
+        expect_that!(limits.sender(&headers("guess")), eq(Sender::Visitor));
+        expect_that!(limits.sender(&HeaderMap::new()), eq(Sender::Visitor));
+        // Without a check key, nothing is a check.
+        let limits = Limits::with_clock(false, None, clock);
+        expect_that!(
+            limits.sender(&headers("0123456789abcdef0123456789abcdef")),
+            eq(Sender::Visitor)
+        );
     }
 
     #[gtest]
@@ -745,20 +815,6 @@ mod tests {
             check_anonymous(&limits, "/mcp", "192.0.2.1"),
             err(anything())
         );
-    }
-
-    #[gtest]
-    fn finds_networks() {
-        expect_that!(network("192.0.2.1"), eq(Network(ip("192.0.2.1"))));
-        expect_that!(
-            network("2001:db8:1:2:3:4:5:6"),
-            eq(Network(ip("2001:db8:1::")))
-        );
-        expect_that!(
-            network("2001:db8:1:2ff:ffff::"),
-            eq(Network(ip("2001:db8:1:200::")))
-        );
-        expect_that!(network("::ffff:192.0.2.1"), eq(Network(ip("192.0.2.1"))));
     }
 
     #[gtest]
@@ -861,6 +917,10 @@ mod tests {
             eq("account 00000000-0000-0000-0000-000000000004")
         );
         expect_that!(
+            Key::Check(account(1)).to_string(),
+            eq("checks with site key 00000000-0000-0000-0000-000000000001")
+        );
+        expect_that!(
             Key::Address(account(1), network("192.0.2.1")).to_string(),
             eq("192.0.2.1 with site key 00000000-0000-0000-0000-000000000001")
         );
@@ -887,57 +947,9 @@ mod tests {
         expect_that!(retry_after(Duration::from_secs(40)), eq(40));
     }
 
-    #[gtest]
-    fn takes_the_client_from_the_peer_or_a_trusted_proxy() {
-        let peer: SocketAddr = "198.51.100.7:51234".parse().unwrap();
-        let headers = |values: &[&str]| {
-            let mut headers = HeaderMap::new();
-            for value in values {
-                headers.append("x-forwarded-for", value.parse().unwrap());
-            }
-            headers
-        };
-        let forwarded = headers(&["203.0.113.9, 192.0.2.1"]);
-
-        // Without a trusted proxy, the header is whatever the client sent.
-        expect_that!(
-            client_ip(&forwarded, Some(peer), false),
-            eq(ip("198.51.100.7"))
-        );
-        expect_that!(client_ip(&HeaderMap::new(), None, false), eq(ip("0.0.0.0")));
-
-        // With one, the last address is the one the proxy saw.
-        for (values, expected) in [
-            (&["203.0.113.9, 192.0.2.1"][..], "192.0.2.1"),
-            (&["192.0.2.1"], "192.0.2.1"),
-            (&["203.0.113.9", "192.0.2.1"], "192.0.2.1"),
-            (&["2001:db8::1"], "2001:db8::1"),
-            (&["203.0.113.9,2001:db8::1"], "2001:db8::1"),
-            (&["192.0.2.1:4711"], "192.0.2.1"),
-            (&["[2001:db8::1]:4711"], "2001:db8::1"),
-            // Without a valid last address, it's the peer's.
-            (&["192.0.2.1, unknown"], "198.51.100.7"),
-            (&["192.0.2.1,"], "198.51.100.7"),
-            (&[""], "198.51.100.7"),
-            (&[], "198.51.100.7"),
-        ] {
-            expect_that!(
-                client_ip(&headers(values), Some(peer), true),
-                eq(ip(expected)),
-                "{values:?}"
-            );
-        }
-        let mut opaque = HeaderMap::new();
-        opaque.insert(
-            "x-forwarded-for",
-            HeaderValue::from_bytes(b"192.0.2.\xff").unwrap(),
-        );
-        expect_that!(client_ip(&opaque, Some(peer), true), eq(ip("198.51.100.7")));
-    }
-
     #[tokio::test(start_paused = true)]
     async fn evicts_and_logs_periodically() {
-        let limits = Arc::new(Limits::new(true));
+        let limits = Arc::new(Limits::new(true, None));
         assert!(limits.trusted_proxy());
         check(&limits, &site(1), "192.0.2.1").unwrap();
         let task = tokio::spawn(Arc::clone(&limits).run());

@@ -39,6 +39,14 @@ pub const GITHUB_CLIENT_SECRET: &str = "MADGRADES_GITHUB_CLIENT_SECRET";
 /// sessions end when it restarts.
 pub const COOKIE_KEY: &str = "MADGRADES_COOKIE_KEY";
 
+/// The variable with the check key, which our automated checks send through
+/// the site so their calls get a bucket of their own: at least 32
+/// characters. Without it, every call through the site is a visitor's.
+pub const CHECK_KEY: &str = "MADGRADES_CHECK_KEY";
+
+/// The fewest characters a check key has, so it can't be guessed.
+const CHECK_KEY_MIN_LEN: usize = 32;
+
 /// The variables the server read its configuration from before the file,
 /// and what replaced each. Setting one is an error.
 const RETIRED: [(&str, Replacement); 11] = [
@@ -121,6 +129,8 @@ pub struct Config {
     pub github: Option<GitHub>,
     /// The key that signs and encrypts cookies, if one is set.
     pub cookie_key: Option<Secret>,
+    /// The key our automated checks send through the site, if one is set.
+    pub check_key: Option<Secret>,
     /// Whether the server is behind a reverse proxy whose `X-Forwarded-For`
     /// has the client's address.
     pub trusted_proxy: bool,
@@ -242,6 +252,7 @@ impl Default for Config {
             base_url: url(DEFAULT_BASE_URL),
             github: None,
             cookie_key: None,
+            check_key: None,
             trusted_proxy: false,
             v1_url: None,
             site_url: url(DEFAULT_SITE_URL),
@@ -351,6 +362,20 @@ impl Config {
             },
             None => None,
         };
+        // Empty is unset, as Compose passes a variable .env leaves empty.
+        let check_key = match var(CHECK_KEY).filter(|value| !value.trim().is_empty()) {
+            Some(value) if value.trim().len() >= CHECK_KEY_MIN_LEN => {
+                Some(Secret::new(value.trim()))
+            }
+            Some(_) => {
+                return Err(ConfigError::Invalid {
+                    name: CHECK_KEY,
+                    value: Value::Hidden,
+                    expected: "at least 32 characters, such as from `openssl rand -hex 32`",
+                });
+            }
+            None => None,
+        };
         let v1_url = file
             .v1_uri
             .map(|value| {
@@ -393,6 +418,7 @@ impl Config {
             base_url,
             github,
             cookie_key,
+            check_key,
             trusted_proxy: file.trusted_proxy,
             v1_url,
             site_url,

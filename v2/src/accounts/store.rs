@@ -153,10 +153,12 @@ impl Limit {
 
     /// A site key's limit, per client address, in calls, where each page the
     /// site renders is charged as [`PAGE_CALLS`](crate::limits::PAGE_CALLS)
-    /// (16) calls: a bucket of 60 pages that refills at 1 page a second. A
-    /// person clicking through a page a second, with bursts of 10, never
-    /// empties it; a script going faster is stopped within a minute or two.
-    pub const SITE: Self = Self::new(960, 16);
+    /// (16) calls: a bucket of 600 pages that refills at 6 pages a second.
+    /// It's sized for a campus Wi-Fi or carrier NAT address that many
+    /// students share, not one person: such an address carrying more than
+    /// the whole site's peak hour never empties it, while a script at 10
+    /// pages a second is stopped within three minutes (docs/DECISIONS.md).
+    pub const SITE: Self = Self::new(9600, 96);
 
     /// The limit per client address for requests without a token: the
     /// pages, the docs, `/v1` and the services that need none. A page is a
@@ -674,5 +676,58 @@ mod tests {
         // A later ID sorts after an earlier one.
         expect_that!(AccountId::generate(), gt(id));
         expect_that!("1".parse::<AccountId>(), err(anything()));
+    }
+
+    /// The migration that resizes the site key's limit moves site accounts
+    /// still on the old default to the new one, and leaves the rest.
+    #[gtest]
+    #[tokio::test]
+    async fn the_migration_moves_site_keys_on_the_old_default() {
+        use sqlx::{AssertSqlSafe, Connection as _, SqliteConnection};
+
+        let mut connection = SqliteConnection::connect("sqlite::memory:").await.unwrap();
+        let run = async |connection: &mut SqliteConnection, version: i64| {
+            let migration = crate::api_db::MIGRATOR
+                .iter()
+                .find(|migration| migration.version == version)
+                .unwrap();
+            sqlx::raw_sql(AssertSqlSafe(migration.sql.as_str().to_owned()))
+                .execute(connection)
+                .await
+                .unwrap();
+        };
+        for version in 1..=3 {
+            run(&mut connection, version).await;
+        }
+        // A site on the old default, one set by hand, and a person.
+        sqlx::raw_sql(
+            "INSERT INTO accounts VALUES
+                 (x'01000000000000000000000000000000', 'site', 960, 16, 0, 0),
+                 (x'02000000000000000000000000000000', 'site', 200, 5, 0, 0),
+                 (x'03000000000000000000000000000000', 'personal', 960, 16, 0, 0);",
+        )
+        .execute(&mut connection)
+        .await
+        .unwrap();
+        run(&mut connection, 4).await;
+
+        let rows: Vec<(i64, i64, bool)> = sqlx::query_as(
+            "SELECT rate_burst, rate_per_second, updated_at > 0 FROM accounts ORDER BY id",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .unwrap();
+        expect_that!(
+            rows,
+            elements_are![
+                eq(&(9600, 96, true)),
+                eq(&(200, 5, false)),
+                eq(&(960, 16, false)),
+            ]
+        );
+        expect_that!(
+            (Limit::SITE.burst.get(), Limit::SITE.per_second.get()),
+            eq((9600, 96))
+        );
     }
 }

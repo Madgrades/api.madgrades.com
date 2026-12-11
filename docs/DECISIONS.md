@@ -290,6 +290,37 @@ a new entry, not an edit.
   same code its image is built from, so no site image is pulled. The repo
   is public, so the hosted minutes are free.
 
+- **The site key's limit is sized for a shared address, and checks get a
+  bucket of their own** (2026-12-11). A person on the beta got "Slow down"
+  after an automated check on the same home network drained the bucket
+  they shared, 1 page a second per address. At launch the same budget
+  would stop real students: UW-Madison's Wi-Fi gives devices private
+  10.140.x.x and 10.141.x.x addresses that must be translated to public
+  ones to leave campus, and phone carriers use carrier-grade NAT, where one
+  IPv4 address can stand for hundreds or thousands of people. The
+  default is now 600 pages that refill at 6 a second (9,600 calls, 96 a
+  second), and a migration moves site keys still on the old default. The
+  refill is nearly twice the whole site's peak-hour average (3.4 pages a
+  second in the 2026 enrollment week), so even if all of it came through
+  one address it fits, and the bucket absorbs a class opening one link at
+  once. A scraper from one address is held to 6 pages a second, half of
+  the 12 a second the beta served without errors in its load test (one at
+  10 a second is stopped within three minutes), and the data is published
+  openly anyway. Our own checks send a check key (`MADGRADES_CHECK_KEY`)
+  in `madgrades-check`, which the site forwards; the site key's calls that
+  carry it share one bucket of the site key's size from any address, so a
+  check never spends a visitor's budget, and a wrong key is just a
+  visitor's call. Considered: a signed per-visitor cookie with a per-network
+  ceiling (the beta's HTML is cached at the CDN, which a `Set-Cookie` on
+  first visits would stop, and a scraper that drops cookies gets a new
+  visitor each time, so the ceiling does the work either way); Cloudflare
+  rate limiting at the edge (the Free plan has one rule, counted by IP
+  only over 10 seconds; counting by IP with NAT support and the bot score
+  need Enterprise). Sources: [UWNet troubleshooting, KB 9727](https://kb.wisc.edu/9727),
+  [Campus IP addressing, KB 3714](https://kb.wisc.edu/3714),
+  [Cloudflare on CGNAT](https://blog.cloudflare.com/detecting-cgn-to-reduce-collateral-damage/),
+  [Cloudflare rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/). #269.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's

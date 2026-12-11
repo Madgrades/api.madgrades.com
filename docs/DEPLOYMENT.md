@@ -25,6 +25,7 @@ chats or logs, or keep the only copy in a file.
 | `MADGRADES_GITHUB_CLIENT_SECRET` | v2, GitHub sign-in: the same value as `GITHUB_SECRET` (to add with v2) |
 | `MADGRADES_COOKIE_KEY` | v2, its cookies (to add with v2) |
 | `MADGRADES_GITHUB_TOKEN` | v2, checking course-db's releases with a higher rate limit (optional, to add with v2) |
+| `MADGRADES_CHECK_KEY` | v2, telling our automated checks' calls through the site from visitors' (optional) |
 
 ## Configuration
 
