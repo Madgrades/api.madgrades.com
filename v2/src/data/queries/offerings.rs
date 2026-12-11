@@ -140,31 +140,36 @@ struct Row {
     title: String,
 }
 
-const SELECT: &str = "SELECT co.course_offering_id AS id, co.course_id AS course_id, \
-    co.term_code AS term_code, co.course_number AS number, \
-    coalesce(CASE WHEN co.title = c.title THEN c.full_title END, co.title, '') AS title \
-    FROM course_offerings co JOIN courses c USING (course_id)";
+const SELECT: &str = "SELECT course_offering.course_offering_id AS id, \
+    course_offering.course_id AS course_id, course_offering.term_code AS term_code, \
+    course_offering.course_number AS number, \
+    COALESCE(CASE WHEN course_offering.title = course.title THEN course.full_title END, \
+    course_offering.title, '') AS title \
+    FROM course_offerings AS course_offering INNER JOIN courses AS course USING (course_id)";
 
-const ORDER: &[(&str, &str)] = &[("term", "co.term_code"), ("name", "co.course_offering_id")];
+const ORDER: &[(&str, &str)] = &[
+    ("term", "course_offering.term_code"),
+    ("name", "course_offering.course_offering_id"),
+];
 
 const FILTERS: &[FilterField] = &[
     FilterField {
         name: "term",
         op: Op::Equals,
-        condition: "co.term_code = ?",
+        condition: "course_offering.term_code = ?",
         parse: term,
     },
     FilterField {
         name: "number",
         op: Op::Equals,
-        condition: "co.course_number = ?",
+        condition: "course_offering.course_number = ?",
         parse: text,
     },
     FilterField {
         name: "subjects",
         op: Op::Has,
         condition: concat!(
-            "co.course_offering_id IN (SELECT course_offering_id FROM offerings \
+            "course_offering.course_offering_id IN (SELECT course_offering_id FROM offerings \
              WHERE term_code IN (",
             term_codes!(),
             ") AND subject_code = ?)"
@@ -351,10 +356,13 @@ pub async fn list(
         ORDER,
         FILTERS,
         "term desc, name",
-        "co.course_offering_id",
+        "course_offering.course_offering_id",
     )?;
     if let Some(course) = course {
-        plan = plan.and("co.course_id = ?", courses::resolve(db, course).await?);
+        plan = plan.and(
+            "course_offering.course_id = ?",
+            courses::resolve(db, course).await?,
+        );
     }
     let page = plan.page::<Row>(db, SELECT).await?;
     Ok(Page {

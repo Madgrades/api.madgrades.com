@@ -265,7 +265,10 @@ fn plans_at_least() {
         let plan = plan(&request(0, "", "", filter)).unwrap();
         expect_that!(
             plan.conditions,
-            eq(&[("coalesce(g.graded, 0) >= ?", vec![Value::Integer(value)])]),
+            eq(&[(
+                "COALESCE(grades.graded, 0) >= ?",
+                vec![Value::Integer(value)]
+            )]),
             "{filter}"
         );
     }

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT a.kind, s.allowed_origin, t.name, t.hash, t.source FROM accounts a\n         JOIN site_accounts s ON s.account_id = a.id JOIN api_tokens t ON t.account_id = a.id",
+  "query": "SELECT account.kind, site.allowed_origin, token.name, token.hash, token.source\n         FROM accounts AS account\n         INNER JOIN site_accounts AS site ON account.id = site.account_id\n         INNER JOIN api_tokens AS token ON account.id = token.account_id",
   "describe": {
     "columns": [
       {
@@ -70,5 +70,5 @@
       false
     ]
   },
-  "hash": "7d924a8a75da6c1d0cd29c43d17e3567b48e82e1aa4b300ba53914df609de63f"
+  "hash": "04a50345e8f346c23b788d59a066ad3843c3b179bdd1fc0f3d13d07b91c8b94c"
 }

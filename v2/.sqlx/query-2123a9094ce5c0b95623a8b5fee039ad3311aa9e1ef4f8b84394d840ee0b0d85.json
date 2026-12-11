@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT ln(2.718281828459045) AS \"e!: f64\"",
+  "query": "SELECT LN(2.718281828459045) AS \"e!: f64\"",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       null
     ]
   },
-  "hash": "c6e5aad198a031d2b924a3574b347a62cac40ff11f43a932aa701e43054518c8"
+  "hash": "2123a9094ce5c0b95623a8b5fee039ad3311aa9e1ef4f8b84394d840ee0b0d85"
 }

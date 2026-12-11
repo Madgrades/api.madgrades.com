@@ -54,40 +54,50 @@ struct Row {
 
 /// A course's row, from its grade totals, which course-db keeps for every
 /// course with an index per sort, so a page in any order is an index scan.
-/// Every condition reads only `g`, so SQLite skips the join to `c` until it
-/// reads the page's rows, and [`COUNT`] counts the same rows.
-const SELECT: &str = "SELECT g.course_id AS id, coalesce(c.course_number, '') AS number, \
-    coalesce(c.full_title, c.title, '') AS title, g.graded AS graded, \
-    g.grade_reports AS grade_reports, g.gpa AS gpa, coalesce(c.code, '') AS code \
-    FROM course_grades g LEFT JOIN courses c USING (course_id)";
+/// Every condition reads only `grades`, so SQLite skips the join to `course`
+/// until it reads the page's rows, and [`COUNT`] counts the same rows.
+const SELECT: &str = "SELECT grades.course_id AS id, \
+    COALESCE(course.course_number, '') AS number, \
+    COALESCE(course.full_title, course.title, '') AS title, grades.graded AS graded, \
+    grades.grade_reports AS grade_reports, grades.gpa AS gpa, \
+    COALESCE(course.code, '') AS code \
+    FROM course_grades AS grades LEFT JOIN courses AS course USING (course_id)";
 
 /// [`SELECT`]'s rows, to count.
-const COUNT: &str = "SELECT 1 FROM course_grades g";
+const COUNT: &str = "SELECT 1 FROM course_grades AS grades";
 
 /// [`SELECT`] for a search, from its matches in `course_search`: joined to
 /// their grade totals by rowid where the release numbers both tables' rows
 /// alike, which spares reading each match's course ID from the FTS5 table
 /// to rank it, or else by course ID.
 const SEARCH_SELECT: search::Select = search::Select {
-    by_rowid: "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
-    coalesce(c.full_title, c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
-    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa, c.code AS code \
-    FROM course_search s JOIN course_grades g ON g.rowid = s.rowid \
-    JOIN courses c ON c.course_id = g.course_id",
-    by_course_id: "SELECT c.course_id AS id, coalesce(c.course_number, '') AS number, \
-    coalesce(c.full_title, c.title, '') AS title, coalesce(g.graded, 0) AS graded, \
-    coalesce(g.grade_reports, 0) AS grade_reports, g.gpa AS gpa, c.code AS code \
-    FROM course_search s JOIN courses c ON c.course_id = s.course_id \
-    LEFT JOIN course_grades g ON g.course_id = s.course_id",
+    by_rowid: "SELECT course.course_id AS id, \
+    COALESCE(course.course_number, '') AS number, \
+    COALESCE(course.full_title, course.title, '') AS title, \
+    COALESCE(grades.graded, 0) AS graded, \
+    COALESCE(grades.grade_reports, 0) AS grade_reports, grades.gpa AS gpa, \
+    course.code AS code \
+    FROM course_search \
+    INNER JOIN course_grades AS grades ON course_search.rowid = grades.rowid \
+    INNER JOIN courses AS course ON grades.course_id = course.course_id",
+    by_course_id: "SELECT course.course_id AS id, \
+    COALESCE(course.course_number, '') AS number, \
+    COALESCE(course.full_title, course.title, '') AS title, \
+    COALESCE(grades.graded, 0) AS graded, \
+    COALESCE(grades.grade_reports, 0) AS grade_reports, grades.gpa AS gpa, \
+    course.code AS code \
+    FROM course_search \
+    INNER JOIN courses AS course ON course_search.course_id = course.course_id \
+    LEFT JOIN course_grades AS grades ON course_search.course_id = grades.course_id",
 };
 
 /// Course numbers sort as numbers, as v1 sorted them, so 99 comes before 100.
-const NUMBER: (&str, &str) = ("number", "CAST(c.course_number AS INTEGER)");
+const NUMBER: (&str, &str) = ("number", "CAST(course.course_number AS INTEGER)");
 
 const ORDER: &[(&str, &str)] = &[
-    ("name", "g.course_id"),
-    ("gpa", "g.gpa"),
-    ("graded", "g.graded"),
+    ("name", "grades.course_id"),
+    ("gpa", "grades.gpa"),
+    ("graded", "grades.graded"),
     NUMBER,
     AVERAGE_GRADED_ORDER,
 ];
@@ -99,27 +109,29 @@ const FILTERS: &[FilterField] = &[
     FilterField {
         name: "number",
         op: Op::Equals,
-        condition: "g.course_id IN (SELECT course_id FROM courses WHERE course_number = ?)",
+        condition: "grades.course_id IN (SELECT course_id FROM courses WHERE course_number = ?)",
         parse: text,
     },
     FilterField {
         name: "subjects",
         op: Op::Has,
         condition: concat!(
-            "g.course_id IN (SELECT co.course_id FROM offerings o \
-             JOIN course_offerings co USING (course_offering_id) \
-             WHERE o.term_code IN (",
+            "grades.course_id IN (SELECT course_offering.course_id FROM offerings AS offering \
+             INNER JOIN course_offerings AS course_offering USING (course_offering_id) \
+             WHERE offering.term_code IN (",
             term_codes!(),
-            ") AND o.subject_code = ?)"
+            ") AND offering.subject_code = ?)"
         ),
         parse: subject,
     },
     FilterField {
         name: "instructors",
         op: Op::Has,
-        condition: "g.course_id IN (SELECT co.course_id FROM teachings t \
-            JOIN offerings o USING (term_code, subject_code, course_number, offer) \
-            JOIN course_offerings co USING (course_offering_id) WHERE t.instructor_id = ?)",
+        condition: "grades.course_id IN (SELECT course_offering.course_id \
+            FROM teachings AS teaching \
+            INNER JOIN offerings USING (term_code, subject_code, course_number, offer) \
+            INNER JOIN course_offerings AS course_offering USING (course_offering_id) \
+            WHERE teaching.instructor_id = ?)",
         parse: instructor,
     },
     GRADED,
@@ -303,7 +315,7 @@ pub async fn batch_get(db: &Database, ids: &[impl AsRef<str>]) -> Result<Vec<Cou
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Course>> {
-    let page = Plan::new(request, ORDER, FILTERS, "", "g.course_id")?
+    let page = Plan::new(request, ORDER, FILTERS, "", "grades.course_id")?
         .counting_from(COUNT)
         .page::<Row>(db, SELECT)
         .await?;
@@ -444,24 +456,24 @@ pub enum TaughtSort {
 }
 
 const TERM_CODE_CONDITION: &str =
-    "g.course_id IN (SELECT course_id FROM course_offerings WHERE term_code = ?)";
-const EVERY_TERM_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
-    WHERE t.course_id = g.course_id AND t.term_code > ? \
-    GROUP BY t.course_id \
-    HAVING coalesce(sum(t.term_code % 10 = 2), 0) >= 2 \
-    AND coalesce(sum(t.term_code % 10 = 4), 0) >= 2)";
-const FALL_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
-    WHERE t.course_id = g.course_id AND t.term_code > ? \
-    GROUP BY t.course_id \
-    HAVING coalesce(sum(t.term_code % 10 = 2), 0) >= 2)";
-const SPRING_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
-    WHERE t.course_id = g.course_id AND t.term_code > ? \
-    GROUP BY t.course_id \
-    HAVING coalesce(sum(t.term_code % 10 = 4), 0) >= 2)";
-const SUMMER_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms t \
-    WHERE t.course_id = g.course_id AND t.term_code > ? \
-    GROUP BY t.course_id \
-    HAVING coalesce(sum(t.term_code % 10 = 6), 0) >= 2)";
+    "grades.course_id IN (SELECT course_id FROM course_offerings WHERE term_code = ?)";
+const EVERY_TERM_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms AS course_term \
+    WHERE course_term.course_id = grades.course_id AND course_term.term_code > ? \
+    GROUP BY course_term.course_id \
+    HAVING COALESCE(SUM(course_term.term_code % 10 = 2), 0) >= 2 \
+    AND COALESCE(SUM(course_term.term_code % 10 = 4), 0) >= 2)";
+const FALL_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms AS course_term \
+    WHERE course_term.course_id = grades.course_id AND course_term.term_code > ? \
+    GROUP BY course_term.course_id \
+    HAVING COALESCE(SUM(course_term.term_code % 10 = 2), 0) >= 2)";
+const SPRING_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms AS course_term \
+    WHERE course_term.course_id = grades.course_id AND course_term.term_code > ? \
+    GROUP BY course_term.course_id \
+    HAVING COALESCE(SUM(course_term.term_code % 10 = 4), 0) >= 2)";
+const SUMMER_CONDITION: &str = "EXISTS (SELECT 1 FROM mv_course_terms AS course_term \
+    WHERE course_term.course_id = grades.course_id AND course_term.term_code > ? \
+    GROUP BY course_term.course_id \
+    HAVING COALESCE(SUM(course_term.term_code % 10 = 6), 0) >= 2)";
 
 fn pattern_condition(pattern: OfferingPattern) -> Option<&'static str> {
     match pattern {
@@ -489,28 +501,28 @@ async fn when_conditions(db: &Database, when: WhenOffered) -> Result<Vec<(&'stat
             .await?
             .unwrap_or(i64::MAX);
         conditions.push((
-            "EXISTS (SELECT 1 FROM mv_course_terms t \
-             WHERE t.course_id = g.course_id AND t.term_code > ?)",
+            "EXISTS (SELECT 1 FROM mv_course_terms AS course_term \
+             WHERE course_term.course_id = grades.course_id AND course_term.term_code > ?)",
             Value::Integer(cutoff),
         ));
     }
     if let Some((min, max)) = when.level_range {
         conditions.push((
-            "g.course_id IN (SELECT course_id FROM courses \
+            "grades.course_id IN (SELECT course_id FROM courses \
              WHERE CAST(course_number AS INTEGER) >= ?)",
             Value::Integer(min),
         ));
         conditions.push((
-            "g.course_id IN (SELECT course_id FROM courses \
+            "grades.course_id IN (SELECT course_id FROM courses \
              WHERE CAST(course_number AS INTEGER) <= ?)",
             Value::Integer(max),
         ));
     }
     if !when.levels.is_empty() {
         conditions.push((
-            "g.course_id IN (SELECT course_id FROM courses \
-             WHERE min(CAST(course_number AS INTEGER) / 100, 7) * 100 \
-             IN (SELECT value FROM json_each(?)))",
+            "grades.course_id IN (SELECT course_id FROM courses \
+             WHERE MIN(CAST(course_number AS INTEGER) / 100, 7) * 100 \
+             IN (SELECT levels.value FROM JSON_EACH(?) AS levels))",
             Value::Text(when.levels.as_json()),
         ));
     }
@@ -528,7 +540,7 @@ pub async fn list_when(
     request: &ListRequest,
     when: WhenOffered,
 ) -> Result<Page<Course>> {
-    let mut plan = Plan::new(request, ORDER, FILTERS, "", "g.course_id")?.counting_from(COUNT);
+    let mut plan = Plan::new(request, ORDER, FILTERS, "", "grades.course_id")?.counting_from(COUNT);
     for (condition, value) in when_conditions(db, when).await? {
         plan = plan.and(condition, value);
     }
@@ -596,7 +608,7 @@ pub async fn matching_ids(
     let request = CourseSearchRequest::from_query(query.clone(), list);
     let mut extra = when_conditions(db, when).await?;
     extra.push((
-        "g.course_id IN (SELECT value FROM json_each(?))",
+        "grades.course_id IN (SELECT ids.value FROM JSON_EACH(?) AS ids)",
         Value::Text(ids_json(candidate_ids.iter().map(String::as_str))),
     ));
     let found = search::courses_where::<Row>(
@@ -626,11 +638,12 @@ pub async fn taught_by(
     sort: TaughtSort,
 ) -> Result<Vec<InstructorCourseMatch>> {
     let mut query = QueryBuilder::<Sqlite>::new(
-        "SELECT ic.course_id, ic.first_term_code, ic.last_term_code \
-         FROM mv_instructor_courses ic \
-         JOIN courses c ON c.course_id = ic.course_id \
-         LEFT JOIN course_grades g ON g.course_id = ic.course_id \
-         WHERE ic.instructor_id = ",
+        "SELECT instructor_course.course_id, instructor_course.first_term_code, \
+         instructor_course.last_term_code \
+         FROM mv_instructor_courses AS instructor_course \
+         INNER JOIN courses AS course ON instructor_course.course_id = course.course_id \
+         LEFT JOIN course_grades AS grades ON instructor_course.course_id = grades.course_id \
+         WHERE instructor_course.instructor_id = ",
     );
     query.push_bind(instructor_id.to_owned());
     if !subject_codes.is_empty() {
@@ -640,11 +653,12 @@ pub async fn taught_by(
                 query.push(" OR ");
             }
             query.push(concat!(
-                "ic.course_id IN (SELECT co.course_id FROM offerings o \
-                 JOIN course_offerings co USING (course_offering_id) \
-                 WHERE o.term_code IN (",
+                "instructor_course.course_id IN (SELECT course_offering.course_id \
+                 FROM offerings AS offering \
+                 INNER JOIN course_offerings AS course_offering USING (course_offering_id) \
+                 WHERE offering.term_code IN (",
                 term_codes!(),
-                ") AND o.subject_code = "
+                ") AND offering.subject_code = "
             ));
             query.push_bind(code.clone());
             query.push(")");
@@ -653,7 +667,8 @@ pub async fn taught_by(
     }
     if let Some(term_code) = when.term_code {
         query.push(
-            " AND ic.course_id IN (SELECT course_id FROM course_offerings WHERE term_code = ",
+            " AND instructor_course.course_id IN \
+             (SELECT course_id FROM course_offerings WHERE term_code = ",
         );
         query.push_bind(term_code);
         query.push(")");
@@ -662,31 +677,35 @@ pub async fn taught_by(
         let cutoff = course_summaries::recent_term_cutoff(db)
             .await?
             .unwrap_or(i64::MAX);
-        // `sql` references `g.course_id`; replace with `ic.course_id` so a
-        // course without a `course_grades` row still matches.
+        // `sql` references `grades.course_id`; replace with
+        // `instructor_course.course_id` so a course without a `course_grades`
+        // row still matches.
         let (before, after) = sql.split_once('?').unwrap_or((sql, ""));
         query.push(" AND ");
-        query.push(before.replace("g.course_id", "ic.course_id"));
+        query.push(before.replace("grades.course_id", "instructor_course.course_id"));
         query.push_bind(cutoff);
         query.push(after);
     }
     if !when.levels.is_empty() {
         query.push(
-            " AND min(CAST(c.course_number AS INTEGER) / 100, 7) * 100 \
-             IN (SELECT value FROM json_each(",
+            " AND MIN(CAST(course.course_number AS INTEGER) / 100, 7) * 100 \
+             IN (SELECT levels.value FROM JSON_EACH(",
         );
         query.push_bind(when.levels.as_json());
-        query.push("))");
+        query.push(") AS levels)");
     }
     query.push(match sort {
         TaughtSort::Recent => {
-            " ORDER BY ic.last_term_code DESC, coalesce(g.graded, 0) DESC, ic.course_id"
+            " ORDER BY instructor_course.last_term_code DESC, \
+             COALESCE(grades.graded, 0) DESC, instructor_course.course_id ASC"
         }
         TaughtSort::Number => {
-            " ORDER BY CAST(c.course_number AS INTEGER) ASC NULLS LAST, ic.course_id"
+            " ORDER BY CAST(course.course_number AS INTEGER) ASC NULLS LAST, \
+             instructor_course.course_id ASC"
         }
         TaughtSort::NumberDescending => {
-            " ORDER BY CAST(c.course_number AS INTEGER) DESC NULLS LAST, ic.course_id"
+            " ORDER BY CAST(course.course_number AS INTEGER) DESC NULLS LAST, \
+             instructor_course.course_id ASC"
         }
     });
     Ok(query

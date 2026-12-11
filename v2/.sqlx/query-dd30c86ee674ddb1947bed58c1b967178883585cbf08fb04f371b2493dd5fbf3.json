@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT count(*) AS \"n!: i64\" FROM courses",
+  "query": "SELECT COUNT(*) AS \"n!: i64\" FROM courses",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "cef44fc84eeffa593d549c5d7330feb127af0fbb010c6d8adb6e9d4e15808ad8"
+  "hash": "dd30c86ee674ddb1947bed58c1b967178883585cbf08fb04f371b2493dd5fbf3"
 }

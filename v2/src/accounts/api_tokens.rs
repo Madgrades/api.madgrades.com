@@ -385,7 +385,7 @@ mod tests {
         let bytes = &id.to_bytes()[..];
         let error = sqlx::query!(
             "INSERT INTO api_tokens (id, account_id, name, hash, source, created_at)
-             VALUES (randomblob(16), ?1, 'x', randomblob(32), 'v2', 0)",
+             VALUES (RANDOMBLOB(16), ?1, 'x', RANDOMBLOB(32), 'v2', 0)",
             bytes
         )
         .execute(db.pool())
@@ -561,7 +561,7 @@ mod tests {
             .unwrap();
 
         let rows = sqlx::query!(
-            r#"SELECT id, hex(account_id) AS "account!: String", name, hex(hash) AS "hash!: String",
+            r#"SELECT id, HEX(account_id) AS "account!: String", name, HEX(hash) AS "hash!: String",
                    hint, source, created_at, last_used_at
                FROM api_tokens ORDER BY account_id"#
         )

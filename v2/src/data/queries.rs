@@ -32,9 +32,10 @@
 /// every row.
 macro_rules! term_codes {
     () => {
-        "WITH RECURSIVE terms(code) AS (SELECT min(term_code) FROM offerings \
-         UNION ALL SELECT (SELECT min(term_code) FROM offerings WHERE term_code > code) \
-         FROM terms WHERE code IS NOT NULL) SELECT code FROM terms WHERE code IS NOT NULL"
+        "WITH RECURSIVE terms(code) AS (SELECT MIN(term_code) FROM offerings \
+         UNION ALL SELECT (SELECT MIN(term_code) FROM offerings WHERE term_code > terms.code) \
+         FROM terms WHERE terms.code IS NOT NULL) \
+         SELECT code FROM terms WHERE code IS NOT NULL"
     };
 }
 
@@ -43,21 +44,36 @@ macro_rules! term_codes {
 macro_rules! mv_distributions {
     ($table:literal, $key_col:literal, $db:expr, $ids:expr) => {{
         let json = crate::data::queries::ids_json($ids);
-        let rows = sqlx::query!(
-            "SELECT "
-                + $key_col
-                + r#" AS "id!: String", a_count, ab_count, b_count, bc_count,
-                 c_count, d_count, f_count, s_count, u_count, cr_count, n_count, p_count,
-                 i_count, nw_count, nr_count, other_count, grade_reports
-             FROM "#
-                + $table
-                + " WHERE "
-                + $key_col
-                + " IN (SELECT value FROM json_each(?1))",
-            json
-        )
-        .fetch_all($db.pool())
-        .await?;
+        let rows =
+            sqlx::query!(
+                "SELECT "
+                    + $key_col
+                    + r#" AS "id!: String",
+               a_count,
+               ab_count,
+               b_count,
+               bc_count,
+               c_count,
+               d_count,
+               f_count,
+               s_count,
+               u_count,
+               cr_count,
+               n_count,
+               p_count,
+               i_count,
+               nw_count,
+               nr_count,
+               other_count,
+               grade_reports
+             FROM "# + $table
+                    + "
+             WHERE " + $key_col
+                    + " IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)",
+                json
+            )
+            .fetch_all($db.pool())
+            .await?;
         Ok(rows
             .into_iter()
             .map(|row| {

@@ -68,8 +68,10 @@ async fn makes_the_site_key_and_shows_it_once() {
     .await
     .unwrap();
     let row = sqlx::query!(
-        "SELECT a.kind, s.allowed_origin, t.name, t.hash, t.source FROM accounts a
-         JOIN site_accounts s ON s.account_id = a.id JOIN api_tokens t ON t.account_id = a.id"
+        "SELECT account.kind, site.allowed_origin, token.name, token.hash, token.source
+         FROM accounts AS account
+         INNER JOIN site_accounts AS site ON account.id = site.account_id
+         INNER JOIN api_tokens AS token ON account.id = token.account_id"
     )
     .fetch_one(&db)
     .await

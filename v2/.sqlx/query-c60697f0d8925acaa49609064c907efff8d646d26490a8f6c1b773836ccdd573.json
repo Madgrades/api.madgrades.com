@@ -1,12 +1,12 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT max(term_code) FROM course_offerings",
+  "query": "SELECT STRFTIME('%Y%m%dT%H%M%fZ', 'now') AS \"time!\"",
   "describe": {
     "columns": [
       {
-        "name": "max(term_code)",
+        "name": "time!",
         "ordinal": 0,
-        "type_info": "Integer",
+        "type_info": "Text",
         "origin": "Expression"
       }
     ],
@@ -17,5 +17,5 @@
       true
     ]
   },
-  "hash": "4da42061bec3b9da52d952bbe3eb8e996c35d507e624d17c639d627fa5231a7b"
+  "hash": "c60697f0d8925acaa49609064c907efff8d646d26490a8f6c1b773836ccdd573"
 }

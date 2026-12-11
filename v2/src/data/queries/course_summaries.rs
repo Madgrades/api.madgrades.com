@@ -20,7 +20,7 @@ pub const RECENT_YEARS: i64 = 3;
 ///
 /// Returns an error if SQLite fails.
 pub async fn recent_term_cutoff(db: &Database) -> Result<Option<i64>> {
-    let newest: Option<i64> = sqlx::query_scalar!("SELECT max(term_code) FROM course_offerings")
+    let newest: Option<i64> = sqlx::query_scalar!("SELECT MAX(term_code) FROM course_offerings")
         .fetch_one(db.pool())
         .await?;
     Ok(newest.map(|code| code - 10 * RECENT_YEARS))

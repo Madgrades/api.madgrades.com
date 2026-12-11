@@ -58,7 +58,7 @@ const ORDER: &[(&str, &str)] = &[
     ("gpa", "gpa"),
     (
         "average_graded",
-        "coalesce(graded * 1.0 / grade_reports, 0)",
+        "COALESCE(graded * 1.0 / grade_reports, 0)",
     ),
 ];
 

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT count(*) AS \"n!: i64\" FROM _sqlx_migrations",
+  "query": "SELECT COUNT(*) AS \"n!: i64\" FROM accounts",
   "describe": {
     "columns": [
       {
@@ -17,5 +17,5 @@
       false
     ]
   },
-  "hash": "bc178f699bad0741428e53c2b23b9ab90c565d286cf97a4cece53f49e450169e"
+  "hash": "93e66eb8d4f0654dbe716428c4f445d39bebf3995bf4cf75953ceebf157468bf"
 }

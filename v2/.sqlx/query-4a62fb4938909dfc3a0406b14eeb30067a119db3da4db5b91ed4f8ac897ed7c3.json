@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO api_tokens (id, account_id, name, hash, source, created_at)\n             VALUES (RANDOMBLOB(16), ?1, 'x', RANDOMBLOB(32), 'v2', 0)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "4a62fb4938909dfc3a0406b14eeb30067a119db3da4db5b91ed4f8ac897ed7c3"
+}

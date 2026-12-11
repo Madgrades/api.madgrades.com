@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id, hex(account_id) AS \"account!: String\", name, hex(hash) AS \"hash!: String\",\n                   hint, source, created_at, last_used_at\n               FROM api_tokens ORDER BY account_id",
+  "query": "SELECT id, HEX(account_id) AS \"account!: String\", name, HEX(hash) AS \"hash!: String\",\n                   hint, source, created_at, last_used_at\n               FROM api_tokens ORDER BY account_id",
   "describe": {
     "columns": [
       {
@@ -96,5 +96,5 @@
       true
     ]
   },
-  "hash": "48b448a2e8a93403082b67fbbe0609704fc9329640dac31dadde3b8f71bedc20"
+  "hash": "54d157db922f69951e373079d20d48f354bf4056639c7d50e1740821ddc8d4d2"
 }

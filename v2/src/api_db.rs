@@ -98,7 +98,7 @@ impl ApiDb {
             return Ok(None);
         };
         tokio::fs::create_dir_all(&backups.dir).await?;
-        let time = sqlx::query_scalar!(r#"SELECT strftime('%Y%m%dT%H%M%fZ', 'now') AS "time!""#)
+        let time = sqlx::query_scalar!(r#"SELECT STRFTIME('%Y%m%dT%H%M%fZ', 'now') AS "time!""#)
             .fetch_one(&self.pool)
             .await?;
         let path = backups.dir.join(format!("api-{time}.sqlite"));
@@ -244,7 +244,7 @@ mod tests {
 
         // Opening it again applies nothing new.
         let db = ApiDb::open(&path, None).await.unwrap();
-        let applied = sqlx::query_scalar!(r#"SELECT count(*) AS "n!: i64" FROM _sqlx_migrations"#)
+        let applied = sqlx::query_scalar!(r#"SELECT COUNT(*) AS "n!: i64" FROM _sqlx_migrations"#)
             .fetch_one(db.pool())
             .await
             .unwrap();
@@ -355,9 +355,9 @@ mod tests {
         .await
         .unwrap();
         let left = sqlx::query_scalar!(
-            r#"SELECT (SELECT count(*) FROM personal_accounts)
-                    + (SELECT count(*) FROM tokens)
-                    + (SELECT count(*) FROM api_tokens) AS "n!: i64""#
+            r#"SELECT (SELECT COUNT(*) FROM personal_accounts)
+                    + (SELECT COUNT(*) FROM tokens)
+                    + (SELECT COUNT(*) FROM api_tokens) AS "n!: i64""#
         )
         .fetch_one(db.pool())
         .await

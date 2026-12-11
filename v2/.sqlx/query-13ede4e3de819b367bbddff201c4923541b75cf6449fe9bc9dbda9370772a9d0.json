@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT subject_code AS \"id!: String\", a_count, ab_count, b_count, bc_count,\n                 c_count, d_count, f_count, s_count, u_count, cr_count, n_count, p_count,\n                 i_count, nw_count, nr_count, other_count, grade_reports\n             FROM mv_subject WHERE subject_code IN (SELECT value FROM json_each(?1))",
+  "query": "SELECT instructor_id AS \"id!: String\",\n               a_count,\n               ab_count,\n               b_count,\n               bc_count,\n               c_count,\n               d_count,\n               f_count,\n               s_count,\n               u_count,\n               cr_count,\n               n_count,\n               p_count,\n               i_count,\n               nw_count,\n               nr_count,\n               other_count,\n               grade_reports\n             FROM mv_instructor\n             WHERE instructor_id IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)",
   "describe": {
     "columns": [
       {
@@ -9,8 +9,8 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "mv_subject",
-            "name": "subject_code"
+            "table": "mv_instructor",
+            "name": "instructor_id"
           }
         }
       },
@@ -20,7 +20,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "a_count"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "ab_count"
           }
         }
@@ -42,7 +42,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "b_count"
           }
         }
@@ -53,7 +53,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "bc_count"
           }
         }
@@ -64,7 +64,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "c_count"
           }
         }
@@ -75,7 +75,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "d_count"
           }
         }
@@ -86,7 +86,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "f_count"
           }
         }
@@ -97,7 +97,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "s_count"
           }
         }
@@ -108,7 +108,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "u_count"
           }
         }
@@ -119,7 +119,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "cr_count"
           }
         }
@@ -130,7 +130,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "n_count"
           }
         }
@@ -141,7 +141,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "p_count"
           }
         }
@@ -152,7 +152,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "i_count"
           }
         }
@@ -163,7 +163,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "nw_count"
           }
         }
@@ -174,7 +174,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "nr_count"
           }
         }
@@ -185,7 +185,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "other_count"
           }
         }
@@ -196,7 +196,7 @@
         "type_info": "Integer",
         "origin": {
           "Table": {
-            "table": "mv_subject",
+            "table": "mv_instructor",
             "name": "grade_reports"
           }
         }
@@ -226,5 +226,5 @@
       false
     ]
   },
-  "hash": "097177bdb75003c8be7d7521ae0a89695398d818cfa4d6968775ea7671c87910"
+  "hash": "13ede4e3de819b367bbddff201c4923541b75cf6449fe9bc9dbda9370772a9d0"
 }
