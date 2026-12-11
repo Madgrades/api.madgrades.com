@@ -102,6 +102,7 @@ macro_rules! mv_distributions {
     }};
 }
 
+pub mod catalog;
 pub mod course_page;
 pub mod course_summaries;
 pub mod courses;
@@ -110,6 +111,8 @@ pub mod instructor_page;
 pub mod instructors;
 pub mod list;
 pub mod offerings;
+pub mod programs;
+pub mod requisites;
 pub mod subject_page;
 pub mod subjects;
 pub mod terms;

@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "-- A program's course ranges, in order.\nSELECT\n  requirement_range.group_number AS \"group_number!: i64\",\n  requirement_range.subject AS \"subject!: String\",\n  requirement_range.from_number AS \"first_number!: i64\",\n  requirement_range.to_number AS \"last_number?: i64\"\nFROM current_program_requirement_range AS requirement_range\nWHERE requirement_range.program_key = ?1\nORDER BY requirement_range.group_number, requirement_range.range_number\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "group_number!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_range",
+            "name": "group_number"
+          }
+        }
+      },
+      {
+        "name": "subject!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_range",
+            "name": "subject"
+          }
+        }
+      },
+      {
+        "name": "first_number!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_range",
+            "name": "from_number"
+          }
+        }
+      },
+      {
+        "name": "last_number?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_range",
+            "name": "to_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "2630a708d1a11ff011f2bf641e18fa8cf4b61882fc5630963ec6d10a3098a9fe"
+}

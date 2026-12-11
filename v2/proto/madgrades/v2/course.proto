@@ -8,6 +8,7 @@ import "google/api/resource.proto";
 import "google/type/dayofweek.proto";
 import "google/type/timeofday.proto";
 import "madgrades/v2/grades.proto";
+import "madgrades/v2/requisites.proto";
 
 option java_multiple_files = true;
 option java_outer_classname = "CourseProto";
@@ -165,6 +166,40 @@ service CourseService {
   // }
   // ```
   rpc GetCourseGrades(GetCourseGradesRequest) returns (CourseGrades) {
+    option (google.api.method_signature) = "name";
+  }
+
+  // Gets a course's requisites as the newest course catalog prints them,
+  // with the tree read from them and where the catalog printed them. The
+  // course's ID may be a legacy ID or a code.
+  //
+  // Request to `madgrades.v2.CourseService/GetCourseRequisites`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/requisites"
+  // ```
+  //
+  // Response, a `madgrades.v2.CourseRequisites`:
+  //
+  // ```textproto
+  // name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/requisites"
+  // text: "COMP SCI/MATH 240 and (COMP SCI 400 or 367)"
+  // parse_coverage: PARSE_COVERAGE_FULL
+  // tree {
+  //   fields { key: "type" value { string_value: "and" } }
+  //   fields { key: "args" value { list_value { values { struct_value { fields { key: "type" value { string_value: "course" } } fields { key: "code" value { string_value: "COMP SCI 240" } } } } } } }
+  // }
+  // courses { listing: "COMP SCI 240" course: "courses/5d1b6d3e-1d40-3b5c-8f0a-4c4b0e0f5f10" }
+  // source {
+  //   edition: "guide-catalog:ay:2026-27:2"
+  //   academic_year: "2026-27"
+  //   url: "https://guide.wisc.edu/pdf/courses.pdf"
+  //   archive_url: "https://github.com/Madgrades/madgrades-pdf-archive/blob/3390783/catalog/2026-27-spring/courses.pdf"
+  //   page: 212
+  //   column: 2
+  // }
+  // ```
+  rpc GetCourseRequisites(GetCourseRequisitesRequest) returns (CourseRequisites) {
     option (google.api.method_signature) = "name";
   }
 
@@ -566,6 +601,17 @@ message GetCourseGradesRequest {
   string name = 1 [
     (google.api.field_behavior) = REQUIRED,
     (google.api.resource_reference) = {type: "api.madgrades.com/CourseGrades"}
+  ];
+}
+
+// The request message for `GetCourseRequisites`.
+message GetCourseRequisitesRequest {
+  // The resource name of the course's requisites, such as
+  // `courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/requisites`. The course's
+  // ID may be a legacy ID or a code.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/CourseRequisites"}
   ];
 }
 

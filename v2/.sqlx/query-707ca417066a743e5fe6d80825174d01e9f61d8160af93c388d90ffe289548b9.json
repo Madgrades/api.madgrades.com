@@ -1,0 +1,218 @@
+{
+  "db_name": "SQLite",
+  "query": "-- programs.rs's SELECT for one program, with the macros' type overrides.\nSELECT\n  program.program_key AS \"key!: String\",\n  program.name AS \"display_name!: String\",\n  program.kind AS \"kind!: String\",\n  program.degree AS \"degree?: String\",\n  program.qualifier AS \"qualifier?: String\",\n  program.parent_key AS \"parent_key?: String\",\n  program.option_name AS \"option_title?: String\",\n  program.found AS \"found!: i64\",\n  program.cip_code AS \"cip_code?: String\",\n  program.cip_status AS \"cip_status?: String\",\n  program.cip_reason AS \"cip_reason?: String\",\n  program.source_page AS \"page?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_program AS program\nINNER JOIN source_file AS pdf USING (source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE program.program_key = ?1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "key!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "program_key"
+          }
+        }
+      },
+      {
+        "name": "display_name!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "name": "kind!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "name": "degree?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "degree"
+          }
+        }
+      },
+      {
+        "name": "qualifier?: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "qualifier"
+          }
+        }
+      },
+      {
+        "name": "parent_key?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "parent_key"
+          }
+        }
+      },
+      {
+        "name": "option_title?: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "option_name"
+          }
+        }
+      },
+      {
+        "name": "found!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "found"
+          }
+        }
+      },
+      {
+        "name": "cip_code?: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "cip_code"
+          }
+        }
+      },
+      {
+        "name": "cip_status?: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "cip_status"
+          }
+        }
+      },
+      {
+        "name": "cip_reason?: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "cip_reason"
+          }
+        }
+      },
+      {
+        "name": "page?: i64",
+        "ordinal": 11,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program",
+            "name": "source_page"
+          }
+        }
+      },
+      {
+        "name": "edition_id!: String",
+        "ordinal": 12,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "edition_id"
+          }
+        }
+      },
+      {
+        "name": "edition_key!: String",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "edition_url!: String",
+        "ordinal": 14,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 15,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "archive_commit!: String",
+        "ordinal": 16,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "archive_commit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "707ca417066a743e5fe6d80825174d01e9f61d8160af93c388d90ffe289548b9"
+}

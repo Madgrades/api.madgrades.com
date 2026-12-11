@@ -7,9 +7,10 @@ use crate::{
     proto::{
         google::r#type::DayOfWeek,
         madgrades::v2::{
-            GetCourseGradesRequest, GetCourseOfferingGradesRequest, GetCourseOfferingRequest,
-            GetCourseRequest, ListCourseOfferingsRequest, ListCoursesRequest,
-            ResolveCourseListingRequest, SearchCoursesRequest,
+            CourseReference, GetCourseGradesRequest, GetCourseOfferingGradesRequest,
+            GetCourseOfferingRequest, GetCourseRequest, GetCourseRequisitesRequest,
+            ListCourseOfferingsRequest, ListCoursesRequest, ResolveCourseListingRequest,
+            SearchCoursesRequest, course_requisites::ParseCoverage,
             course_service_client::CourseServiceClient,
         },
     },
@@ -594,4 +595,67 @@ async fn resolves_a_listing_to_its_course() {
              not \"history\"."
         ))
     );
+}
+
+#[gtest]
+#[tokio::test]
+async fn gets_a_course_s_requisites_by_any_of_its_ids() {
+    let server = Server::start().await;
+    let mut client = client(&server).await;
+    let get = |name: String| server.request(GetCourseRequisitesRequest { name });
+
+    let requisites = client
+        .get_course_requisites(get(format!("courses/{MATH_221_LEGACY}/requisites")))
+        .await
+        .unwrap()
+        .into_inner();
+    expect_that!(
+        requisites.name,
+        eq(&format!("courses/{MATH_221}/requisites"))
+    );
+    expect_that!(requisites.parse_coverage(), eq(ParseCoverage::Full));
+    expect_that!(requisites.text, not(eq("")));
+    expect_that!(requisites.tree, some(anything()));
+    let source = requisites.source.unwrap();
+    expect_that!(source.edition, starts_with("guide-catalog:ay:2026-27:"));
+    expect_that!(source.url, eq("https://guide.wisc.edu/pdf/courses.pdf"));
+    expect_that!(source.page, gt(0));
+
+    let cs_300 = client
+        .get_course_requisites(get(format!("courses/{CS_300}/requisites")))
+        .await
+        .unwrap()
+        .into_inner();
+    expect_that!(
+        cs_300.courses,
+        contains(matches_pattern!(CourseReference {
+            listing: eq("COMP SCI/E C E 252"),
+            course: eq(&format!("courses/{CS_252}")),
+        }))
+    );
+    expect_that!(cs_300.exclusions, elements_are![eq("COMP SCI 367")]);
+}
+
+#[gtest]
+#[tokio::test]
+async fn rejects_requisites_of_a_missing_course_or_a_bad_name() {
+    let server = Server::start().await;
+    let mut client = client(&server).await;
+    let get = |name: &str| {
+        server.request(GetCourseRequisitesRequest {
+            name: name.to_owned(),
+        })
+    };
+    let missing = client
+        .get_course_requisites(get(
+            "courses/00000000-0000-0000-0000-000000000000/requisites",
+        ))
+        .await
+        .unwrap_err();
+    expect_that!(missing.code(), eq(Code::NotFound));
+    let bad = client
+        .get_course_requisites(get(&format!("courses/{CS_300}")))
+        .await
+        .unwrap_err();
+    expect_that!(bad.code(), eq(Code::InvalidArgument));
 }

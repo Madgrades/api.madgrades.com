@@ -5,7 +5,7 @@
 use tonic::Status;
 
 /// A course's name, `courses/{course}`, or its grades',
-/// `courses/{course}/grades`.
+/// `courses/{course}/grades`, or its requisites', `courses/{course}/requisites`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CourseName {
     pub(super) course: String,
@@ -40,6 +40,12 @@ pub(super) struct InstructorName {
     pub(super) instructor: String,
 }
 
+/// A program's name, `programs/{program}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ProgramName {
+    pub(super) program: String,
+}
+
 /// A term's name, `terms/{term}`, whose ID is its code.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TermName {
@@ -54,6 +60,11 @@ impl CourseName {
 
     pub(super) fn parse_grades(field: &str, value: &str) -> Result<Self, Status> {
         let [course] = ids(field, value, ["courses", "*", "grades"])?;
+        Ok(Self { course })
+    }
+
+    pub(super) fn parse_requisites(field: &str, value: &str) -> Result<Self, Status> {
+        let [course] = ids(field, value, ["courses", "*", "requisites"])?;
         Ok(Self { course })
     }
 }
@@ -105,6 +116,13 @@ impl InstructorName {
     pub(super) fn parse_grades(field: &str, value: &str) -> Result<Self, Status> {
         let [instructor] = ids(field, value, ["instructors", "*", "grades"])?;
         Ok(Self { instructor })
+    }
+}
+
+impl ProgramName {
+    pub(super) fn parse(field: &str, value: &str) -> Result<Self, Status> {
+        let [program] = ids(field, value, ["programs", "*"])?;
+        Ok(Self { program })
     }
 }
 
@@ -195,6 +213,16 @@ pub(super) fn instructor(id: &str) -> String {
 /// A term's name.
 pub(super) fn term(code: i64) -> String {
     format!("terms/{code}")
+}
+
+/// A program's name.
+pub(super) fn program(key: &str) -> String {
+    format!("programs/{key}")
+}
+
+/// The name of the requisites of the course named `course`.
+pub(super) fn requisites(course: &str) -> String {
+    format!("{course}/requisites")
 }
 
 /// The name of the grades of the resource named `parent`.

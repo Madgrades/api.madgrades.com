@@ -13,6 +13,7 @@
 
 #[cfg(test)]
 mod budget;
+mod catalog;
 pub(crate) mod connect;
 pub(crate) mod cors;
 mod course;
@@ -24,6 +25,7 @@ mod instructor_page;
 pub(crate) mod mcp;
 mod names;
 mod page_filters;
+mod program;
 mod search_page;
 mod status;
 mod subject;
@@ -51,6 +53,7 @@ use crate::{
             explore_page_service_server::ExplorePageServiceServer,
             instructor_page_service_server::InstructorPageServiceServer,
             instructor_service_server::InstructorServiceServer,
+            program_service_server::ProgramServiceServer,
             search_page_service_server::SearchPageServiceServer,
             subject_page_service_server::SubjectPageServiceServer,
             subject_service_server::SubjectServiceServer, term_service_server::TermServiceServer,
@@ -134,6 +137,13 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     let router = route(
         router,
         SubjectPageServiceServer::new(subject_page::SubjectPageService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        ProgramServiceServer::new(program::ProgramService {
             state: state.clone(),
         })
         .max_decoding_message_size(MAX_REQUEST_BYTES),

@@ -1,0 +1,158 @@
+{
+  "db_name": "SQLite",
+  "query": "-- A program's requirement groups, in order, with where each was printed.\nSELECT\n  requirement_group.group_number AS \"number!: i64\",\n  requirement_group.section AS \"section!: String\",\n  requirement_group.label AS \"label?: String\",\n  requirement_group.credits_min AS \"credits_min?: i64\",\n  requirement_group.credits_max AS \"credits_max?: i64\",\n  requirement_group.source_page AS \"page?: i64\",\n  requirement_group.source_column AS \"column?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_program_requirement_group AS requirement_group\nINNER JOIN source_file AS pdf USING (source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE requirement_group.program_key = ?1\nORDER BY requirement_group.group_number\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "number!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_group",
+            "name": "group_number"
+          }
+        }
+      },
+      {
+        "name": "section!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_group",
+            "name": "section"
+          }
+        }
+      },
+      {
+        "name": "label?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_group",
+            "name": "label"
+          }
+        }
+      },
+      {
+        "name": "credits_min?: i64",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_group",
+            "name": "credits_min"
+          }
+        }
+      },
+      {
+        "name": "credits_max?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_group",
+            "name": "credits_max"
+          }
+        }
+      },
+      {
+        "name": "page?: i64",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_group",
+            "name": "source_page"
+          }
+        }
+      },
+      {
+        "name": "column?: i64",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_group",
+            "name": "source_column"
+          }
+        }
+      },
+      {
+        "name": "edition_id!: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "edition_id"
+          }
+        }
+      },
+      {
+        "name": "edition_key!: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "edition_url!: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 10,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "archive_commit!: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "archive_commit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f524c9f6797dec700999ab589e0688416a73838595066ad88ccc8dfe8a83a4ed"
+}

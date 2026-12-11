@@ -1,0 +1,296 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "madgrades/v2/requisites.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "ProgramProto";
+option java_package = "com.madgrades.v2";
+
+// Lists and gets the undergraduate programs, majors, options, certificates
+// and minors, as the newest edition of the Guide's undergraduate catalog
+// prints them, with their requirements.
+service ProgramService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Gets a program by its ID, with its requirements.
+  //
+  // Request to `madgrades.v2.ProgramService/GetProgram`:
+  //
+  // ```textproto
+  // name: "programs/computer-sciences-bs"
+  // ```
+  //
+  // Response, a `madgrades.v2.Program`:
+  //
+  // ```textproto
+  // name: "programs/computer-sciences-bs"
+  // display_name: "Computer Sciences, BS"
+  // kind: KIND_MAJOR
+  // degree: "BS"
+  // cip_code: "11.0101"
+  // cip_match: CIP_MATCH_LINKED
+  // source {
+  //   edition: "guide-catalog:ay:2026-27:1"
+  //   academic_year: "2026-27"
+  //   url: "https://guide.wisc.edu/pdf/undergrad.pdf"
+  //   archive_url: "https://github.com/Madgrades/madgrades-pdf-archive/blob/3390783ddc9a9833506f4759991a87d1deeead40/catalog/2026-27-fall/undergrad.pdf"
+  //   page: 757
+  // }
+  // requirement_groups {
+  //   number: 1
+  //   section: "REQUIREMENTS FOR THE MAJOR FOUNDATIONAL MATH COURSES"
+  //   items {
+  //     number: 1
+  //     alternatives {
+  //       courses { listing: "MATH 221" course: "courses/2c825f2f-8ffd-32eb-b4a5-5ae0b15642db" }
+  //       title: "Calculus and Analytic Geometry 1"
+  //       credits_min: 5
+  //       credits_max: 5
+  //       source { edition: "guide-catalog:ay:2026-27:1" academic_year: "2026-27" page: 759 column: 2 }
+  //     }
+  //   }
+  //   source { edition: "guide-catalog:ay:2026-27:1" academic_year: "2026-27" page: 759 column: 2 }
+  // }
+  // ```
+  rpc GetProgram(GetProgramRequest) returns (Program) {
+    option (google.api.method_signature) = "name";
+  }
+
+  // Lists the programs, by ID, without their requirements.
+  //
+  // Request to `madgrades.v2.ProgramService/ListPrograms`:
+  //
+  // ```textproto
+  // page_size: 1
+  // filter: "kind = KIND_MAJOR"
+  // ```
+  //
+  // Response, a `madgrades.v2.ListProgramsResponse`:
+  //
+  // ```textproto
+  // programs {
+  //   name: "programs/accounting-bba"
+  //   display_name: "Accounting, BBA"
+  //   kind: KIND_MAJOR
+  //   degree: "BBA"
+  //   cip_code: "52.0301"
+  //   cip_match: CIP_MATCH_LINKED
+  //   source { edition: "guide-catalog:ay:2026-27:2" academic_year: "2026-27" page: 1910 }
+  // }
+  // next_page_token: "CAE"
+  // total_size: 220
+  // ```
+  rpc ListPrograms(ListProgramsRequest) returns (ListProgramsResponse) {}
+}
+
+// An undergraduate program: a major, an option within one, a certificate or
+// a minor. Its ID is a slug of its name, such as `computer-sciences-bs`, with
+// an option's degree and qualifier, such as
+// `biology-evolutionary-biology-bs-cals`, and `-2` and on for a later program
+// the Guide prints with the same name, such as the Individual Major, BS of
+// another school.
+message Program {
+  option (google.api.resource) = {
+    type: "api.madgrades.com/Program"
+    pattern: "programs/{program}"
+    singular: "program"
+    plural: "programs"
+  };
+
+  // What kind of program it is.
+  enum Kind {
+    // Not used.
+    KIND_UNSPECIFIED = 0;
+
+    // A major.
+    KIND_MAJOR = 1;
+
+    // An option, a named path through a major; `parent` is the major.
+    KIND_OPTION = 2;
+
+    // A certificate.
+    KIND_CERTIFICATE = 3;
+
+    // A minor.
+    KIND_MINOR = 4;
+  }
+
+  // How the program's CIP code was found, from the UW System's major codes
+  // by a written rule (madgrades-extractor's docs/output.md).
+  enum CipMatch {
+    // Not used.
+    CIP_MATCH_UNSPECIFIED = 0;
+
+    // The major's own row in the UW System's major codes.
+    CIP_MATCH_LINKED = 1;
+
+    // An option's, from its major.
+    CIP_MATCH_INHERITED = 2;
+
+    // No row matched; `cip_reason` says why, and `cip_code` is empty.
+    CIP_MATCH_UNLINKED = 3;
+
+    // Not looked up: certificates and minors have no CIP code.
+    CIP_MATCH_NOT_APPLICABLE = 4;
+  }
+
+  // The program's resource name, such as `programs/computer-sciences-bs`.
+  string name = 1 [(google.api.field_behavior) = IDENTIFIER];
+
+  // The program's name as the Guide prints it, such as `Computer Sciences,
+  // BS` or `Biology: Evolutionary Biology`.
+  string display_name = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // What kind of program it is.
+  Kind kind = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The degree, such as `BS`, `BBA` or `Certificate`, or empty if the Guide
+  // prints none.
+  string degree = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // What tells it from another program of the same name and degree, such as
+  // `(CALS)`, or empty.
+  string qualifier = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // For an option, its major's resource name, such as
+  // `programs/biology-bs-cals`, or empty if it wasn't found.
+  string parent = 6 [
+    (google.api.field_behavior) = OUTPUT_ONLY,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Program"}
+  ];
+
+  // For an option, its own name, such as `Evolutionary Biology`.
+  string option_title = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Whether the program's page was found in the text: when it wasn't, the
+  // Guide lists the program but Madgrades read none of its requirements.
+  bool found = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The federal Classification of Instructional Programs code, such as
+  // `11.0701`, or empty if unknown.
+  string cip_code = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // How `cip_code` was found.
+  CipMatch cip_match = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Why there's no CIP code, when `cip_match` is `CIP_MATCH_UNLINKED`.
+  string cip_reason = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Where the Guide printed the program's page.
+  CatalogSource source = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The program's requirements in the order the Guide prints them. Only
+  // `GetProgram` returns them.
+  repeated RequirementGroup requirement_groups = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A group of a program's requirements under one heading of its tables, such
+// as the major's Calculus requirement.
+message RequirementGroup {
+  // The group's position in the program, from 1.
+  int32 number = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The section heading it's under, such as `Requirements for the Major`.
+  string section = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Its own label, such as `Calculus`, or empty.
+  string label = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The fewest credits the Guide gives for the group, if it gives any.
+  optional int32 credits_min = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The most credits the Guide gives for the group, if it gives any.
+  optional int32 credits_max = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The group's courses, in order.
+  repeated RequirementItem items = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Ranges of course numbers the group allows, such as `BIOLOGY 300 to 699`.
+  repeated CourseRange ranges = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Where the Guide printed the group's heading.
+  CatalogSource source = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A line of a requirement group: one of its alternatives satisfies it.
+message RequirementItem {
+  // The item's position in its group, from 1.
+  int32 number = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The alternatives, in order: one or more, the Guide's lines joined by
+  // `or`.
+  repeated RequirementAlternative alternatives = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// One way to satisfy a requirement item: every course in it.
+message RequirementAlternative {
+  // The courses, all of which it takes, such as `MATH 211` and `MATH 213`.
+  repeated CourseReference courses = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The title the Guide prints, such as `Calculus Sequence`.
+  string title = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The fewest credits the Guide prints, if it prints any.
+  optional int32 credits_min = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The most credits the Guide prints, if it prints any.
+  optional int32 credits_max = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Where the Guide printed it.
+  CatalogSource source = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// A range of a subject's course numbers, such as `BIOLOGY 300 to 699`.
+message CourseRange {
+  // The subject's abbreviation, such as `BIOLOGY`.
+  string subject = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The lowest course number.
+  int32 first_number = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The highest course number, if the range has a top.
+  optional int32 last_number = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// The request message for `GetProgram`.
+message GetProgramRequest {
+  // The resource name of the program to get, such as
+  // `programs/computer-sciences-bs`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference) = {type: "api.madgrades.com/Program"}
+  ];
+}
+
+// The request message for `ListPrograms`.
+message ListProgramsRequest {
+  // The most programs to return. The server returns at most 100, and 50 if
+  // this is unset or 0.
+  int32 page_size = 1 [(google.api.field_behavior) = OPTIONAL];
+
+  // A `next_page_token` from an earlier `ListPrograms` call, to get the page
+  // after it. All other parameters but `page_size` must match the earlier
+  // call's.
+  string page_token = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Which programs to return, in the [AIP-160](https://aip.dev/160) syntax:
+  // equality on `kind`, such as `kind = KIND_MAJOR`.
+  string filter = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The response message for `ListPrograms`.
+message ListProgramsResponse {
+  // The programs, by ID.
+  repeated Program programs = 1;
+
+  // A token for the next page, or empty if this is the last.
+  string next_page_token = 2;
+
+  // How many programs match, on every page.
+  int32 total_size = 3;
+}

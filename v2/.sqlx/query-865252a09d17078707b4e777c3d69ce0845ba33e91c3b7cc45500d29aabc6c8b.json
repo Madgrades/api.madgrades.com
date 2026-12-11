@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Each candidate listing's course: the one most recently taught under the\n-- subject with its abbreviation and its number, as courses/lookup.sql finds\n-- one, for every candidate in one statement.\nWITH candidate AS (\n  SELECT\n    JSON_EXTRACT(wanted.value, '$[0]') AS position,\n    JSON_EXTRACT(wanted.value, '$[1]') AS abbreviation,\n    JSON_EXTRACT(wanted.value, '$[2]') AS number\n  FROM JSON_EACH(?1) AS wanted\n)\n\nSELECT\n  candidate.position AS \"position!: i64\",\n  (\n    SELECT course_offering.course_id\n    FROM subjects AS subject\n    CROSS JOIN offerings AS offering\n      ON\n        subject.subject_code = offering.subject_code\n        AND offering.course_number = candidate.number\n    INNER JOIN course_offerings AS course_offering USING (course_offering_id)\n    WHERE subject.abbreviation = candidate.abbreviation\n    ORDER BY offering.term_code DESC\n    LIMIT 1\n  ) AS \"course_id?: String\"\nFROM candidate\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "position!: i64",
+        "ordinal": 0,
+        "type_info": "Null",
+        "origin": "Expression"
+      },
+      {
+        "name": "course_id?: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "course_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      null,
+      true
+    ]
+  },
+  "hash": "865252a09d17078707b4e777c3d69ce0845ba33e91c3b7cc45500d29aabc6c8b"
+}

@@ -409,3 +409,16 @@ a new entry, not an edit.
   [sqlstyle.guide](https://www.sqlstyle.guide),
   [sqlfluff's rules](https://docs.sqlfluff.com/en/stable/reference/rules.html).
   #265.
+- **Requisites and programs as course-db prints them** (2026-12-11).
+  `CourseService.GetCourseRequisites` serves `courses/{course}/requisites`,
+  a singleton like a course's grades, so `ListCourses` stays small. The
+  parsed tree is a `google.protobuf.Struct` in the shape
+  madgrades-extractor's `docs/output.md` documents, rather than a message
+  per node type: there are 13 node types and the extractor adds more, and a
+  client shows the text for any it doesn't know. Every listing the tree
+  and exclusions name comes back once with its course, found by the
+  subject's abbreviation and number as `ResolveCourseListing` finds one, in
+  one statement. `ProgramService` keys programs by course-db's slug, such
+  as `programs/computer-sciences-bs`; `ListPrograms` leaves out the
+  requirements. Each source is the edition, the Guide's PDF, the archived
+  copy at its commit, and the page and column. #272.
