@@ -5,6 +5,7 @@ ARG BUF_VERSION=1.76.0
 ARG API_LINTER_VERSION=2.4.1
 ARG CARGO_LLVM_COV_VERSION=0.9.4
 ARG SQLX_CLI_VERSION=0.9.1
+ARG SQLFLUFF_VERSION=4.5.0
 
 RUN set -eux; \
     arch="$(uname -m)"; \
@@ -22,3 +23,9 @@ RUN set -eux; \
       | tar -xz -C /usr/local/bin cargo-llvm-cov \
     && cargo install sqlx-cli@"${SQLX_CLI_VERSION}" --locked --no-default-features \
       --features sqlite,rustls
+
+# sqlfluff lints the server's .sql files (v2/docs/sql-style.md).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-pip \
+    && pip3 install --break-system-packages "sqlfluff==${SQLFLUFF_VERSION}" \
+    && rm -rf /var/lib/apt/lists/*

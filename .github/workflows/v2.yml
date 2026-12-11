@@ -21,6 +21,7 @@ env:
   API_LINTER_VERSION: 2.4.1
   CARGO_LLVM_COV_VERSION: 0.9.4
   SQLX_CLI_VERSION: 0.9.1
+  SQLFLUFF_VERSION: 4.5.0
 jobs:
   rust:
     name: Rust
@@ -48,6 +49,10 @@ jobs:
           fi
       - name: Check formatting
         run: cargo fmt --all --check
+      - name: Install sqlfluff
+        run: pipx install "sqlfluff==$SQLFLUFF_VERSION"
+      - name: Lint SQL
+        run: sqlfluff lint --format github-annotation-native
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Check the sqlx query cache
