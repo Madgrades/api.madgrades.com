@@ -95,6 +95,18 @@ async fn initializes_and_lists_its_tools() {
         instructions.contains("registrar's reports"),
         "{instructions}"
     );
+    // Prompts often name a course only by its code, and ask about a
+    // schedule, so the instructions say whose codes those are and what
+    // people ask.
+    for phrase in [
+        "even when the question doesn't say UW–Madison",
+        "\"COMP SCI 300\"",
+        "planned schedule",
+        "which class is easier",
+        "Always link the madgrades.com page",
+    ] {
+        assert!(instructions.contains(phrase), "{phrase}: {instructions}");
+    }
     let icon = &result["serverInfo"]["icons"][0];
     assert_eq!(icon["src"], "http://localhost:8080/icon.png", "{result}");
     assert_eq!(icon["mimeType"], "image/png");
@@ -131,6 +143,13 @@ async fn initializes_and_lists_its_tools() {
     for tool in tools {
         let description = tool["description"].as_str().unwrap();
         assert!(description.contains("not an official record"), "{tool}");
+        if COURSE_TOOLS.contains(&tool["name"].as_str().unwrap()) {
+            assert!(
+                description.contains("Course codes in UW-Madison's format")
+                    && description.contains("\"COMP SCI 300\""),
+                "says what a course code looks like: {tool}"
+            );
+        }
         assert!(
             !description.contains("parsing can go wrong"),
             "tool description should not repeat full INSTRUCTIONS boilerplate: {tool}"
@@ -402,6 +421,54 @@ async fn gets_a_subject() {
         .map(|c| c["gpa"].as_f64().unwrap())
         .collect();
     assert!(gpas.windows(2).all(|w| w[0] >= w[1]), "{gpas:?}");
+    server.stop().await;
+}
+
+/// The tools that take or find a course by its code.
+const COURSE_TOOLS: [&str; 4] = [
+    "compare_courses",
+    "get_course",
+    "get_course_grades",
+    "search_courses",
+];
+
+/// Every tool's text, which some clients show the model alone, links each
+/// thing it names to its madgrades.com page and ends with the source line.
+#[tokio::test]
+async fn every_answers_text_links_madgrades_and_cites_its_source() {
+    let server = Server::start().await;
+    for (name, arguments) in [
+        ("search_courses", json!({"query": "COMP SCI 300"})),
+        ("get_course", json!({"course": "COMP SCI 300"})),
+        ("get_course_grades", json!({"course": "COMP SCI 300"})),
+        ("search_instructors", json!({"query": "skrentny"})),
+        ("get_instructor", json!({"instructor": "skrentny"})),
+        ("list_subjects", json!({"query": "math"})),
+        ("get_subject", json!({"subject": "MATH"})),
+        (
+            "compare_courses",
+            json!({"courses": ["COMP SCI 300", "MATH 221", "MATH 222"]}),
+        ),
+    ] {
+        let result = call(&server, name, arguments).await;
+        let answer = content(&result);
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("https://madgrades.com/"), "{name}: {text}");
+        assert!(
+            text.ends_with(
+                "Source: Madgrades (https://madgrades.com), from UW–Madison's public grade \
+                 distribution reports; not an official record."
+            ),
+            "{name}: {text}"
+        );
+        // Each course a list or comparison names has its own link.
+        if ["search_courses", "get_subject", "compare_courses"].contains(&name) {
+            for course in answer["courses"].as_array().unwrap() {
+                let url = course["url"].as_str().unwrap();
+                assert!(text.contains(url), "{name} lacks {url}: {text}");
+            }
+        }
+    }
     server.stop().await;
 }
 
