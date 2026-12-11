@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Every requisite link in the newest catalog whose two courses course-db\n-- matched: the course whose requisites name the other, and how.\nSELECT\n  edge.course_id AS \"course_id!: String\",\n  edge.required_course_id AS \"required_course_id!: String\",\n  edge.kind AS \"kind!: String\"\nFROM current_course_requisite_edge AS edge\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite_edge",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "required_course_id!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite_edge",
+            "name": "required_course_id"
+          }
+        }
+      },
+      {
+        "name": "kind!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite_edge",
+            "name": "kind"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f3edbca7ed4d28937049c3ced96b732a9ef8036b3c30a3568a80aa526cc6c629"
+}
