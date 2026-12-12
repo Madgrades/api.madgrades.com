@@ -123,7 +123,7 @@ fn page(
     })
 }
 
-fn lead_kind(kind: LinkKind) -> LeadKind {
+pub(super) fn lead_kind(kind: LinkKind) -> LeadKind {
     match kind {
         LinkKind::Required => LeadKind::Required,
         LinkKind::OneOf => LeadKind::OneOf,

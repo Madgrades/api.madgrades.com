@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package madgrades.v2;
+
+import "google/api/client.proto";
+import "google/api/field_behavior.proto";
+import "google/api/resource.proto";
+import "madgrades/v2/course_prerequisites_page.proto";
+import "madgrades/v2/program.proto";
+
+option java_multiple_files = true;
+option java_outer_classname = "ProgramPageProto";
+option java_package = "com.madgrades.v2";
+
+// madgrades.com's page for a program, in one call: the page's view model.
+// Only the site key may call it, and its messages change with the site's
+// page; `ProgramService.GetProgram` is the stable API.
+service ProgramPageService {
+  option (google.api.default_host) = "api.madgrades.com";
+
+  // Returns what a program's page shows: the program with its requirements,
+  // a card for every course they name, and the requisite links between those
+  // courses, so the page can put them in an order.
+  //
+  // Request to `madgrades.v2.ProgramPageService/ShowProgramPage`:
+  //
+  // ```textproto
+  // name: "programs/computer-sciences-bs"
+  // ```
+  //
+  // Response, a `madgrades.v2.ShowProgramPageResponse`:
+  //
+  // ```textproto
+  // program {
+  //   name: "programs/computer-sciences-bs"
+  //   display_name: "Computer Sciences, BS"
+  //   kind: KIND_MAJOR
+  //   degree: "BS"
+  //   requirement_groups {
+  //     number: 2
+  //     section: "BASIC COMPUTER SCIENCES"
+  //     items {
+  //       number: 3
+  //       alternatives { courses { listing: "COMP SCI 300" course: "courses/07eabcce-fdab-3781-99ca-7dc2dc3544ae" } title: "Programming II" }
+  //     }
+  //   }
+  // }
+  // courses { listing: "COMP SCI 300" course { name: "courses/07eabcce-fdab-3781-99ca-7dc2dc3544ae" title: "Programming II" code: "bdqr" } grades { a: 9120 ab: 5012 b: 4480 bc: 1290 c: 880 d: 310 f: 402 } has_page: true }
+  // links { course: "courses/e449f054-a344-3556-b18a-5333e51ceb82" earlier_course: "courses/07eabcce-fdab-3781-99ca-7dc2dc3544ae" kind: LEAD_KIND_ONE_OF }
+  // ```
+  rpc ShowProgramPage(ShowProgramPageRequest) returns (ShowProgramPageResponse) {
+    option (google.api.method_signature) = "name";
+  }
+}
+
+// The request message for `ShowProgramPage`.
+message ShowProgramPageRequest {
+  // The resource name of the program, such as
+  // `programs/computer-sciences-bs`.
+  string name = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.resource_reference).type = "api.madgrades.com/Program"
+  ];
+}
+
+// Everything madgrades.com's program page shows, shaped as it shows it. It's
+// the site's view model: only the site key may read it, and its shape
+// follows the site's page rather than the API's compatibility rules.
+message ShowProgramPageResponse {
+  // The program with its requirements, as `GetProgram` returns it.
+  Program program = 1;
+
+  // Each listing the requirements name, once, in the order they first name
+  // it, with the course it names and that course's card.
+  repeated PrerequisiteCourse courses = 2;
+
+  // The newest catalog's requisite links between the courses in `courses`:
+  // each course whose requisites name another of them, by course then
+  // earlier course.
+  repeated CourseLink links = 3;
+}
+
+// A requisite link between two courses on a program's page.
+message CourseLink {
+  // The course whose requisites name `earlier_course`.
+  string course = 1 [(google.api.resource_reference).type = "api.madgrades.com/Course"];
+
+  // The course its requisites name.
+  string earlier_course = 2 [(google.api.resource_reference).type = "api.madgrades.com/Course"];
+
+  // How its requisites name `earlier_course`.
+  LeadKind kind = 3;
+}

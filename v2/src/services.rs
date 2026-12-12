@@ -27,6 +27,7 @@ pub(crate) mod mcp;
 mod names;
 mod page_filters;
 mod program;
+mod program_page;
 mod search_page;
 mod status;
 mod subject;
@@ -55,6 +56,7 @@ use crate::{
             explore_page_service_server::ExplorePageServiceServer,
             instructor_page_service_server::InstructorPageServiceServer,
             instructor_service_server::InstructorServiceServer,
+            program_page_service_server::ProgramPageServiceServer,
             program_service_server::ProgramServiceServer,
             search_page_service_server::SearchPageServiceServer,
             subject_page_service_server::SubjectPageServiceServer,
@@ -162,6 +164,13 @@ fn page_routes(router: Router<AppState>, state: &AppState) -> Router<AppState> {
     let router = route(
         router,
         ExplorePageServiceServer::new(explore_page::ExplorePageService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        ProgramPageServiceServer::new(program_page::ProgramPageService {
             state: state.clone(),
         })
         .max_decoding_message_size(MAX_REQUEST_BYTES),
@@ -359,6 +368,7 @@ mod tests {
         method.starts_with("madgrades.v2.CoursePageService/")
             || method.starts_with("madgrades.v2.CoursePrerequisitesPageService/")
             || method.starts_with("madgrades.v2.ExplorePageService/")
+            || method.starts_with("madgrades.v2.ProgramPageService/")
             || method.starts_with("madgrades.v2.SearchPageService/")
             || method.starts_with("madgrades.v2.InstructorPageService/")
             || method.starts_with("madgrades.v2.SubjectPageService/")
