@@ -25,7 +25,7 @@ use sqlx::{
 };
 use tokio::sync::OnceCell;
 
-use super::{redact, requisite_graph::RequisiteGraph, search};
+use super::{raw_csv_rows::RawCsvRows, redact, requisite_graph::RequisiteGraph, search};
 
 /// The schema version of course-db's materialized views (`mv_*` tables) that
 /// this server reads: course-db's `MaterializedViews.SCHEMA_VERSION`. A
@@ -433,6 +433,8 @@ pub struct Database {
     has_requisite_links: bool,
     /// The requisite links, read the first time a page asks for them.
     requisite_graph: OnceCell<RequisiteGraph>,
+    /// Where the raw CSVs' rows start, read the first time a page asks.
+    raw_csv_rows: OnceCell<RawCsvRows>,
 }
 
 impl Database {
@@ -513,8 +515,12 @@ impl Database {
             ..Self::with_pool(path.clone(), version, pool)
         };
         // Search reads the vocabularies and how to join its matches on every
-        // query, so they're read before the first.
-        let loaded = tokio::try_join!(db.vocabularies.load(db.pool()), db.search_rowids());
+        // query, so they're read before the first. Where the raw CSV rows
+        // start takes seconds to read on a slow server, so it's read here
+        // too, rather than on the first course page.
+        let loaded = tokio::try_join!(db.vocabularies.load(db.pool()), db.search_rowids(), async {
+            db.raw_csv_rows().await.map(drop)
+        },);
         loaded.map_err(|error| OpenError::Invalid {
             path,
             source: sqlx::Error::Protocol(error.to_string()),
@@ -536,6 +542,7 @@ impl Database {
             has_section_sources: false,
             has_requisite_links: false,
             requisite_graph: OnceCell::new(),
+            raw_csv_rows: OnceCell::new(),
         }
     }
 
@@ -604,6 +611,14 @@ impl Database {
     pub async fn requisite_graph(&self) -> Result<&RequisiteGraph, super::Error> {
         self.requisite_graph
             .get_or_try_init(|| RequisiteGraph::load(self))
+            .await
+    }
+
+    /// Where the release's raw CSV rows start, read once, the first time
+    /// it's asked for.
+    pub async fn raw_csv_rows(&self) -> Result<&RawCsvRows, super::Error> {
+        self.raw_csv_rows
+            .get_or_try_init(|| RawCsvRows::load(self))
             .await
     }
 

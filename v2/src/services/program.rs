@@ -11,13 +11,14 @@ use crate::{
     AppState,
     data::queries::{
         ListRequest, catalog as data_catalog,
-        programs::{self, CipMatch, Group, Kind},
+        programs::{self, CipMatch, Group, Kind, Rule},
     },
     proto::madgrades::v2::{
         CourseRange, GetProgramRequest, ListProgramsRequest, ListProgramsResponse, Program,
         RequirementAlternative, RequirementGroup, RequirementItem,
         program::{CipMatch as WireCipMatch, Kind as WireKind},
         program_service_server,
+        requirement_group::{AllCourses, Rule as WireRule},
     },
 };
 
@@ -93,7 +94,7 @@ impl program_service_server::ProgramService for ProgramService {
 }
 
 /// A program, without its requirements, as its wire message.
-fn program(program: programs::Program) -> Result<Program, Status> {
+pub(super) fn program(program: programs::Program) -> Result<Program, Status> {
     let kind = match program.kind {
         Kind::Major => WireKind::Major,
         Kind::Option => WireKind::Option,
@@ -125,7 +126,7 @@ fn program(program: programs::Program) -> Result<Program, Status> {
 
 /// A requirement group as its wire message, with the courses its listings
 /// name from `courses`.
-fn group(
+pub(super) fn group(
     group: Group,
     courses: &std::collections::HashMap<String, String>,
 ) -> Result<RequirementGroup, Status> {
@@ -134,6 +135,16 @@ fn group(
         number: int32("number", group.number)?,
         section: group.section,
         label: group.label.unwrap_or_default(),
+        rule: group
+            .rule
+            .map(|rule| {
+                Ok::<_, Status>(match rule {
+                    Rule::All => WireRule::AllCourses(AllCourses {}),
+                    Rule::Courses(n) => WireRule::CourseCount(int32("course_count", n)?),
+                    Rule::Credits(n) => WireRule::CreditCount(int32("credit_count", n)?),
+                })
+            })
+            .transpose()?,
         credits_min: optional("credits_min", group.credits_min)?,
         credits_max: optional("credits_max", group.credits_max)?,
         items: group
