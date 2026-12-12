@@ -213,7 +213,7 @@ impl From<CountsRow> for TermCounts {
 
 /// A row of provenance columns, from `mv_course_terms` or `sections`.
 #[derive(sqlx::FromRow)]
-struct TermSourceRow {
+pub(super) struct TermSourceRow {
     term_code: i64,
     pdf_page_start: Option<i64>,
     pdf_page_end: Option<i64>,
@@ -399,7 +399,7 @@ async fn enrollment_sources(db: &Database, course: &str) -> Result<Vec<TermSourc
 /// `rows` as sources whose raw CSV range ends on the last line of its last
 /// row, not the line that row starts on: the row may wrap, and a section has
 /// a DIR line for each instructor.
-async fn ending_on_last_lines(
+pub(super) async fn ending_on_last_lines(
     db: &Database,
     csv: RawCsv,
     rows: Vec<TermSourceRow>,

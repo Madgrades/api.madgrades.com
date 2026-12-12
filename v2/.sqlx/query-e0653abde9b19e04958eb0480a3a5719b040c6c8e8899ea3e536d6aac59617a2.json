@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "-- The students enrolled in a subject's courses in each term, from the DIRs.\n-- Each course offering with a listing under the subject that term counts\n-- once, with every listing's sections, so a cross-listed course counts all\n-- of its students and a course listed twice under the subject counts once.\n-- An offering's students are its largest component's sum: a student\n-- enrolls in one section of each component. A listing's offers repeat its\n-- section with the same count, so each listing's section takes their\n-- largest, as the course offerings' sections do.\nWITH subject_offerings AS (\n  SELECT DISTINCT\n    listing.course_offering_id,\n    listing.term_code\n  FROM offerings AS listing\n  WHERE listing.subject_code = ?1\n),\n\nlisting_sections AS (\n  SELECT\n    subject_offering.course_offering_id,\n    section.subject_code,\n    COALESCE(section.section, '') AS number,\n    COALESCE(section.component, '') AS component,\n    COALESCE(section.session, '') AS session,\n    MAX(section.total_enrollment) AS enrollment\n  FROM subject_offerings AS subject_offering\n  -- CROSS JOIN keeps this order, so only the subject's offerings are read.\n  CROSS JOIN offerings AS offering\n  INNER JOIN sections AS section\n    ON\n      offering.term_code = section.term_code\n      AND offering.subject_code = section.subject_code\n      AND offering.course_number = section.course_number\n      AND offering.offer IS section.offer\n  WHERE subject_offering.course_offering_id = offering.course_offering_id\n  GROUP BY 1, 2, 3, 4, 5\n),\n\ncomponents AS (\n  SELECT\n    course_offering_id,\n    component,\n    SUM(enrollment) AS students\n  FROM listing_sections\n  GROUP BY 1, 2\n),\n\noffering_students AS (\n  SELECT\n    course_offering_id,\n    MAX(students) AS students\n  FROM components\n  GROUP BY 1\n)\n\nSELECT\n  subject_offering.term_code AS \"term_code!: i64\",\n  SUM(offering_student.students) AS \"students?: i64\"\nFROM subject_offerings AS subject_offering\nLEFT JOIN offering_students AS offering_student\n  ON subject_offering.course_offering_id = offering_student.course_offering_id\nGROUP BY 1\nORDER BY 1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "term_code!: i64",
+        "ordinal": 0,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "offerings",
+            "name": "term_code"
+          }
+        }
+      },
+      {
+        "name": "students?: i64",
+        "ordinal": 1,
+        "type_info": "Float",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "e0653abde9b19e04958eb0480a3a5719b040c6c8e8899ea3e536d6aac59617a2"
+}

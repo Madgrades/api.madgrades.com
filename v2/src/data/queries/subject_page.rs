@@ -8,13 +8,15 @@ use std::collections::HashMap;
 use sqlx::FromRow;
 
 use super::{
-    course_page::{CountsRow, GpaCounts, TermCounts},
+    course_page::{
+        CountsRow, GpaCounts, TermCounts, TermSource, TermSourceRow, ending_on_last_lines,
+    },
     course_summaries::{self, CourseSummary},
     courses::{self, Course},
     list::{ListRequest, Page, Plan},
     subjects::{self, Subject},
 };
-use crate::data::{Database, Result};
+use crate::data::{Database, Result, raw_csv_rows::RawCsv};
 
 /// A subject's rows for its page.
 #[derive(Clone, Debug, PartialEq)]
@@ -125,4 +127,61 @@ async fn terms(db: &Database, subject: &str) -> Result<Vec<TermCounts>> {
     .fetch_all(db.pool())
     .await?;
     Ok(rows.into_iter().map(TermCounts::from).collect())
+}
+
+/// The students enrolled in a subject's courses in one term.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TermEnrollment {
+    /// The term's code, such as `1252`.
+    pub term_code: i64,
+    /// How many students enrolled, or `None` when no section of the
+    /// subject's courses has a count that term.
+    pub students: Option<i64>,
+}
+
+/// A subject's enrollment in each term it has courses, with where each
+/// term's count comes from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SubjectEnrollment {
+    /// Each term the subject has a listing in, oldest first.
+    pub terms: Vec<TermEnrollment>,
+    /// The DIR pages and CSV lines of the subject's listings, by term,
+    /// oldest first; empty without provenance in the course data.
+    pub sources: Vec<TermSource>,
+}
+
+/// Reads the students enrolled in the courses listed under the subject with
+/// `code`, each term, and where the counts come from. A subject with no
+/// listings has no terms.
+///
+/// # Errors
+///
+/// Returns an error if the database can't be read.
+pub async fn enrollment(db: &Database, code: &str) -> Result<SubjectEnrollment> {
+    let (terms, sources) = tokio::try_join!(
+        async {
+            Ok(sqlx::query_file_as!(
+                TermEnrollment,
+                "src/data/queries/subject_page/enrollment.sql",
+                code
+            )
+            .fetch_all(db.pool())
+            .await?)
+        },
+        enrollment_sources(db, code),
+    )?;
+    Ok(SubjectEnrollment { terms, sources })
+}
+
+async fn enrollment_sources(db: &Database, code: &str) -> Result<Vec<TermSource>> {
+    if !db.has_section_sources() {
+        return Ok(Vec::new());
+    }
+    // A runtime query, as the fixture's `sections` has no source columns.
+    let rows =
+        sqlx::query_as::<_, TermSourceRow>(include_str!("subject_page/enrollment_sources.sql"))
+            .bind(code)
+            .fetch_all(db.pool())
+            .await?;
+    ending_on_last_lines(db, RawCsv::Dir, rows).await
 }
