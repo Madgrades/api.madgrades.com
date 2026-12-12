@@ -5,7 +5,7 @@ Math 234,234,Calculus--Functions of Several Variables
 General Chemistry I,103,General Chemistry I
 Chem 103,103,General Chemistry I
 Chem 104,104,General Chemistry II
-Organic Chemistry,345,Organic Chemistry II
+Organic Chemistry,343,Organic Chemistry I
 Chem 343,343,Organic Chemistry I
 Chem 345,345,Organic Chemistry II
 Bio 101,101,Animal Biology
@@ -43,7 +43,7 @@ Marriage and Family,120,Marriage and Family
 Political Science 104,104,Introduction to American Politics and Government
 Intro to American Politics,104,Introduction to American Politics and Government
 Philosophy 101,101,Introduction to Philosophy
-Ethics,241,Introductory Ethics
+Ethics,461,Data and Algorithms: Ethics and Policy
 Logic,211,Elementary Logic
 History 101,101,"Amer Hist to the Civil War Era, the Origin & Growth of the U S"
 The Historian's Craft,201,The Historian's Craft
@@ -55,8 +55,8 @@ First Semester French,101,First Semester French
 First Semester Italian,101,First Semester Italian
 First Semester Chinese,101,First Semester Chinese
 First Semester Japanese,103,First Semester Japanese
-African American Studies,231,Introduction to African American History
-Folklore,100,Introduction to Folklore
+African American Studies,156,Black Music and American Cultural History
+Folklore,210,The African Storyteller
 Astron 103,103,"The Evolving Universe: Stars, Galaxies, and Cosmology"
 Art History 202,202,History of Western Art II: From Renaissance to Contemporary
 Marketing 300,300,Marketing Management
@@ -66,17 +66,17 @@ Accounting 100,100,Introductory Financial Accounting
 Business Law,301,Business Law
 Real Estate 306,306,The Real Estate Process
 Managing Organizations,300,Managing Organizations
-Operations Management,300,Operations and Supply Chain Management
-Consumer Science,657,Consumer Behavior
+Supply Chain Management,300,Operations and Supply Chain Management
+Consumer Science,111,Financial Life Skills
 Personal Finance,275,Introduction to Personal Financial Planning
 Nutritional Sciences 132,132,Nutrition Today
 Music 113,113,Music in Performance
 Varsity Band,42,Varsity Band
 Concert Choir,50,Concert Choir
-Drawing I,232,Life Drawing I
+Drawing I,112,Drawing for Non-Art Majors
 Theatre 120,120,Introduction to Theatre and Dramatic Literature
 Experiencing Theatre,100,Experiencing Theatre
-Intro to Media Production,155,Introduction to Digital Media Production
+Intro to Media Production,355,Introduction to Media Production
 Contemporary Hollywood Cinema,552,Contemporary Hollywood Cinema
 Biology of Viruses,575,Biology of Viruses
 Videogames & Learning,277,Videogames & Learning
@@ -90,7 +90,7 @@ Global Change: Atmospheric Issues,171,Global Change: Atmospheric Issues and Prob
 Scand St 101,101,First Semester Norwegian
 Forests of the World,100,Forests of the World
 Principles of Wildlife Ecology,318,Principles of Wildlife Ecology
-Entomology,302,Introduction to Entomology
+Entomology,201,Insects and Human Culture-A Survey Course in Entomology
 Physics in the Arts,109,Physics in the Arts
 Genetics 466,466,Principles of Genetics
 Kinesiology 119,119,Introduction to Kinesiology
