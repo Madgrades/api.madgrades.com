@@ -233,8 +233,6 @@ message CatalogDesignations {
   int32 page = 6;
 }
 
-// Source provenance for one term of a course's grade reports.
-
 // Source provenance for one term of a course in one of the registrar's
 // reports: the grade report for `term_sources`, the DIR for
 // `enrollment_sources`.
