@@ -77,14 +77,15 @@ impl TermCounts {
     }
 }
 
-/// Source provenance for one term of a course's grade reports.
+/// Source provenance for one term of a course in one of the registrar's
+/// reports: its grade report, or its DIR for enrollment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TermSource {
     /// The term's code, such as `1264`.
     pub term_code: i64,
-    /// First 1-based page number in the registrar PDF grade report.
+    /// First 1-based page number in the report's PDF.
     pub pdf_page_start: Option<i64>,
-    /// Last 1-based page number in the registrar PDF grade report.
+    /// Last 1-based page number in the report's PDF.
     pub pdf_page_end: Option<i64>,
     /// First 1-based line number in the cleaned CSV file.
     pub clean_csv_line_start: Option<i64>,
@@ -135,6 +136,9 @@ pub struct CoursePageRows {
     pub latest_subjects: Vec<String>,
     /// Source provenance for each term with grade reports, oldest first.
     pub term_sources: Vec<TermSource>,
+    /// Source provenance for each term with sections in the DIRs, oldest
+    /// first: where the course's enrollment comes from.
+    pub enrollment_sources: Vec<TermSource>,
 }
 
 /// A row of counts in a term, as the `*_terms` views hold them.
@@ -168,7 +172,7 @@ impl From<CountsRow> for TermCounts {
     }
 }
 
-/// A row of provenance columns from `mv_course_terms`.
+/// A row of provenance columns, from `mv_course_terms` or `sections`.
 #[derive(sqlx::FromRow)]
 struct TermSourceRow {
     term_code: i64,
@@ -218,6 +222,7 @@ pub async fn read(
         term_instructors,
         latest_subjects,
         term_sources,
+        enrollment_sources,
     ) = tokio::try_join!(
         courses::get(db, current),
         total(db, current),
@@ -227,6 +232,7 @@ pub async fn read(
         term_instructors(db, current, term),
         latest_subjects(db, current),
         term_sources(db, current),
+        enrollment_sources(db, current),
     )?;
     Ok(CoursePageRows {
         course,
@@ -237,6 +243,7 @@ pub async fn read(
         term_instructors,
         latest_subjects,
         term_sources,
+        enrollment_sources,
     })
 }
 
@@ -328,6 +335,19 @@ async fn term_sources(db: &Database, course: &str) -> Result<Vec<TermSource>> {
         .bind(course)
         .fetch_all(db.pool())
         .await?;
+    Ok(rows.into_iter().map(TermSource::from).collect())
+}
+
+async fn enrollment_sources(db: &Database, course: &str) -> Result<Vec<TermSource>> {
+    if !db.has_section_sources() {
+        return Ok(Vec::new());
+    }
+    // A runtime query, as the fixture's `sections` has no source columns.
+    let rows =
+        sqlx::query_as::<_, TermSourceRow>(include_str!("course_page/enrollment_sources.sql"))
+            .bind(course)
+            .fetch_all(db.pool())
+            .await?;
     Ok(rows.into_iter().map(TermSource::from).collect())
 }
 

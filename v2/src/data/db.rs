@@ -340,6 +340,10 @@ const SCHEMA: &[(&str, &[&str])] = &[
     ("instructor_search", &["instructor_id", "name", "aliases"]),
 ];
 
+/// Optional provenance columns on `sections`, each section's first DIR line.
+/// Releases before them serve no enrollment sources.
+const SECTION_PROVENANCE_COLUMNS: &[&str] = &["pdf_page", "clean_csv_line", "raw_csv_line"];
+
 /// Optional provenance columns on `mv_course_terms`. Newer course-db releases
 /// populate them; older releases omit them and the server returns empty
 /// provenance metadata.
@@ -388,6 +392,7 @@ pub struct Database {
     search_rowids: OnceCell<bool>,
     statements: Arc<AtomicU64>,
     has_term_sources: bool,
+    has_section_sources: bool,
     has_requisite_links: bool,
     /// The requisite links, read the first time a page asks for them.
     requisite_graph: OnceCell<RequisiteGraph>,
@@ -442,6 +447,7 @@ impl Database {
             });
         }
         let has_term_sources = checked.has_term_sources;
+        let has_section_sources = checked.has_section_sources;
         let has_requisite_links = checked.has_requisite_links;
         let statements = Arc::new(AtomicU64::new(0));
         let (connected, acquired) = (Arc::clone(&statements), Arc::clone(&statements));
@@ -465,6 +471,7 @@ impl Database {
         let db = Self {
             statements,
             has_term_sources,
+            has_section_sources,
             has_requisite_links,
             ..Self::with_pool(path.clone(), version, pool)
         };
@@ -489,6 +496,7 @@ impl Database {
             search_rowids: OnceCell::new(),
             statements: Arc::new(AtomicU64::new(0)),
             has_term_sources: false,
+            has_section_sources: false,
             has_requisite_links: false,
             requisite_graph: OnceCell::new(),
         }
@@ -541,6 +549,12 @@ impl Database {
         self.has_term_sources
     }
 
+    /// Whether `sections` cites each section's DIR page and CSV lines.
+    #[must_use]
+    pub fn has_section_sources(&self) -> bool {
+        self.has_section_sources
+    }
+
     /// Whether the release has course-db's requisite links
     /// (`current_course_requisite_edge`), which older releases lack.
     #[must_use]
@@ -575,6 +589,8 @@ impl fmt::Debug for Database {
 struct Checked {
     /// Whether `mv_course_terms` includes the optional provenance columns.
     has_term_sources: bool,
+    /// Whether `sections` includes the optional provenance columns.
+    has_section_sources: bool,
     /// Whether it has course-db's requisite links.
     has_requisite_links: bool,
     /// How many grade reports small enough to be redacted have counts.
@@ -625,6 +641,15 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
     let has_term_sources = PROVENANCE_COLUMNS
         .iter()
         .all(|column| term_columns.contains(*column));
+    let section_columns: HashSet<String> = sqlx::query("PRAGMA table_info(sections)")
+        .fetch_all(&mut connection)
+        .await?
+        .into_iter()
+        .map(|row| row.try_get::<String, _>("name"))
+        .collect::<sqlx::Result<_>>()?;
+    let has_section_sources = SECTION_PROVENANCE_COLUMNS
+        .iter()
+        .all(|column| section_columns.contains(*column));
     let has_requisite_links: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'current_course_requisite_edge')",
     )
@@ -635,6 +660,7 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
     connection.close().await?;
     Ok(Checked {
         has_term_sources,
+        has_section_sources,
         has_requisite_links,
         small_reports,
     })
