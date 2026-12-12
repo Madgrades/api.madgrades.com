@@ -96,17 +96,26 @@ async fn shows_the_course_designation_line_in_printed_order() {
     let page = show(&server, request(CS_252, "", "")).await;
     let line = page.designations.unwrap_or_default();
 
-    let label = |category: &str, value: &str| Designation {
+    let label = |category: &str, value: &str, slug: &str| Designation {
         category: category.to_owned(),
         value: value.to_owned(),
         some_sections: false,
+        slug: slug.to_owned(),
     };
     expect_that!(
         line.designations,
         eq(&vec![
-            label("Core GenEd", "Mathematics & Quantitative Reasoning"),
-            label("Level", "Elementary"),
-            label("L&S Credit", "L&S Liberal Arts and Science"),
+            label(
+                "Core GenEd",
+                "Mathematics & Quantitative Reasoning",
+                "core-gened/mathematics-and-quantitative-reasoning"
+            ),
+            label("Level", "Elementary", "level/elementary"),
+            label(
+                "L&S Credit",
+                "L&S Liberal Arts and Science",
+                "l-and-s-credit/l-and-s-liberal-arts-and-science"
+            ),
         ])
     );
     expect_that!(line.catalog_code, eq("COMP SCI/E C E 252"));

@@ -28,6 +28,7 @@ use crate::{
             terms::{Season, Term},
         },
         requisite_graph::RequisiteGraph,
+        search,
     },
     proto::madgrades::v2::{
         CatalogDesignations, CoursePageCourse, CoursePageInstructor, CoursePageSelection,
@@ -314,6 +315,7 @@ fn wire_designations(line: Option<&Designations>) -> Result<Option<CatalogDesign
                 category: d.category.clone(),
                 value: d.value.clone(),
                 some_sections: d.some_sections,
+                slug: search::slug(&d.category, &d.value),
             })
             .collect(),
         catalog_code: line.catalog_code.clone(),
