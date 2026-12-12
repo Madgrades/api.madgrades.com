@@ -14,8 +14,9 @@ production or to GitHub.
 | External service goldens | parsing GitHub's responses, course-db's data | `cd v2 && cargo test` with `tests/fixtures/` | every PR |
 | Statement counts | N+1 reads: a page or batch running a statement per item | `cd v2 && cargo test statement_counts` | local, every PR |
 | Time budget | a method slower than its budget on real data, uncached | see [Time budget](#time-budget) | CI's Budget job, every PR |
-| Search parity | v2's search ranking the same as course-db's | `cd v2 && cargo test data::search` | every PR |
+| Search parity | v2's search matching what course-db's does | `cd v2 && cargo test data::search` | every PR |
 | Typo suite | a typo losing the course it names | see [Typo suite](#typo-suite) | CI's Budget job, every PR |
+| Ranking suite | broad searches leading with courses not taught lately, an old course's title or code losing it | see [Typo suite](#typo-suite) | CI's Budget job, every PR |
 | Coverage floor | untested code | `cd v2 && cargo llvm-cov --fail-under-lines 90` | every PR |
 | Site end-to-end | a change that breaks a madgrades.com page | madgrades.com's `npm run e2e:hermetic` with `E2E_API_IMAGE` set to a local image (see [CI](#ci)) | CI's Docker image job, every PR and main |
 
@@ -82,6 +83,16 @@ MADGRADES_BUDGET_DB=/path/to/course-db.sqlite cargo test --release --lib data::s
 ```
 
 When the site's examples change, copy them into the CSV.
+
+`data::search::ranking_suite` runs the same way on the same release: the
+first 10 courses of searches students make ("comp sci", "comp sci 300",
+"math", "psych", "calculus", "machine learning", "statistics") must all have
+been taught in the last 3 academic years, and searches that name an old course by its title ("using
+computers") or its subject and number ("comp sci 132") must find it first:
+
+```sh
+MADGRADES_BUDGET_DB=/path/to/course-db.sqlite cargo test --release --lib data::search::ranking_suite -- --ignored --nocapture
+```
 
 ## The hermetic stack
 

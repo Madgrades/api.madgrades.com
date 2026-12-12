@@ -203,7 +203,11 @@ fn empty_index() -> (Runtime, SqlitePool) {
            aliases, tokenize = 'unicode61 remove_diacritics 2');
          CREATE TABLE course_grades (course_id TEXT, graded);
          CREATE TABLE subject_grades (subject_code TEXT, graded);
-         CREATE TABLE instructor_grades (instructor_id TEXT, graded);",
+         CREATE TABLE instructor_grades (instructor_id TEXT, graded);
+         CREATE TABLE course_offerings (term_code INTEGER);
+         CREATE TABLE mv_course_terms (course_id TEXT, term_code INTEGER, a_count INTEGER, \
+           ab_count INTEGER, b_count INTEGER, bc_count INTEGER, c_count INTEGER, \
+           d_count INTEGER, f_count INTEGER);",
     );
     runtime.block_on(schema.execute(&pool)).unwrap();
     (runtime, pool)
@@ -594,15 +598,19 @@ async fn searches_the_fixture() {
 #[tokio::test]
 async fn ranks_a_course_search_as_the_ranking_tests_do() {
     // The site's course search runs in its own SQL, to filter and count, so
-    // it must rank as the search these tests check does.
+    // it must find what the search these tests check finds. It orders a
+    // tier's matches by more than BM25 (`relevance`), which
+    // `services::search_page::ranking_tests` checks.
     let db = crate::data::testing::database().await;
     for text in ["cs 300", "math", "intro", "calculus 2", "programing"] {
         let request = CourseSearchRequest::parse(text, 0, "", 0, "", "").unwrap();
         let page = crate::data::queries::courses::search(&db, &request)
             .await
             .unwrap();
-        let found: Vec<String> = page.items.into_iter().map(|c| c.id).collect();
-        let ranked = courses(&db, &query(text), 20).await.unwrap();
+        let mut found: Vec<String> = page.items.into_iter().map(|c| c.id).collect();
+        let mut ranked = courses(&db, &query(text), 20).await.unwrap();
+        found.sort();
+        ranked.sort();
         expect_that!(found, eq(&ranked), "{text}");
         expect_that!(
             page.total_size,

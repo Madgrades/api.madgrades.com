@@ -18,6 +18,10 @@
 //! typed, then some with typos, each tier best match first. Subjects and
 //! instructors must match every word, as typed and then with typos.
 //!
+//! Within a tier, a course titled exactly as the query comes first, then
+//! those that match the words best, then courses taught lately, most
+//! students first, then the rest ([`relevance`]).
+//!
 //! A query has at most [`MAX_QUERY_BYTES`] and [`MAX_WORDS`] distinct words,
 //! since each word adds terms to the FTS5 query, whose cost grows faster than
 //! its terms.
@@ -47,7 +51,7 @@ use self::{tiers::Match, vocabulary::Vocabulary};
 use super::{
     Database, Error, Result,
     queries::{
-        ListRequest, Page, ids_json,
+        ListRequest, Page, course_summaries, ids_json,
         list::{FilterField, Paging, Plan, Value, page_token::RequestKey},
     },
 };
@@ -63,20 +67,12 @@ pub const MAX_WORDS: usize = 10;
 /// ranks as if it matched about twice as well as one with none.
 const POPULARITY: f64 = 0.1;
 
-/// How much a course titled exactly as the query is boosted, if it has
-/// grades in the last [`RECENT_TERMS`]: it ranks as if it matched this many
-/// times as well. BM25 counts a row's length across every column, so a
-/// cross-listed course's long subjects column pulls its title match down,
-/// and without this "machine learning" ranks PHYSICS 361 Machine Learning in
-/// Physics above COMP SCI 760 Machine Learning.
-const EXACT_TITLE: f64 = 4.0;
-
-/// How recent a course's grades must be for [`EXACT_TITLE`], in term codes
-/// before the latest graded term: two years, at 10 a year. A course last
-/// taught long ago isn't boosted, so "operations management" still finds
-/// O T M 300 Operations and Supply Chain Management, not O T M 750
-/// Operations Management, last graded in 2005.
-const RECENT_TERMS: i64 = 20;
+/// The share of a tier's best BM25 score a match needs to count as matching
+/// about as well ([`relevance`]). Half keeps a title that has the word,
+/// such as ECON 310 Statistics: Measurement in Economics for "statistics",
+/// with the subject's own courses, and leaves behind a match only in a long
+/// subject name, such as COUN PSY 115 for "psych".
+const CLOSE_MATCH: f64 = 0.5;
 
 /// The characters a course title's [`exact_title`] comparison ignores, with
 /// letter case: those course-db's titles have between their words.
@@ -116,12 +112,18 @@ const INSTRUCTORS: Index = Index {
 };
 
 impl Index {
+    /// How well a row matches its words, lower first.
+    fn bm25(&self) -> String {
+        let Self { table, weights, .. } = self;
+        format!("BM25({table}, 0, {weights})")
+    }
+
     /// How well a row matches, lower first, for a query that joins the
     /// index's grade totals as `grades`.
     fn rank(&self) -> String {
-        let Self { table, weights, .. } = self;
         format!(
-            "BM25({table}, 0, {weights}) * (1 + {POPULARITY} * LN(1 + COALESCE(grades.graded, 0)))"
+            "{} * (1 + {POPULARITY} * LN(1 + COALESCE(grades.graded, 0)))",
+            self.bm25()
         )
     }
 }
@@ -419,42 +421,6 @@ where
         (select.by_course_id, "course_search.course_id")
     };
     let vocabulary = db.vocabularies().get(db.pool(), COURSES.table).await?;
-    let rank = format!(
-        "{} * {}",
-        COURSES.rank(),
-        exact_title(&request.query, &vocabulary)
-    );
-    let relevance = [("relevance", rank.as_str())];
-    let mut plan = if request.list.is_ordered() {
-        Plan::new(&request.list, order, filters, "", id)?
-    } else {
-        Plan::new(&request.list, &relevance, filters, "relevance", id)?
-    };
-    for (condition, value) in extra {
-        plan = plan.and(condition, value.clone());
-    }
-    // Without a filter, the FTS5 table alone counts the matches, without
-    // reading each one's course.
-    let plan = if plan.has_conditions() {
-        plan
-    } else {
-        plan.counting_from("SELECT 1 FROM course_search")
-    };
-    // Left out by the search table's own rowids where they're the grade
-    // totals', so the count still reads only the FTS5 table.
-    let plan = match (exclude_ids.is_empty(), by_rowid) {
-        (true, _) => plan,
-        (false, true) => plan.and(
-            "course_search.rowid NOT IN (SELECT rowid FROM course_grades \
-             WHERE course_id IN (SELECT ids.value FROM JSON_EACH(?) AS ids))",
-            Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
-        ),
-        (false, false) => plan.and(
-            "course_search.course_id NOT IN (SELECT ids.value FROM JSON_EACH(?) AS ids)",
-            Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
-        ),
-    };
-    let plan = plan.in_one_query();
     let all_words_indexed = request.query.all_words_indexed(&vocabulary);
     if request.query.words.is_empty() {
         return Ok(CourseSearchResult {
@@ -469,6 +435,48 @@ where
     }
     let matches = Match::new(&request.query, &vocabulary);
     let every_count = matches.every_count();
+    // A part's plan: its matches, filtered, sorted as asked or else by
+    // relevance, which compares each match with the part's best.
+    let part_plan = |(i, part): (usize, String)| -> Result<Plan> {
+        let mut plan = if request.list.is_ordered() {
+            Plan::new(&request.list, order, filters, "", id)?
+        } else {
+            let (fields, order_by) = relevance(
+                &request.query,
+                &vocabulary,
+                &matches,
+                &part,
+                i < every_count,
+            );
+            let fields: Vec<(&str, &str)> = fields.iter().map(|(n, s)| (*n, s.as_str())).collect();
+            Plan::new(&request.list, &fields, filters, &order_by, id)?
+        };
+        for (condition, value) in extra {
+            plan = plan.and(condition, value.clone());
+        }
+        // Without a filter, the FTS5 table alone counts the matches, without
+        // reading each one's course.
+        let plan = if plan.has_conditions() {
+            plan
+        } else {
+            plan.counting_from("SELECT 1 FROM course_search")
+        };
+        // Left out by the search table's own rowids where they're the grade
+        // totals', so the count still reads only the FTS5 table.
+        let plan = match (exclude_ids.is_empty(), by_rowid) {
+            (true, _) => plan,
+            (false, true) => plan.and(
+                "course_search.rowid NOT IN (SELECT rowid FROM course_grades \
+                 WHERE course_id IN (SELECT ids.value FROM JSON_EACH(?) AS ids))",
+                Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
+            ),
+            (false, false) => plan.and(
+                "course_search.course_id NOT IN (SELECT ids.value FROM JSON_EACH(?) AS ids)",
+                Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
+            ),
+        };
+        Ok(plan.in_one_query().and("course_search MATCH ?", part))
+    };
     // The results are the parts' in order: courses that match every word
     // first, then every word with typos, then some words, then some with
     // typos, so a typo match never outranks an exact one. When sorted, each
@@ -485,8 +493,9 @@ where
     let plans: Vec<Plan> = matches
         .parts()
         .into_iter()
-        .map(|part| plan.clone().and("course_search MATCH ?", part))
-        .collect();
+        .enumerate()
+        .map(part_plan)
+        .collect::<Result<_>>()?;
     // The page's rows and one more, to tell whether there's a next page.
     let wanted = paging.limit + 1;
     let first = plans
@@ -521,12 +530,83 @@ where
     })
 }
 
-/// An SQL factor of a course's rank, for a query that joins its course as
-/// `course`: [`EXACT_TITLE`] when its title, the full title if it has one, is
+/// The order of a course search's matches within a tier, best first, as an
+/// `order_by` of the fields it returns, each a name and its SQL, for a query
+/// that joins the course as `course` and its grade totals as `grades`.
+///
+/// First how well a course matches the words: `exact_title`, titled as the
+/// query ([`exact_title`]); then, in a tier that matches `every_word`,
+/// `close_match`, a BM25 score at least [`CLOSE_MATCH`] of the best of
+/// `part`'s, the tier's FTS5 query, unfiltered; or in a tier that matches
+/// some words, `words_matched`, matching more of them, with typos as
+/// `matches` has them.
+///
+/// Then `recent_graded`, taught in the last
+/// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS), the
+/// subject page's window, most A to F grades in them first ([`prepare`]);
+/// and last `relevance`, BM25 weighted by all-time popularity. BM25 alone
+/// ranks the shortest row first among courses that match alike, such as
+/// every COMP SCI course for "comp sci", and all-time popularity lets a
+/// course gone for decades outrank one taught today, so neither leads.
+fn relevance(
+    query: &Query,
+    vocabulary: &Vocabulary,
+    matches: &Match,
+    part: &str,
+    every_word: bool,
+) -> (Vec<(&'static str, String)>, String) {
+    let table = COURSES.table;
+    let bm25 = COURSES.bm25();
+    // FTS5 queries are the query's letters and numbers in FTS5's quotes;
+    // single quotes are doubled anyway.
+    let (name, sql) = if every_word {
+        let part = part.replace('\'', "''");
+        let best = format!(
+            "SELECT {bm25} AS score FROM {table} WHERE {table} MATCH '{part}' \
+             ORDER BY score LIMIT 1"
+        );
+        (
+            "close_match",
+            format!("({bm25} <= {CLOSE_MATCH} * ({best}))"),
+        )
+    } else {
+        let counted: Vec<String> = matches
+            .each_word()
+            .iter()
+            .map(|word| {
+                let word = word.replace('\'', "''");
+                format!(
+                    "({table}.rowid IN (SELECT rowid FROM {table} WHERE {table} MATCH '{word}'))"
+                )
+            })
+            .collect();
+        ("words_matched", format!("({})", counted.join(" + ")))
+    };
+    let fields = vec![
+        ("exact_title", exact_title(query, vocabulary)),
+        (name, sql),
+        (
+            "recent_graded",
+            "(SELECT recent.graded FROM temp.course_recent_graded AS recent \
+             WHERE recent.course_id = course.course_id)"
+                .to_owned(),
+        ),
+        ("relevance", COURSES.rank()),
+    ];
+    let order = format!("exact_title desc, {name} desc, recent_graded desc, relevance");
+    (fields, order)
+}
+
+/// SQL that is 1 when a course's title, the full title if it has one, is
 /// `query`'s words, misspelled ones as [`Query::corrected`] corrects them,
-/// and it has grades in the last [`RECENT_TERMS`], and 1 otherwise. Case,
+/// and 0 otherwise, for a query that joins the course as `course`. Case,
 /// spaces and [`TITLE_PUNCTUATION`] don't count, so "gender women bodies and
-/// health" is GEN&WS 103's title, Gender, Women, Bodies, and Health.
+/// health" is GEN&WS 103's title, Gender, Women, Bodies, and Health. BM25
+/// counts a row's length across every column, so without it a cross-listed
+/// course's long subjects column pulls its title match down, and "machine
+/// learning" ranks PHYSICS 361 Machine Learning in Physics above COMP SCI
+/// 760 Machine Learning. It counts whenever the course was taught, so a
+/// title names its course as a subject and number does.
 fn exact_title(query: &Query, vocabulary: &Vocabulary) -> String {
     let words = query
         .corrected(vocabulary)
@@ -550,15 +630,8 @@ fn exact_title(query: &Query, vocabulary: &Vocabulary) -> String {
         bare = format!("REPLACE({bare}, '{c}', '')");
     }
     // A title starting with the first word, which LIKE finds cheaply and
-    // case-insensitively, is the only kind worth stripping and comparing,
-    // and only an exact one worth looking up the terms of.
-    format!(
-        "(CASE WHEN {title} LIKE '{first}%' AND {bare} = '{key}' AND \
-         (SELECT MAX(course_term.term_code) FROM mv_course_terms AS course_term \
-         WHERE course_term.course_id = course.course_id) >= \
-         (SELECT MAX(term_code) FROM mv_subject_terms) - {RECENT_TERMS} \
-         THEN {EXACT_TITLE} ELSE 1 END)"
-    )
+    // case-insensitively, is the only kind worth stripping and comparing.
+    format!("(CASE WHEN {title} LIKE '{first}%' AND {bare} = '{key}' THEN 1 ELSE 0 END)")
 }
 
 /// The course search `request`'s query with its typos corrected, as
@@ -618,8 +691,13 @@ impl Vocabularies {
 }
 
 /// Prepares a connection for searching: an `fts5vocab` table of each search
-/// table's words, for correcting typos. Temporary tables belong to their
-/// connection, so each new one needs this.
+/// table's words, for correcting typos, and `course_recent_graded`, each
+/// course offered in the last
+/// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS) with its
+/// A to F grades in them, which ranking reads for each match. Temporary
+/// tables belong to their connection, so each new one needs this; the totals
+/// take about 15 ms, where summing each match's terms in every search took
+/// about as long as ranking them.
 ///
 /// # Errors
 ///
@@ -636,6 +714,19 @@ pub async fn prepare(conn: &mut SqliteConnection) -> sqlx::Result<()> {
             .execute(&mut *conn)
             .await?;
     }
+    sqlx::raw_sql(
+        "DROP TABLE IF EXISTS temp.course_recent_graded; \
+         CREATE TABLE temp.course_recent_graded \
+         (course_id TEXT PRIMARY KEY, graded INTEGER NOT NULL) STRICT, WITHOUT ROWID",
+    )
+    .execute(&mut *conn)
+    .await?;
+    // A term's code is its academic year times 10 plus its season, as
+    // `course_summaries` reads the window.
+    sqlx::query(include_str!("search/recent_graded.sql"))
+        .bind(10 * course_summaries::RECENT_YEARS)
+        .execute(&mut *conn)
+        .await?;
     Ok(())
 }
 
@@ -802,6 +893,8 @@ fn class(c: char) -> Option<Class> {
     }
 }
 
+#[cfg(test)]
+mod ranking_suite;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

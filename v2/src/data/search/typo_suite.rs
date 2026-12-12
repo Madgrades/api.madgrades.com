@@ -122,8 +122,8 @@ fn typo_cases(examples: &[Case]) -> Vec<Case> {
 }
 
 /// Searches whose course must be first: a course titled exactly as the
-/// query, recently taught, comes first, though more popular courses share its
-/// words; one last taught long ago doesn't.
+/// query comes first, though more popular courses share its words, however
+/// long ago it was taught.
 const FIRST: [(&str, &str, &str); 4] = [
     ("programming i", "200", "Programming I"),
     ("machine learning", "760", "Machine Learning"),
@@ -132,12 +132,9 @@ const FIRST: [(&str, &str, &str); 4] = [
         "220",
         "Data Science Programming I",
     ),
-    // O T M 750 Operations Management was last graded in 2005.
-    (
-        "operations management",
-        "300",
-        "Operations and Supply Chain Management",
-    ),
+    // Last graded in 2005; O T M 300 Operations and Supply Chain Management,
+    // taught now, follows it.
+    ("operations management", "750", "Operations Management"),
 ];
 
 /// The top `n` courses for `query`, as number and title.

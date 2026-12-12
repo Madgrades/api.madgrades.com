@@ -15,6 +15,7 @@ pub(super) struct Match {
     every_typos: Option<String>,
     any: Option<String>,
     any_typos: Option<String>,
+    each_word: Vec<String>,
 }
 
 impl Match {
@@ -55,25 +56,41 @@ impl Match {
         let has_typos = words
             .iter()
             .any(|(near, indexed)| near.len() > usize::from(!indexed));
+        let typo_terms = |terms: &[String]| -> Vec<String> {
+            terms
+                .iter()
+                .zip(&words)
+                .map(|(term, (near, indexed))| {
+                    let added = if *indexed {
+                        &near[..]
+                    } else {
+                        near.get(1..).unwrap_or_default()
+                    };
+                    or_near(term, added)
+                })
+                .collect()
+        };
         let with_typos = |terms: &[String], joiner: &str| {
-            let terms = terms.iter().zip(&words).map(|(term, (near, indexed))| {
-                let added = if *indexed {
-                    &near[..]
-                } else {
-                    near.get(1..).unwrap_or_default()
-                };
-                or_near(term, added)
-            });
-            has_typos.then(|| join(terms, joiner))
+            has_typos.then(|| join(typo_terms(terms).into_iter(), joiner))
         };
         let every = as_typed(query.every_terms());
         let any = (query.words.len() > 1).then(|| as_typed(query.any_terms()));
         Self {
             every_typos: with_typos(&every, " AND "),
             any_typos: any.as_deref().and_then(|any| with_typos(any, " OR ")),
+            // Counted as the tiers that match some words match them, where a
+            // half-typed last word that's a number or short matches whole.
+            each_word: typo_terms(any.as_deref().unwrap_or(&every)),
             every: join(every.into_iter(), " AND "),
             any: any.map(|any| join(any.into_iter(), " OR ")),
         }
+    }
+
+    /// Each word's FTS5 query, as the tier that matches some words with
+    /// typos matches it, so a match's words can be counted: a row that tier
+    /// finds matches each word it has by its query here.
+    pub(super) fn each_word(&self) -> &[String] {
+        &self.each_word
     }
 
     /// The queries in the order their matches rank, those that match every

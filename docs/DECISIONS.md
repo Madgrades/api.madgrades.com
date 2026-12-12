@@ -379,6 +379,41 @@ a new entry, not an edit.
   half a millisecond more than one on the 2026-12-07 release ("comp sci
   577" about 6.5 ms). course-db's `Search` still ORs; its ranking tests pass
   unchanged here. #172.
+- **Course search ranks courses taught lately first** (2026-12-12). BM25
+  over course_search tells courses that match a query the same way apart
+  only by row length, and popularity counted all-time students on a log
+  scale, so "comp sci" led with COMP SCI 132 Using Computers, last taught
+  in Spring 2000, and "statistics" with STAT 224, last taught in 2017.
+  Within each text tier (every word, every word with typos, some words,
+  some with typos), courses now rank by:
+  1. a title equal to the query, however old, as a subject and number
+     already names its course;
+  2. how well they match the words. In a tier that matches every word,
+     that is a BM25 score at least half the tier's best, so a word found
+     only in a long subject name (COUN PSY for "psych") follows the
+     subject's own courses. In a tier that matches some words, it is
+     matching more of them;
+  3. taught in the last 3 academic years, the subject page's window;
+  4. A to F students in those years;
+  5. BM25 times all-time popularity, which orders the older courses.
+
+  Grades never count. Ranking on students a year alone, without step 2,
+  put weak matches such as ENGL 100 ("comp") among COMP SCI courses for
+  "comp sci 300". Each connection totals every course's recent students
+  into a temporary table when it opens (about 15 ms, 7,468 courses):
+  summing each match's terms during the search doubled its cost. On the
+  2026-12-12 release, the budget's searches take 4 to 56% longer (fastest
+  of 27 runs: ShowSearchPage "comp sci 300" 7.95 to 10.40 ms, "psych" 2.88
+  to 4.29 ms), within every budget. Exact-title-first moves
+  "operations management" to O T M 750, last graded in 2005, and the site's
+  examples whose top course changed are repinned. The close-match and
+  words-matched terms embed the tier's FTS5 queries in the SQL rather than
+  binding them, as `exact_title` already did: a query's words are only
+  letters and numbers, quotes are doubled anyway, and `Plan` binds no values
+  in its order. The best score is the tier's unfiltered, so a filtered
+  search may have no close match on its page and rank by recency alone.
+  course-db's `Search`
+  still ranks by BM25; the parity tests compare what each finds. #305.
 
 - **Deep pages in one call with `skip`** (2026-12-08). Page tokens only go
   forward, so madgrades.com walked to page 1400 of the explore table with
