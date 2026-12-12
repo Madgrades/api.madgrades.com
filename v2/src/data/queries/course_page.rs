@@ -10,7 +10,7 @@ use super::{
     courses::{self, Course},
     ids_json,
 };
-use crate::data::{Database, Error, Result};
+use crate::data::{Database, Error, Result, raw_csv_rows::RawCsv};
 
 /// How many students got each grade that counts toward a GPA.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -380,7 +380,7 @@ async fn term_sources(db: &Database, course: &str) -> Result<Vec<TermSource>> {
         .bind(course)
         .fetch_all(db.pool())
         .await?;
-    Ok(rows.into_iter().map(TermSource::from).collect())
+    ending_on_last_lines(db, RawCsv::Grades, rows).await
 }
 
 async fn enrollment_sources(db: &Database, course: &str) -> Result<Vec<TermSource>> {
@@ -393,7 +393,30 @@ async fn enrollment_sources(db: &Database, course: &str) -> Result<Vec<TermSourc
             .bind(course)
             .fetch_all(db.pool())
             .await?;
-    Ok(rows.into_iter().map(TermSource::from).collect())
+    ending_on_last_lines(db, RawCsv::Dir, rows).await
+}
+
+/// `rows` as sources whose raw CSV range ends on the last line of its last
+/// row, not the line that row starts on: the row may wrap, and a section has
+/// a DIR line for each instructor.
+async fn ending_on_last_lines(
+    db: &Database,
+    csv: RawCsv,
+    rows: Vec<TermSourceRow>,
+) -> Result<Vec<TermSource>> {
+    let raw_rows = db.raw_csv_rows().await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let raw_csv_line_end = row
+                .raw_csv_line_end
+                .map(|line| raw_rows.last_line(csv, row.term_code, line));
+            TermSource {
+                raw_csv_line_end,
+                ..TermSource::from(row)
+            }
+        })
+        .collect())
 }
 
 async fn enrollment_rank(db: &Database, course: &str) -> Result<Option<EnrollmentRank>> {
