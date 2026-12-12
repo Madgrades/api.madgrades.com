@@ -13,6 +13,7 @@ use super::{
         InstructorDetail, InstructorItem, InstructorSearch, Site, SubjectDetail, SubjectItem,
         SubjectList,
     },
+    course_codes,
     resolve::{self, CourseRef, Failure, Lookup},
     short_data_terms,
 };
@@ -163,8 +164,8 @@ pub(super) struct SubjectInput {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub(super) struct CompareInput {
-    /// 2 to 5 courses, each a code such as "MATH 221", a title, or a course
-    /// ID.
+    /// 2 to 5 courses, such as a planned schedule's "COMP SCI 300", "MATH
+    /// 222" and "STAT 302": each a code, a title, or a course ID.
     courses: Vec<String>,
 }
 
@@ -186,6 +187,8 @@ impl Madgrades {
             "Search UW-Madison courses by code, title words, topic, subject, level, or \
              recency, with each course's GPA, grade count, last term, and recent students \
              per year. Matches typos and nicknames such as \"CS\". ",
+            course_codes!(),
+            " ",
             short_data_terms!()
         ),
         annotations(
@@ -244,7 +247,7 @@ impl Madgrades {
         }
         .await;
         match result {
-            Ok(search) => answers::answer(&search.summary(), &search),
+            Ok(search) => answers::answer(self.site(), &search.summary(), &search),
             Err(error) => answers::failure(error),
         }
     }
@@ -254,7 +257,9 @@ impl Madgrades {
             "A UW-Madison course's grades across every term: its title, cross-listed \
              codes, A to F grade distribution and GPA, the terms with grades (each with \
              its GPA) and the instructors who gave the most grades, with their GPA in \
-             the course. ",
+             the course: how hard it's graded and who teaches it. ",
+            course_codes!(),
+            " ",
             short_data_terms!()
         ),
         annotations(
@@ -280,7 +285,7 @@ impl Madgrades {
         }
         .await;
         match result {
-            Ok(detail) => answers::answer(&detail.summary(), &detail),
+            Ok(detail) => answers::answer(self.site(), &detail.summary(), &detail),
             Err(error) => answers::failure(error),
         }
     }
@@ -289,7 +294,10 @@ impl Madgrades {
         description = concat!(
             "A UW-Madison course's A to F grade distribution and GPA in one term, from \
              one instructor, or both, such as \"CHEM 103\" taught by \"Smith\" in \"Fall \
-             2024\". Without a term, it lists the GPA term by term. ",
+             2024\", for picking an instructor or section. Without a term, it lists the \
+             GPA term by term. ",
+            course_codes!(),
+            " ",
             short_data_terms!()
         ),
         annotations(
@@ -341,7 +349,7 @@ impl Madgrades {
         }
         .await;
         match result {
-            Ok(grades) => answers::answer(&grades.summary(), &grades),
+            Ok(grades) => answers::answer(self.site(), &grades.summary(), &grades),
             Err(error) => answers::failure(error),
         }
     }
@@ -372,7 +380,7 @@ impl Madgrades {
                     .map(|i| InstructorItem::new(i, self.site()))
                     .collect();
                 let search = InstructorSearch::new(&query, items);
-                answers::answer(&search.summary(), &search)
+                answers::answer(self.site(), &search.summary(), &search)
             }
             Err(status) => answers::failure(status.into()),
         }
@@ -412,7 +420,7 @@ impl Madgrades {
         }
         .await;
         match result {
-            Ok(detail) => answers::answer(&detail.summary(), &detail),
+            Ok(detail) => answers::answer(self.site(), &detail.summary(), &detail),
             Err(error) => answers::failure(error),
         }
     }
@@ -454,7 +462,7 @@ impl Madgrades {
         }
         .await;
         match result {
-            Ok(list) => answers::answer(&list.summary(), &list),
+            Ok(list) => answers::answer(self.site(), &list.summary(), &list),
             Err(error) => answers::failure(error),
         }
     }
@@ -496,16 +504,19 @@ impl Madgrades {
         }
         .await;
         match result {
-            Ok(detail) => answers::answer(&detail.summary(), &detail),
+            Ok(detail) => answers::answer(self.site(), &detail.summary(), &detail),
             Err(error) => answers::failure(error),
         }
     }
 
     #[tool(
         description = concat!(
-            "Compare 2 to 5 UW-Madison courses side by side: each one's A to F \
-             distribution, GPA, grade counts, recent students per year, and terms, such \
-             as \"MATH 221\" and \"MATH 217\". ",
+            "Compare 2 to 5 UW-Madison courses side by side, such as a planned \
+             semester schedule, to see which class is easier or how hard the semester \
+             looks: each one's A to F distribution, GPA, grade counts, recent students \
+             per year, and terms, with a link to each course's madgrades.com page. ",
+            course_codes!(),
+            " ",
             short_data_terms!()
         ),
         annotations(
@@ -548,7 +559,7 @@ impl Madgrades {
         }
         .await;
         match result {
-            Ok(comparison) => answers::answer(&comparison.summary(), &comparison),
+            Ok(comparison) => answers::answer(self.site(), &comparison.summary(), &comparison),
             Err(error) => answers::failure(error),
         }
     }

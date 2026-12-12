@@ -1,0 +1,54 @@
+{
+  "db_name": "SQLite",
+  "query": "-- A section's enrollment counts each listing once: a listing's offers repeat\n-- its section with the same count, so it takes their largest. It sums\n-- total_enrollment, not combined_enrollment, which is blank unless the\n-- section is combined and also counts other courses that meet with it.\nWITH listing_sections AS (\n  SELECT\n    offering.course_offering_id AS offering,\n    section.subject_code,\n    COALESCE(section.section, '') AS number,\n    COALESCE(section.component, '') AS component,\n    COALESCE(section.session, '') AS session,\n    MAX(section.total_enrollment) AS enrollment\n  FROM offerings AS offering\n  INNER JOIN sections AS section\n    ON\n      offering.term_code = section.term_code\n      AND offering.subject_code = section.subject_code\n      AND offering.course_number = section.course_number\n      AND offering.offer IS section.offer\n  WHERE offering.course_offering_id IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)\n  GROUP BY 1, 2, 3, 4, 5\n)\n\nSELECT\n  offering AS \"offering!: String\",\n  number AS \"number!: String\",\n  component AS \"component!: String\",\n  session AS \"session!: String\",\n  SUM(enrollment) AS \"enrollment?: i64\"\nFROM listing_sections\nGROUP BY 1, 2, 3, 4\nORDER BY 1, 2, 3, 4\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "offering!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "offerings",
+            "name": "course_offering_id"
+          }
+        }
+      },
+      {
+        "name": "number!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "component!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "session!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "enrollment?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "7d24ee5519a163b778b773ed6f22a412e543c586f09030386aaa94430137bb92"
+}

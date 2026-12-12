@@ -79,7 +79,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
             "session",
             "component",
             "section",
-            "combined_enrollment",
+            "total_enrollment",
         ],
     ),
     (
