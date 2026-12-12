@@ -31,6 +31,19 @@ a new entry, not an edit.
   owner's rule is textproto for configuration; v2 reads a handful of
   variables today; moving to a textproto file is #126.
 
+- **The descriptor set is built by `build.rs`, not committed** (2026-12-12).
+  A committed `descriptor.binpb` is a binary git can't merge, so every two
+  pull requests that changed a `.proto` conflicted, and the merge queue
+  dropped the later one for `merge_conflict` until its author merged main
+  and rebuilt it. GitHub's merge queue runs no custom merge drivers, so a
+  `.gitattributes` driver would fix local merges only. `build.rs` runs
+  `buf build` instead, with buf pinned to 1.76.0 because the set's bytes
+  differ between versions; the Dockerfile installs that release checked
+  against its `sha256.txt`, and CI's Rust jobs install it with
+  buf-action. Sources:
+  [gitattributes merge drivers](https://git-scm.com/docs/gitattributes#_defining_a_custom_merge_driver),
+  [buf build](https://buf.build/docs/reference/cli/buf/build/). #294.
+
 - **Queries checked against one dev database with both schemas**
   (2026-12-07). sqlx's macros check a query against one `DATABASE_URL`, and
   the server reads two databases, so `cargo xtask dev-db` makes one with

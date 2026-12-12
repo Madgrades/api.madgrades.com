@@ -18,7 +18,8 @@ concurrency:
   group: v2-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
-  # Keep these in step with .devcontainer/v2/Dockerfile.
+  # Keep these in step with .devcontainer/v2/Dockerfile; BUF_VERSION also
+  # with v2/build.rs and v2/Dockerfile.
   BUF_VERSION: 1.76.0
   API_LINTER_VERSION: 2.4.1
   CARGO_LLVM_COV_VERSION: 0.9.4
@@ -43,6 +44,12 @@ jobs:
       - name: Install Rust
         if: steps.changes.outputs.v2 == 'true'
         run: rustup toolchain install
+      - name: Install buf
+        if: steps.changes.outputs.v2 == 'true'
+        uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
+        with:
+          version: ${{ env.BUF_VERSION }}
+          setup_only: true
       - name: Cache Cargo
         if: steps.changes.outputs.v2 == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -96,6 +103,12 @@ jobs:
       - name: Install Rust
         if: steps.changes.outputs.v2 == 'true'
         run: rustup toolchain install
+      - name: Install buf
+        if: steps.changes.outputs.v2 == 'true'
+        uses: bufbuild/buf-action@37ac33d8960807670a6e9719080e885197b09cc6 # v1.7.0
+        with:
+          version: ${{ env.BUF_VERSION }}
+          setup_only: true
       - name: Cache Cargo
         if: steps.changes.outputs.v2 == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -170,14 +183,6 @@ jobs:
       - name: buf format
         if: steps.changes.outputs.v2 == 'true'
         run: buf format -d --exit-code
-      - name: Check the descriptor set is up to date
-        if: steps.changes.outputs.v2 == 'true'
-        run: |
-          buf build -o descriptor.binpb
-          if ! git diff --quiet -- descriptor.binpb; then
-            echo "::error file=v2/proto/descriptor.binpb::The descriptor set doesn't match the .proto files. Run 'buf build -o descriptor.binpb' in v2/proto and commit it."
-            exit 1
-          fi
       - name: api-linter
         if: steps.changes.outputs.v2 == 'true'
         run: |

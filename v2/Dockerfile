@@ -1,6 +1,21 @@
 # syntax=docker/dockerfile:1
 
 FROM rust:1.100.1-slim-trixie AS build
+# build.rs builds the descriptor set with buf, pinned to build.rs's
+# BUF_VERSION and checked against its release's sha256.txt.
+ARG BUF_VERSION=1.76.0
+ARG TARGETARCH
+ADD https://github.com/bufbuild/buf/releases/download/v${BUF_VERSION}/sha256.txt /tmp/buf-sha256.txt
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      arm64) asset=buf-Linux-aarch64 ;; \
+      *) asset=buf-Linux-x86_64 ;; \
+    esac; \
+    apt-get update; apt-get install -y --no-install-recommends curl ca-certificates; \
+    rm -rf /var/lib/apt/lists/*; \
+    curl -fsSL -o "/tmp/$asset" "https://github.com/bufbuild/buf/releases/download/v${BUF_VERSION}/$asset"; \
+    (cd /tmp && grep " $asset\$" buf-sha256.txt | sha256sum -c -); \
+    install -m 0755 "/tmp/$asset" /usr/local/bin/buf
 WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
