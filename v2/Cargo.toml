@@ -44,6 +44,7 @@ tonic-web = "0.14.9"
 tower = { version = "0.5.3", default-features = false }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+unicode-normalization = "0.1.26"
 uuid = { version = "1.29.3", features = ["v7"] }
 fst = "0.4.7"
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "macros", "transport-streamable-http-server"] }

@@ -212,6 +212,10 @@ message CatalogDesignations {
 
     // Whether it holds for some sections only, such as Honors Optional.
     bool some_sections = 3;
+
+    // The label's slug, such as `core-gened/social-and-behavioral-science`,
+    // which the search page's `designations` filter takes.
+    string slug = 4;
   }
 
   // The labels, in printed order.

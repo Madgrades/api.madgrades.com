@@ -110,6 +110,16 @@ message ShowSearchPageRequest {
   // Course level bands to include: `100` through `600` match `N` to `N+99`,
   // and `700` matches `700` and above. Empty for any level.
   repeated int32 levels = 9 [(google.api.field_behavior) = OPTIONAL];
+
+  // Guide course designations' slugs, such as
+  // `core-gened/social-and-behavioral-science`: only courses whose Course
+  // Designation line in the newest Guide has every one of them. A slug is
+  // the designation's category and value, each lowercased with `&` as `and`,
+  // `+` as `plus` and every other run of characters outside `a-z` and `0-9`
+  // as `-`, joined by `/`, as `CourseDesignation.slug` and the course page's
+  // designations give it. A slug that names no designation is
+  // `INVALID_ARGUMENT`. Empty for any.
+  repeated string designations = 10 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Everything madgrades.com's search page shows, shaped as it shows it.
@@ -150,6 +160,29 @@ message ShowSearchPageResponse {
   // the filters keep, most graded first, on the first page only. `courses`,
   // `total_count` and `page_count` leave them out.
   repeated SearchPageCourse exact_matches = 9;
+
+  // The request's designations, for the page's heading and chips, in the
+  // request's order.
+  repeated CourseDesignation designations = 10;
+}
+
+// A Guide course designation: a label on courses' Course Designation lines
+// in the newest Guide, such as Core GenEd: Social & Behavioral Science.
+message CourseDesignation {
+  // The designation's slug, which `ShowSearchPageRequest.designations`
+  // takes, such as `core-gened/social-and-behavioral-science`.
+  string slug = 1;
+
+  // The designation's category as the Guide prints it, such as
+  // `Core GenEd`.
+  string category = 2;
+
+  // The designation's value as the Guide prints it, such as
+  // `Social & Behavioral Science`.
+  string value = 3;
+
+  // How many courses the newest Guide gives it.
+  int32 course_count = 4;
 }
 
 // A course as a search result's card shows it.
@@ -255,6 +288,11 @@ message SuggestResponse {
 
   // Up to 3 matching instructors, best match first.
   repeated SearchPageInstructor instructors = 3;
+
+  // Up to 3 Guide course designations every word of the query names, by
+  // its category, such as `gen ed` or `comm`, or by a word of its value,
+  // such as `social`, the most courses first.
+  repeated CourseDesignation designations = 4;
 }
 
 // How regularly a course was offered over the last 3 academic years.

@@ -243,13 +243,13 @@ impl Lookup<'_> {
         let page = if query.is_empty() {
             let list = ListRequest::parse("", limit, "", 0, "graded desc", &filter)
                 .map_err(Status::from)?;
-            courses::list_when(&db, &list, when)
+            courses::list_when(&db, &list, &when)
                 .await
                 .map_err(Status::from)?
         } else {
             let req = CourseSearchRequest::parse(query, limit, "", 0, "", &filter)
                 .map_err(Status::from)?;
-            courses::search_when(&db, &req, when, &[])
+            courses::search_when(&db, &req, &when, &[])
                 .await
                 .map_err(Status::from)?
                 .page
