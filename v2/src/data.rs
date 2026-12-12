@@ -10,11 +10,13 @@
 //! - [`queries`] gets and lists the API's resources, and [`search`] searches
 //!   them, each as plain Rust types.
 //! - [`requisite_graph`] holds a release's requisite links in memory, for
-//!   what a course leads to.
+//!   what a course leads to, and [`raw_csv_rows`] where its raw CSV rows
+//!   start, for where a citation ends.
 
 pub mod db;
 pub mod github;
 pub mod queries;
+pub mod raw_csv_rows;
 pub mod redact;
 pub mod requisite_graph;
 pub mod search;

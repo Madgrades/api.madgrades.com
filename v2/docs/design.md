@@ -74,6 +74,10 @@ What a course leads to comes from course-db's `current_course_requisite_edge`, t
 
 It's computed in the server rather than read from a view: a recursive query per course costs about 30 ms on the full release, and a subject page would need one per course it ranks, dozens for COMP SCI or MATH, while the graph (about 3,300 courses and 6,800 links) is walked in milliseconds. A course-db `mv_` table would hold the same counts but take a course-db release for a number only these pages use, and the graph is also what tells the course page whether to link to a prerequisites page.
 
+### Raw CSV citations
+
+A course page cites each term's rows in madgrades-course-data's raw CSVs as a range of file lines, from the line its first row starts on to the last line of its last row. course-db gives the line each grade report row and each section's first DIR line starts on; a row can span more lines (a wrapped course or instructor name, a section's DIR line for each other instructor), so the range ends on the line before the next row in the same file starts, or on the last row's first line when it's the file's last. The server reads every row's first line into memory, by term, the first time a release is asked (`data::raw_csv_rows`, held by the `Database`), since finding the next row by query reads every row of the term on every page.
+
 ### Materialized views
 
 Each page view that needs a fast lookup has its own denormalized read model in course-db's release: a table holding only what that view shows, shaped as it shows it, keyed by the view's lookup, so one indexed read serves it well within the page budget. SQLite has no native materialized views, so each is a table that course-db's build fills from the canonical tables (`grades`, `course_offerings`, `teachings`, `instructors`) by SQL, in the same transaction and file that writes them; their names start with `mv_`. They can't fall out of sync, by construction:

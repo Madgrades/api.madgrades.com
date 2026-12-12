@@ -748,3 +748,66 @@ async fn returns_enrollment_sources_across_listings_by_term() {
     // The grade citations are unchanged: still none without their columns.
     expect_that!(page.term_sources, is_empty());
 }
+
+#[gtest]
+#[tokio::test]
+async fn ends_raw_csv_ranges_on_the_last_line_of_their_last_row() {
+    // CS 252's last 1252 grade row starts on line 216 and wraps onto 217,
+    // as the next row in the file starts on 218. Its last 1244 section's
+    // first DIR line is 505, and the next section's is 508.
+    let sql = format!(
+        "ALTER TABLE mv_course_terms ADD COLUMN pdf_page_start INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN pdf_page_end INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN clean_csv_line_start INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN clean_csv_line_end INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN raw_csv_line_start INTEGER;
+         ALTER TABLE mv_course_terms ADD COLUMN raw_csv_line_end INTEGER;
+         UPDATE mv_course_terms
+            SET pdf_page_start = 110, pdf_page_end = 111,
+                clean_csv_line_start = 100, clean_csv_line_end = 105,
+                raw_csv_line_start = 210, raw_csv_line_end = 216
+          WHERE course_id = '{CS_252}' AND term_code = 1252;
+         ALTER TABLE grades ADD COLUMN raw_csv_line INTEGER;
+         UPDATE grades SET raw_csv_line = 216
+          WHERE rowid = (SELECT MIN(rowid) FROM grades WHERE term_code = 1252);
+         UPDATE grades SET raw_csv_line = 218
+          WHERE rowid = (SELECT MAX(rowid) FROM grades WHERE term_code = 1252);
+         ALTER TABLE sections ADD COLUMN pdf_page INTEGER;
+         ALTER TABLE sections ADD COLUMN raw_csv_line INTEGER;
+         ALTER TABLE sections ADD COLUMN clean_csv_line INTEGER;
+         UPDATE sections
+            SET pdf_page = 90, raw_csv_line = 500 + CAST(section AS INTEGER),
+                clean_csv_line = 400 + CAST(section AS INTEGER)
+          WHERE term_code = 1244 AND subject_code = '266' AND course_number = '252';
+         UPDATE sections SET raw_csv_line = 508
+          WHERE rowid = (SELECT MAX(rowid) FROM sections WHERE term_code = 1244)
+            AND raw_csv_line IS NULL;"
+    );
+    let server = Server::start_with_sql(&sql).await;
+    let page = show(&server, request(CS_252, "", "")).await;
+    expect_that!(
+        page.term_sources,
+        elements_are![all![
+            field!(WireTermSource.raw_csv_line_end, eq(&217)),
+            field!(
+                WireTermSource.raw_csv_url,
+                eq(
+                    "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv?plain=1#L210-L217"
+                )
+            ),
+        ]]
+    );
+    expect_that!(
+        page.enrollment_sources,
+        elements_are![all![
+            field!(WireTermSource.term_code, eq(&1244)),
+            field!(WireTermSource.raw_csv_line_end, eq(&507)),
+            field!(
+                WireTermSource.raw_csv_url,
+                eq(
+                    "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1244-DIR.csv?plain=1#L501-L507"
+                )
+            ),
+        ]]
+    );
+}
