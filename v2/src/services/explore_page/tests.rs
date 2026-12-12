@@ -257,7 +257,7 @@ async fn rejects_a_request_without_an_entity_or_with_a_negative_minimum() {
 
 #[gtest]
 #[tokio::test]
-async fn shows_grade_distributions_for_all_rows_and_terms_only_for_courses() {
+async fn shows_grade_distributions_for_all_rows_and_recent_terms_only_for_courses() {
     let server = Server::start().await;
     let courses = show(&server, request(ExploreEntity::Courses))
         .await
@@ -291,9 +291,149 @@ async fn shows_grade_distributions_for_all_rows_and_terms_only_for_courses() {
         expect_false!(rows.is_empty());
         expect_true!(rows.iter().all(|r| {
             r.grades.as_ref().is_some_and(|g| g.graded == r.graded)
-                && r.last_term.is_none()
+                && r.last_term.is_some()
                 && r.recent_terms.is_empty()
                 && r.recent_graded_per_year == 0.0
         }));
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn sorts_instructors_by_name_from_a_to_z() {
+    let server = Server::start().await;
+    let page = show(
+        &server,
+        ShowExplorePageRequest {
+            sort: ExploreSort::Name.into(),
+            ascending: true,
+            ..request(ExploreEntity::Instructors)
+        },
+    )
+    .await
+    .unwrap();
+
+    let names: Vec<&str> = page.rows.iter().map(|r| r.display_name.as_str()).collect();
+    expect_that!(names.first(), some(eq(&"ABHAY NARAYANAN")));
+    expect_true!(names.is_sorted());
+}
+
+#[gtest]
+#[tokio::test]
+async fn sorts_instructors_by_courses_with_their_counts_and_last_terms() {
+    let server = Server::start().await;
+    let page = show(
+        &server,
+        ShowExplorePageRequest {
+            sort: ExploreSort::Courses.into(),
+            ..request(ExploreEntity::Instructors)
+        },
+    )
+    .await
+    .unwrap();
+
+    let counts: Vec<i32> = page.rows.iter().map(|r| r.course_count).collect();
+    expect_that!(counts.first(), some(eq(&2)));
+    expect_true!(counts.is_sorted_by(|a, b| a >= b));
+    expect_true!(page.rows.iter().all(|r| r.last_term.is_some()));
+}
+
+#[gtest]
+#[tokio::test]
+async fn sorts_instructors_by_last_term() {
+    let server = Server::start().await;
+    let page = show(
+        &server,
+        ShowExplorePageRequest {
+            sort: ExploreSort::LastTerm.into(),
+            ascending: true,
+            ..request(ExploreEntity::Instructors)
+        },
+    )
+    .await
+    .unwrap();
+
+    let terms: Vec<&str> = page
+        .rows
+        .iter()
+        .filter_map(|r| r.last_term.as_ref().map(|t| t.name.as_str()))
+        .collect();
+    expect_that!(terms.first(), some(eq(&"terms/1244")));
+    expect_true!(terms.is_sorted());
+}
+
+#[gtest]
+#[tokio::test]
+async fn sorts_subjects_by_courses_and_last_term() {
+    let server = Server::start().await;
+    let by_courses = show(
+        &server,
+        ShowExplorePageRequest {
+            sort: ExploreSort::Courses.into(),
+            ..request(ExploreEntity::Subjects)
+        },
+    )
+    .await
+    .unwrap();
+    let oldest_first = show(
+        &server,
+        ShowExplorePageRequest {
+            sort: ExploreSort::LastTerm.into(),
+            ascending: true,
+            ..request(ExploreEntity::Subjects)
+        },
+    )
+    .await
+    .unwrap();
+
+    let cs = &by_courses.rows[0];
+    expect_that!(cs.resource, eq("subjects/266"));
+    expect_that!(cs.course_count, eq(4));
+    expect_that!(
+        cs.last_term.as_ref().map(|t| t.display_name.as_str()),
+        some(eq("Fall 2024"))
+    );
+    expect_that!(names(&oldest_first).first(), some(eq(&"subjects/236")));
+}
+
+#[gtest]
+#[tokio::test]
+async fn sorts_subjects_by_name() {
+    let server = Server::start().await;
+    let page = show(
+        &server,
+        ShowExplorePageRequest {
+            sort: ExploreSort::Name.into(),
+            ascending: true,
+            ..request(ExploreEntity::Subjects)
+        },
+    )
+    .await
+    .unwrap();
+
+    let names: Vec<&str> = page.rows.iter().map(|r| r.display_name.as_str()).collect();
+    expect_that!(names.first(), some(eq(&"Computer Sciences")));
+    expect_true!(names.is_sorted());
+}
+
+#[gtest]
+#[tokio::test]
+async fn doesnt_sort_courses_by_name_courses_or_last_term() {
+    let server = Server::start().await;
+    for sort in [
+        ExploreSort::Name,
+        ExploreSort::Courses,
+        ExploreSort::LastTerm,
+    ] {
+        let error = show(
+            &server,
+            ShowExplorePageRequest {
+                sort: sort.into(),
+                ..request(ExploreEntity::Courses)
+            },
+        )
+        .await
+        .unwrap_err();
+        expect_that!(error.code(), eq(Code::InvalidArgument));
     }
 }

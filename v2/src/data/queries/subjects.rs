@@ -71,6 +71,20 @@ const ORDER: &[(&str, &str)] = &[
     ("gpa", "grades.gpa"),
     ("graded", "grades.graded"),
     AVERAGE_GRADED_ORDER,
+    (
+        "display_name",
+        "COALESCE(subject.display_name, subject.name, '')",
+    ),
+    (
+        "courses",
+        "(SELECT COUNT(*) FROM mv_subject_courses AS listed \
+         WHERE listed.subject_code = grades.subject_code)",
+    ),
+    (
+        "last_term",
+        "(SELECT totals.last_term_code FROM mv_subject AS totals \
+         WHERE totals.subject_code = grades.subject_code)",
+    ),
 ];
 
 const FILTERS: &[FilterField] = &[
@@ -149,6 +163,43 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Subject>>
         .page::<Row>(db, SELECT)
         .await?;
     Ok(page.map(Subject::from))
+}
+
+/// How many courses a subject lists and when it last had one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+    /// How many courses are listed under it.
+    pub course_count: i64,
+    /// The newest term it had a course in, or `None` if it had none.
+    pub last_term_code: Option<i64>,
+}
+
+/// The [`Activity`] of the subjects with `codes` that have any, by code.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn activity<'a>(
+    db: &Database,
+    codes: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, Activity>> {
+    let json = ids_json(codes);
+    Ok(
+        sqlx::query_file!("src/data/queries/subjects/activity.sql", json)
+            .fetch_all(db.pool())
+            .await?
+            .into_iter()
+            .map(|row| {
+                (
+                    row.code,
+                    Activity {
+                        course_count: row.course_count,
+                        last_term_code: row.last_term_code,
+                    },
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The grade distributions of the subjects with `codes`, by code, from

@@ -91,11 +91,25 @@ const SELECT: &str = "SELECT grades.instructor_id AS id, \
 /// [`SELECT`]'s rows, to count.
 const COUNT: &str = "SELECT 1 FROM instructor_grades AS grades";
 
+/// `display_name`, `courses` and `last_term` read other tables, so a page
+/// sorted by them reads every instructor; with about 30,000 that's a few
+/// milliseconds, and the explore page caches the result by data version.
 const ORDER: &[(&str, &str)] = &[
     ("name", "grades.instructor_id"),
     ("gpa", "grades.gpa"),
     ("graded", "grades.graded"),
     AVERAGE_GRADED_ORDER,
+    ("display_name", "instructor.name"),
+    (
+        "courses",
+        "(SELECT COUNT(*) FROM mv_instructor_courses AS taught \
+         WHERE taught.instructor_id = grades.instructor_id)",
+    ),
+    (
+        "last_term",
+        "(SELECT totals.last_term_code FROM mv_instructor AS totals \
+         WHERE totals.instructor_id = grades.instructor_id)",
+    ),
 ];
 
 const FILTERS: &[FilterField] = &[
@@ -266,6 +280,43 @@ pub async fn list_among(
 async fn page(db: &Database, plan: Plan) -> Result<Page<Instructor>> {
     let page = plan.counting_from(COUNT).page::<Row>(db, SELECT).await?;
     Ok(page.map(Instructor::from))
+}
+
+/// How many courses an instructor taught and when they last taught.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+    /// How many courses they taught a section of.
+    pub course_count: i64,
+    /// The newest term they taught in, or `None` if they taught none.
+    pub last_term_code: Option<i64>,
+}
+
+/// The [`Activity`] of the instructors with `ids` that have any, by ID.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn activity<'a>(
+    db: &Database,
+    ids: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, Activity>> {
+    let json = ids_json(ids);
+    Ok(
+        sqlx::query_file!("src/data/queries/instructors/activity.sql", json)
+            .fetch_all(db.pool())
+            .await?
+            .into_iter()
+            .map(|row| {
+                (
+                    row.id,
+                    Activity {
+                        course_count: row.course_count,
+                        last_term_code: row.last_term_code,
+                    },
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The grade distributions of the instructors with `ids`, by ID, from
