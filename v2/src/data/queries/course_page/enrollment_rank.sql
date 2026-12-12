@@ -7,7 +7,8 @@ SELECT
   edition.key AS "edition_key!: String",
   edition.url AS "edition_url!: String",
   workbook.path AS "path!: String",
-  workbook.archive_commit AS "archive_commit!: String"
+  workbook.archive_commit AS "archive_commit!: String",
+  workbook.asset_url AS "asset_url?: String"
 FROM current_enrollment_rank AS enrollment
 INNER JOIN source_file AS workbook
   ON enrollment.source_file_id = workbook.source_file_id
