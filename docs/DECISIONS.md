@@ -455,6 +455,25 @@ a new entry, not an edit.
   take the same time as without it (fastest of 3 alternating runs, -25 to
   +36%, as calls the change can't affect vary), and a page deep in "the"'s
   description matches takes about 8 ms. #305.
+- **A half-typed word ranks as the word it starts; a word beats a number**
+  (2026-12-12). Two fixes to course search's ranking. #305.
+  - "calc" missed MATH 221 and 222, Calculus and Analytic Geometry 1 and 2,
+    from its top 5. The last word, as typed, is matched whole and as a
+    prefix, so rows with the word itself rank first. "calc" is mostly
+    Guide's abbreviation in short titles, in 13 rows, and BM25 scored those
+    rows' whole-word match about 2.5 times MATH 221's "calculus", so they
+    alone were close matches. A half-typed word is now matched only as a
+    prefix when a longer word that starts with it is in more rows, as
+    "calculus" is, unless it is a subject's first word, such as "comp",
+    "stat" or "psych", which students type whole. Of 55 short searches, 15
+    change top 5, each to the introductory courses students take: "bio"
+    leads with BIOLOGY 152 Introductory Biology, not veterinary courses,
+    and "span" with Spanish courses, not Nutrition in the Life Span.
+  - "econ 101" ranked BIOLOGY 101 Animal Biology above ECON courses: among
+    courses that match some words, those matching as many rank by students.
+    Among those, one with a word that's not a number now ranks first.
+    Weighting a number half a word instead lost "cop sci 300", whose number
+    names the course.
 
 - **Deep pages in one call with `skip`** (2026-12-08). Page tokens only go
   forward, so madgrades.com walked to page 1400 of the explore table with

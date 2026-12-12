@@ -562,7 +562,7 @@ fn relevance(
     let bm25 = COURSES.bm25();
     // FTS5 queries are the query's letters and numbers in FTS5's quotes;
     // single quotes are doubled anyway.
-    let (name, sql) = if every_word {
+    let (name, sql, lettered) = if every_word {
         let part = part.replace('\'', "''");
         let best = format!(
             "SELECT {bm25} AS score FROM {table} WHERE {table} MATCH '{part}' \
@@ -571,27 +571,55 @@ fn relevance(
         (
             "close_match",
             format!("({bm25} <= {CLOSE_MATCH} * ({best}))"),
+            None,
         )
     } else {
-        let counted: Vec<String> = matches
+        let each: Vec<(String, bool)> = matches
             .each_word()
             .iter()
-            .map(|word| {
+            .zip(&query.words)
+            .map(|(word, typed)| {
                 let word = word.replace('\'', "''");
-                format!(
+                let has_word = format!(
                     "({table}.rowid IN (SELECT rowid FROM {table} WHERE {table} MATCH '{word}'))"
-                )
+                );
+                (has_word, !is_number(typed))
             })
             .collect();
-        ("words_matched", format!("({})", counted.join(" + ")))
+        let counted: Vec<&str> = each.iter().map(|(has_word, _)| has_word.as_str()).collect();
+        // Among rows with as many words, one with a word that's not a number
+        // first: "econ 101" ranks ECON 301, which has the subject, above
+        // BIOLOGY 101, which has only the number.
+        let lettered: Vec<&str> = each
+            .iter()
+            .filter(|(_, letters)| *letters)
+            .map(|(has_word, _)| has_word.as_str())
+            .collect();
+        let lettered = if lettered.is_empty() {
+            "0".to_owned()
+        } else {
+            format!("({})", lettered.join(" OR "))
+        };
+        (
+            "words_matched",
+            format!("({})", counted.join(" + ")),
+            Some(("lettered", lettered)),
+        )
     };
-    let fields = vec![
+    let mut fields = vec![
         ("exact_title", exact_title(query, vocabulary)),
         (name, sql),
         ("recent_graded", RECENT_GRADED.to_owned()),
         ("relevance", COURSES.rank()),
     ];
-    let order = format!("exact_title desc, {name} desc, recent_graded desc, relevance");
+    let tiebreak = match lettered {
+        Some((lettered, sql)) => {
+            fields.push((lettered, sql));
+            format!(", {lettered} desc")
+        }
+        None => String::new(),
+    };
+    let order = format!("exact_title desc, {name} desc{tiebreak}, recent_graded desc, relevance");
     (fields, order)
 }
 
@@ -721,7 +749,27 @@ impl Vocabularies {
             .collect();
         // Building takes milliseconds for the largest vocabulary, too long
         // to hold a runtime worker.
-        let vocabulary = Arc::new(spawn_blocking(move || Vocabulary::new(words)).await??);
+        // A subject's first word, such as "comp" of COMP SCI, is a code
+        // students type whole. Search's own tests build a release with only
+        // its tables.
+        let has_subjects: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'subjects')",
+        )
+        .fetch_one(pool)
+        .await?;
+        let codes = if table == COURSES.table && has_subjects {
+            let subjects: Vec<String> = sqlx::query_scalar("SELECT abbreviation FROM subjects")
+                .fetch_all(pool)
+                .await?;
+            subjects
+                .iter()
+                .filter_map(|subject| query_words(subject).into_iter().next())
+                .collect()
+        } else {
+            HashSet::new()
+        };
+        let vocabulary = spawn_blocking(move || Vocabulary::new(words)).await??;
+        let vocabulary = Arc::new(vocabulary.with_codes(codes));
         self.lock().insert(table, Arc::clone(&vocabulary));
         Ok(vocabulary)
     }

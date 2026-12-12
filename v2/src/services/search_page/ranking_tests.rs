@@ -19,6 +19,8 @@ const CS_400: &str = "e449f054-a344-3556-b18a-5333e51ceb82";
 const CS_540: &str = "9c6bf9c7-02b9-3540-af32-ca0fce138f07";
 const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
 const MATH_222: &str = "ddd2b9ef-a078-3410-a9fc-57703c32e571";
+const MATH_340: &str = "d7d1cfd4-742a-30c0-997e-00a3ce4c6086";
+const HISTORY_101: &str = "cb3d7c76-77ff-3904-81cb-3c4a4e2aa8d4";
 
 /// SQL that moves `course`'s terms 25 years back, to Spring and Fall 1999.
 fn taught_in_1999(course: &str) -> String {
@@ -191,5 +193,41 @@ async fn counts_a_short_last_word_whole_as_its_tier_matches_it() {
     let (suggested, page) = ranked(&server, "programming calculus 2").await;
     for ids in [&suggested, &page] {
         expect_that!(place(ids, MATH_222), lt(place(ids, MATH_221)), "{ids:?}");
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn ranks_a_word_above_a_number_among_matches_of_as_many_words() {
+    // No course has both words of "history 221": HISTORY 101 has the word
+    // and MATH 221 only the number, so HISTORY 101 leads despite MATH 221's
+    // students, as "econ 101" ranks ECON courses above BIOLOGY 101.
+    let server = Server::start_with_sql(&format!(
+        "UPDATE mv_course_terms SET a_count = a_count + 5000
+         WHERE course_id = '{MATH_221}' AND term_code = 1252;"
+    ))
+    .await;
+    let (suggested, page) = ranked(&server, "history 221").await;
+    for ids in [&suggested, &page] {
+        expect_that!(place(ids, HISTORY_101), lt(place(ids, MATH_221)), "{ids:?}");
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn ranks_a_half_typed_word_as_the_longer_word_it_starts() {
+    // "calc" is in one short title, "calculus" in two: someone typing
+    // "calc" is typing "calculus", so MATH 221, with more students, leads
+    // the course abbreviated "calc", as it would for "calculus".
+    let server = Server::start_with_sql(&format!(
+        "UPDATE course_search SET titles = 'elem matrix calc linear algebra elementary and'
+         WHERE course_id = '{MATH_340}';
+         UPDATE mv_course_terms SET a_count = a_count + 5000
+         WHERE course_id = '{MATH_221}' AND term_code = 1252;"
+    ))
+    .await;
+    let (suggested, page) = ranked(&server, "calc").await;
+    for ids in [&suggested, &page] {
+        expect_that!(place(ids, MATH_221), lt(place(ids, MATH_340)), "{ids:?}");
     }
 }
