@@ -12,7 +12,8 @@ SELECT
   edition.key AS "edition_key!: String",
   edition.url AS "edition_url!: String",
   pdf.path AS "path!: String",
-  pdf.archive_commit AS "archive_commit!: String"
+  pdf.archive_commit AS "archive_commit!: String",
+  pdf.asset_url AS "asset_url?: String"
 FROM current_course_description AS description
 LEFT JOIN current_course_requisite AS requisite USING (course_id)
 INNER JOIN source_file AS pdf

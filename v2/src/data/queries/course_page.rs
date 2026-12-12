@@ -409,6 +409,7 @@ async fn enrollment_rank(db: &Database, course: &str) -> Result<Option<Enrollmen
             edition_url: row.edition_url,
             path: row.path,
             archive_commit: row.archive_commit,
+            asset_url: row.asset_url,
             page: None,
             column: None,
         }),
@@ -431,6 +432,7 @@ async fn designations(db: &Database, course: &str) -> Result<Option<Designations
         edition_url: first.edition_url.clone(),
         path: first.path.clone(),
         archive_commit: first.archive_commit.clone(),
+        asset_url: first.asset_url.clone(),
         page: first.page,
         column: first.column,
     });

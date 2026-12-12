@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- The labels on the course's Course Designation line in the newest Guide, in\n-- printed order, with the course's catalog listing and the PDF that prints\n-- them.\nSELECT\n  designation.category AS \"category!: String\",\n  designation.value AS \"value!: String\",\n  designation.section_specific AS \"section_specific!: i64\",\n  description.catalog_code AS \"catalog_code!: String\",\n  designation.source_page AS \"page?: i64\",\n  designation.source_column AS \"column?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_course_designation AS designation\nINNER JOIN current_course_description AS description\n  ON designation.course_id = description.course_id\nINNER JOIN source_file AS pdf ON designation.source_file_id = pdf.source_file_id\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE designation.course_id = ?1\nORDER BY designation.position\n",
+  "query": "-- The labels on the course's Course Designation line in the newest Guide, in\n-- printed order, with the course's catalog listing and the PDF that prints\n-- them.\nSELECT\n  designation.category AS \"category!: String\",\n  designation.value AS \"value!: String\",\n  designation.section_specific AS \"section_specific!: i64\",\n  description.catalog_code AS \"catalog_code!: String\",\n  designation.source_page AS \"page?: i64\",\n  designation.source_column AS \"column?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\",\n  pdf.asset_url AS \"asset_url?: String\"\nFROM current_course_designation AS designation\nINNER JOIN current_course_description AS description\n  ON designation.course_id = description.course_id\nINNER JOIN source_file AS pdf ON designation.source_file_id = pdf.source_file_id\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE designation.course_id = ?1\nORDER BY designation.position\n",
   "describe": {
     "columns": [
       {
@@ -123,6 +123,17 @@
             "name": "archive_commit"
           }
         }
+      },
+      {
+        "name": "asset_url?: String",
+        "ordinal": 11,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "asset_url"
+          }
+        }
       }
     ],
     "parameters": {
@@ -139,8 +150,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "4cc209a253fd11216a71427d10dcdd0d6e20ba3132d76cbf4b8bdb1d10758186"
+  "hash": "f56480e41336cc60d500ca152efe3f1d14ab25dde02286050b1687ad0819c25a"
 }
