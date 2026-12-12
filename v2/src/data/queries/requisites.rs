@@ -124,6 +124,29 @@ pub async fn get(db: &Database, course: &str) -> Result<Requisites> {
     })))
 }
 
+/// The newest Guide edition that printed any course's requisites, with no
+/// page, or `None` without requisites.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn edition(db: &Database) -> Result<Option<CatalogSource>> {
+    let row = sqlx::query_file!("src/data/queries/requisites/edition.sql")
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(row.map(|row| {
+        CatalogSource::from(SourceRow {
+            edition_id: row.edition_id,
+            edition_key: row.edition_key,
+            edition_url: row.edition_url,
+            path: row.path,
+            archive_commit: row.archive_commit,
+            page: None,
+            column: None,
+        })
+    }))
+}
+
 /// Adds the listings `node` and its descendants name, in order, each once:
 /// the `code` of a `course` node and the `targets` of a `placement` one.
 pub(super) fn tree_listings(node: &Value, listings: &mut Vec<String>) {

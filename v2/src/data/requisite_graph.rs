@@ -91,6 +91,8 @@ pub(super) struct CourseFacts {
     /// Whether every way to meet its requisites needs graduate or
     /// professional standing.
     pub(super) graduate_only: bool,
+    /// Its course number, such as `300`, if known.
+    pub(super) number: Option<String>,
     /// The codes of the subjects it's listed under.
     pub(super) subjects: Vec<String>,
 }
@@ -103,6 +105,9 @@ struct Node {
     names_course: bool,
     graduate_only: bool,
     recent: bool,
+    /// Its course number as a number, for ordering ties; `u32::MAX` when
+    /// unknown.
+    number: u32,
     subjects: Vec<String>,
     reach: Reach,
 }
@@ -156,6 +161,7 @@ impl RequisiteGraph {
                     newest_term: course.newest_term,
                     names_course: course.names_course,
                     graduate_only,
+                    number: course.number,
                     subjects,
                 })
             })
@@ -189,6 +195,11 @@ impl RequisiteGraph {
                 later: Vec::new(),
                 names_course: course.names_course,
                 graduate_only: course.graduate_only,
+                number: course
+                    .number
+                    .as_deref()
+                    .and_then(|number| number.parse().ok())
+                    .unwrap_or(u32::MAX),
                 subjects: course.subjects,
                 reach: Reach::default(),
             });
@@ -285,9 +296,12 @@ impl RequisiteGraph {
             .map(|&position| &self.nodes[position])
             .filter(|node| node.recent && !node.graduate_only && node.reach.later > 0)
             .collect();
+        // Ties, which read as no difference, go by course number, so no
+        // order among them looks like a ranking.
         candidates.sort_by(|a, b| {
             (b.reach.later, b.reach.direct)
                 .cmp(&(a.reach.later, a.reach.direct))
+                .then_with(|| a.number.cmp(&b.number))
                 .then_with(|| a.id.cmp(&b.id))
         });
         let shown = |names_course: bool| -> Vec<StartingCourse> {
@@ -361,6 +375,7 @@ mod tests {
             newest_term: Some(term),
             names_course,
             graduate_only: false,
+            number: None,
             subjects: subjects.iter().map(|&s| s.to_owned()).collect(),
         }
     }
@@ -390,6 +405,60 @@ mod tests {
             ],
             Some(1272),
         )
+    }
+
+    #[gtest]
+    fn gives_each_option_of_a_one_of_full_credit() {
+        // `next` needs one of `a` or `b`: each counts it as later, as madgrades.com
+        // explains under "Show how this is counted" (docs/DECISIONS.md).
+        let graph = RequisiteGraph::build(
+            &[
+                edge("next", "a", LinkKind::OneOf),
+                edge("next", "b", LinkKind::OneOf),
+            ],
+            vec![
+                course("a", 1272, false, &["1"]),
+                course("b", 1272, false, &["1"]),
+                course("next", 1272, true, &["1"]),
+            ],
+            Some(1272),
+        );
+        let later: Vec<usize> = graph
+            .where_to_start("1")
+            .starting
+            .iter()
+            .map(|s| s.reach.later)
+            .collect();
+        expect_that!(later, elements_are![eq(&1), eq(&1)]);
+    }
+
+    #[gtest]
+    fn orders_ties_by_course_number() {
+        let numbered = |id: &str, number: &str| CourseFacts {
+            number: Some(number.to_owned()),
+            ..course(id, 1272, false, &["1"])
+        };
+        let graph = RequisiteGraph::build(
+            &[
+                edge("next", "z", LinkKind::Required),
+                edge("next", "a", LinkKind::Required),
+                edge("next", "m", LinkKind::Required),
+            ],
+            vec![
+                numbered("z", "101"),
+                numbered("a", "320"),
+                numbered("m", "99"),
+                course("next", 1272, true, &["1"]),
+            ],
+            Some(1272),
+        );
+        let order: Vec<String> = graph
+            .where_to_start("1")
+            .starting
+            .into_iter()
+            .map(|s| s.course_id)
+            .collect();
+        expect_that!(order, elements_are![eq("m"), eq("z"), eq("a")]);
     }
 
     #[gtest]

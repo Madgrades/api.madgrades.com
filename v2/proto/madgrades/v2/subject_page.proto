@@ -8,6 +8,7 @@ import "google/api/resource.proto";
 import "madgrades/v2/course.proto";
 import "madgrades/v2/course_page.proto";
 import "madgrades/v2/grades.proto";
+import "madgrades/v2/requisites.proto";
 import "madgrades/v2/subject.proto";
 import "madgrades/v2/term.proto";
 
@@ -123,6 +124,11 @@ message ShowSubjectPageResponse {
   // courses whose requisites name a course and that lead to other courses,
   // the ones that lead to the most first.
   repeated StartingCourse next_steps = 21;
+
+  // When the request sets `include_starting_courses`, the Guide edition the
+  // requisites behind `starting_courses` and `next_steps` come from, with
+  // no page. Unset without requisites.
+  CatalogSource starting_courses_source = 22;
 }
 
 // A course on the subject page's "Where to start", with how much it leads
