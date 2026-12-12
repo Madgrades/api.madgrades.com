@@ -309,10 +309,50 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
         page.filters.read(db),
         compared(db, page.compare_course.as_ref())
     )?;
-    if page.query.is_empty() {
-        return Box::pin(show_unfiltered(db, page, picked, compared)).await;
+    let mut response = if page.query.is_empty() {
+        Box::pin(show_unfiltered(db, page, picked, compared)).await?
+    } else {
+        Box::pin(show_query(db, page, picked, compared)).await?
+    };
+    if let Some(term_code) = page.when.term_code {
+        with_term_graded(db, &mut response, term_code).await?;
     }
-    Box::pin(show_query(db, page, picked, compared)).await
+    Ok(response)
+}
+
+/// Sets each course card's `term_graded`: its A to F grades in `term_code`,
+/// read for the whole page in one statement.
+async fn with_term_graded(
+    db: &Database,
+    response: &mut ShowSearchPageResponse,
+    term_code: i64,
+) -> Result<(), Status> {
+    let cards = || {
+        response
+            .courses
+            .iter()
+            .chain(&response.exact_matches)
+            .chain(&response.compare_course)
+    };
+    let ids: Vec<String> = cards()
+        .filter_map(|card| card.course.strip_prefix("courses/").map(str::to_owned))
+        .collect();
+    let graded = courses::term_graded(db, ids.iter().map(String::as_str), term_code).await?;
+    for card in response
+        .courses
+        .iter_mut()
+        .chain(&mut response.exact_matches)
+        .chain(&mut response.compare_course)
+    {
+        let count = card
+            .course
+            .strip_prefix("courses/")
+            .and_then(|id| graded.get(id))
+            .copied()
+            .unwrap_or_default();
+        card.term_graded = Some(int32("term_graded", count)?);
+    }
+    Ok(())
 }
 
 async fn show_unfiltered(
@@ -324,7 +364,13 @@ async fn show_unfiltered(
     let list = ListRequest::built(page.offset, COURSES_PER_PAGE, page.order_by())?
         .any_of("subjects", &picked.subject_names)
         .any_of("instructors", &picked.instructor_names());
-    let found = courses::list_when(db, &list, page.when).await?;
+    // A term's courses without a sort come largest in that term first.
+    let found = match (page.sort, page.when.term_code) {
+        (SearchPageSort::Unspecified, Some(term_code)) => {
+            courses::list_when_by_term_graded(db, &list, page.when, term_code).await?
+        }
+        _ => courses::list_when(db, &list, page.when).await?,
+    };
     let total = found.total_size.unwrap_or_default();
     build_response(
         db,
@@ -689,6 +735,7 @@ fn card(
         recent_graded_per_year: summary.recent_graded_per_year,
         matched_instructor,
         exact_match: false,
+        term_graded: None,
     })
 }
 

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- The course's rank on DAPIR's list of the 100 largest courses for the\n-- newest academic year DAPIR has ranked, with the workbook it comes from.\nSELECT\n  enrollment.rank AS \"rank!: i64\",\n  enrollment.students AS \"students!: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  workbook.path AS \"path!: String\",\n  workbook.archive_commit AS \"archive_commit!: String\"\nFROM current_enrollment_rank AS enrollment\nINNER JOIN source_file AS workbook\n  ON enrollment.source_file_id = workbook.source_file_id\nINNER JOIN source_edition AS edition ON workbook.seq = edition.seq\nWHERE\n  enrollment.entity_kind = 'course'\n  AND enrollment.entity_id = ?1\n  AND enrollment.period_id = (\n    SELECT ranked.period_id\n    FROM current_enrollment_rank AS ranked\n    INNER JOIN period ON ranked.period_id = period.period_id\n    WHERE period.kind = 'academic_year'\n    ORDER BY period.starts_on DESC\n    LIMIT 1\n  )\n",
+  "query": "-- The course's rank on DAPIR's list of the 100 largest courses for the\n-- newest academic year DAPIR has ranked, with the workbook it comes from.\nSELECT\n  enrollment.rank AS \"rank!: i64\",\n  enrollment.students AS \"students!: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  workbook.path AS \"path!: String\",\n  workbook.archive_commit AS \"archive_commit!: String\",\n  workbook.asset_url AS \"asset_url?: String\"\nFROM current_enrollment_rank AS enrollment\nINNER JOIN source_file AS workbook\n  ON enrollment.source_file_id = workbook.source_file_id\nINNER JOIN source_edition AS edition ON workbook.seq = edition.seq\nWHERE\n  enrollment.entity_kind = 'course'\n  AND enrollment.entity_id = ?1\n  AND enrollment.period_id = (\n    SELECT ranked.period_id\n    FROM current_enrollment_rank AS ranked\n    INNER JOIN period ON ranked.period_id = period.period_id\n    WHERE period.kind = 'academic_year'\n    ORDER BY period.starts_on DESC\n    LIMIT 1\n  )\n",
   "describe": {
     "columns": [
       {
@@ -79,6 +79,17 @@
             "name": "archive_commit"
           }
         }
+      },
+      {
+        "name": "asset_url?: String",
+        "ordinal": 7,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "asset_url"
+          }
+        }
       }
     ],
     "parameters": {
@@ -91,8 +102,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "cb9e117e49d4f376eacea9efa10ef0c9bb9ab976c4a247e699ef7c90311c757c"
+  "hash": "8d1cd1814e13136b6ecb03bd5e12b7ef128fa0fae8a90f2cd5b25154ae57cae6"
 }

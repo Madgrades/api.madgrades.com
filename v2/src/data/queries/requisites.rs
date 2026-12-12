@@ -118,6 +118,7 @@ pub async fn get(db: &Database, course: &str) -> Result<Requisites> {
             edition_url: row.edition_url,
             path: row.path,
             archive_commit: row.archive_commit,
+            asset_url: row.asset_url,
             page: row.page,
             column: row.column,
         }),
@@ -141,6 +142,7 @@ pub async fn edition(db: &Database) -> Result<Option<CatalogSource>> {
             edition_url: row.edition_url,
             path: row.path,
             archive_commit: row.archive_commit,
+            asset_url: row.asset_url,
             page: None,
             column: None,
         })

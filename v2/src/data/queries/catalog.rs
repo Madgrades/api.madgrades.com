@@ -6,7 +6,9 @@ use std::collections::HashMap;
 
 use crate::data::{Database, Result};
 
-/// Where Madgrades keeps its copies of the Guide's PDFs, by commit and path.
+/// Where Madgrades keeps its copies of files small enough for git, such as
+/// DAPIR's workbooks, by commit and path. The Guide's PDFs are too big for git
+/// and are kept as release assets instead (`source_file.asset_url`).
 const ARCHIVE: &str = "https://github.com/Madgrades/madgrades-pdf-archive/blob";
 
 /// Where an edition of a source printed something: the Guide's catalogs, or
@@ -19,7 +21,8 @@ pub struct CatalogSource {
     pub academic_year: String,
     /// The file where its publisher published it, such as the Guide's PDF.
     pub url: String,
-    /// Madgrades' archived copy of the file.
+    /// Madgrades' archived copy of the file: its release asset, such as a
+    /// Guide PDF's, or else the file in git at the archive's commit.
     pub archive_url: String,
     /// The page, from 1, if known.
     pub page: Option<i64>,
@@ -35,6 +38,8 @@ pub(super) struct SourceRow {
     pub edition_url: String,
     pub path: String,
     pub archive_commit: String,
+    /// The file's release asset, if it's kept as one rather than in git.
+    pub asset_url: Option<String>,
     pub page: Option<i64>,
     pub column: Option<i64>,
 }
@@ -57,7 +62,9 @@ impl From<SourceRow> for CatalogSource {
                 .to_owned(),
             edition: row.edition_id,
             url,
-            archive_url: format!("{ARCHIVE}/{}/{}", row.archive_commit, row.path),
+            archive_url: row
+                .asset_url
+                .unwrap_or_else(|| format!("{ARCHIVE}/{}/{}", row.archive_commit, row.path)),
             page: row.page,
             column: row.column,
         }
@@ -137,23 +144,44 @@ mod tests {
         );
     }
 
+    const COURSES_ASSET: &str = "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/1e291db01da04bd7acd3366d1d71d2b03ea67ad45e1cf4d101f85513638e2b5c.pdf";
+
     #[gtest]
-    fn links_a_source_to_its_pdf_and_archived_copy() {
+    fn links_a_guide_pdf_to_its_release_asset() {
+        // The Guide's PDFs are too big for git: the archive keeps each as a
+        // release asset, so a blob URL at the commit would be a 404.
         let source = CatalogSource::from(SourceRow {
             edition_id: "guide-catalog:ay:2026-27:2".to_owned(),
             edition_key: "ay:2026-27".to_owned(),
             edition_url: "https://guide.wisc.edu/pdf/".to_owned(),
             path: "catalog/2026-27-spring/courses.pdf".to_owned(),
             archive_commit: "3390783".to_owned(),
+            asset_url: Some(COURSES_ASSET.to_owned()),
             page: Some(820),
             column: Some(1),
         });
         expect_that!(source.academic_year, eq("2026-27"));
         expect_that!(source.url, eq("https://guide.wisc.edu/pdf/courses.pdf"));
+        expect_that!(source.archive_url, eq(COURSES_ASSET));
+        expect_that!(source.page, some(eq(820)));
+    }
+
+    #[gtest]
+    fn links_a_file_kept_in_git_to_its_blob() {
+        let source = CatalogSource::from(SourceRow {
+            edition_id: "dapir-top-100:ay:2025-26:1".to_owned(),
+            edition_key: "ay:2025-26".to_owned(),
+            edition_url: "https://uwmadison.box.com/s/example".to_owned(),
+            path: "dapir/top-100/2025-26/2025-26_100_Largest_Courses.xlsx".to_owned(),
+            archive_commit: "3390783".to_owned(),
+            asset_url: None,
+            page: None,
+            column: None,
+        });
         expect_that!(
             source.archive_url,
             eq(
-                "https://github.com/Madgrades/madgrades-pdf-archive/blob/3390783/catalog/2026-27-spring/courses.pdf"
+                "https://github.com/Madgrades/madgrades-pdf-archive/blob/3390783/dapir/top-100/2025-26/2025-26_100_Largest_Courses.xlsx"
             )
         );
     }

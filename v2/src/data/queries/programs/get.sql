@@ -16,7 +16,8 @@ SELECT
   edition.key AS "edition_key!: String",
   edition.url AS "edition_url!: String",
   pdf.path AS "path!: String",
-  pdf.archive_commit AS "archive_commit!: String"
+  pdf.archive_commit AS "archive_commit!: String",
+  pdf.asset_url AS "asset_url?: String"
 FROM current_program AS program
 INNER JOIN source_file AS pdf USING (source_file_id)
 INNER JOIN source_edition AS edition ON pdf.seq = edition.seq

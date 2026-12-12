@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- A program's requirement items' alternatives, in order, with where each was\n-- printed.\nSELECT\n  item.group_number AS \"group_number!: i64\",\n  item.item_number AS \"item_number!: i64\",\n  item.courses AS \"courses!: String\",\n  item.title AS \"title?: String\",\n  item.credits_min AS \"credits_min?: i64\",\n  item.credits_max AS \"credits_max?: i64\",\n  item.source_page AS \"page?: i64\",\n  item.source_column AS \"column?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_program_requirement_item AS item\nINNER JOIN source_file AS pdf USING (source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE item.program_key = ?1\nORDER BY item.group_number, item.item_number, item.alternative\n",
+  "query": "-- A program's requirement items' alternatives, in order, with where each was\n-- printed.\nSELECT\n  item.group_number AS \"group_number!: i64\",\n  item.item_number AS \"item_number!: i64\",\n  item.courses AS \"courses!: String\",\n  item.title AS \"title?: String\",\n  item.credits_min AS \"credits_min?: i64\",\n  item.credits_max AS \"credits_max?: i64\",\n  item.source_page AS \"page?: i64\",\n  item.source_column AS \"column?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\",\n  pdf.asset_url AS \"asset_url?: String\"\nFROM current_program_requirement_item AS item\nINNER JOIN source_file AS pdf USING (source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE item.program_key = ?1\nORDER BY item.group_number, item.item_number, item.alternative\n",
   "describe": {
     "columns": [
       {
@@ -145,6 +145,17 @@
             "name": "archive_commit"
           }
         }
+      },
+      {
+        "name": "asset_url?: String",
+        "ordinal": 13,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "asset_url"
+          }
+        }
       }
     ],
     "parameters": {
@@ -163,8 +174,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "a2a8535a30bdd7c8e1de095a0006722954b719241a0fab1d51029178ae91040a"
+  "hash": "a291a6d18b052f23a15d9ab05c44c2b40087a9cfce203dfb327fac51ab793721"
 }
