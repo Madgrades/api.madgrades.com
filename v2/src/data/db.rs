@@ -420,6 +420,10 @@ pub enum OpenError {
 }
 
 /// One release of course-db's database, opened read-only.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a flag per table older releases lack"
+)]
 pub struct Database {
     path: PathBuf,
     version: String,
@@ -431,6 +435,7 @@ pub struct Database {
     has_term_sources: bool,
     has_section_sources: bool,
     has_requisite_links: bool,
+    has_description_search: bool,
     /// The requisite links, read the first time a page asks for them.
     requisite_graph: OnceCell<RequisiteGraph>,
     /// Where the raw CSVs' rows start, read the first time a page asks.
@@ -512,6 +517,7 @@ impl Database {
             has_term_sources,
             has_section_sources,
             has_requisite_links,
+            has_description_search: checked.has_description_search,
             ..Self::with_pool(path.clone(), version, pool)
         };
         // Search reads the vocabularies and how to join its matches on every
@@ -541,6 +547,7 @@ impl Database {
             has_term_sources: false,
             has_section_sources: false,
             has_requisite_links: false,
+            has_description_search: false,
             requisite_graph: OnceCell::new(),
             raw_csv_rows: OnceCell::new(),
         }
@@ -606,6 +613,12 @@ impl Database {
         self.has_requisite_links
     }
 
+    /// Whether the release indexes course descriptions (`course_description_search`).
+    #[must_use]
+    pub fn has_description_search(&self) -> bool {
+        self.has_description_search
+    }
+
     /// The release's requisite links as a graph, read once, the first time
     /// it's asked for; empty for a release without them.
     pub async fn requisite_graph(&self) -> Result<&RequisiteGraph, super::Error> {
@@ -638,6 +651,10 @@ impl fmt::Debug for Database {
 }
 
 /// What [`check`] found in a file.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a flag per table older releases lack"
+)]
 struct Checked {
     /// Whether `mv_course_terms` includes the optional provenance columns.
     has_term_sources: bool,
@@ -645,6 +662,8 @@ struct Checked {
     has_section_sources: bool,
     /// Whether it has course-db's requisite links.
     has_requisite_links: bool,
+    /// Whether it indexes course descriptions for search.
+    has_description_search: bool,
     /// How many grade reports small enough to be redacted have counts.
     small_reports: i64,
 }
@@ -702,8 +721,9 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
     let has_section_sources = SECTION_PROVENANCE_COLUMNS
         .iter()
         .all(|column| section_columns.contains(*column));
-    let has_requisite_links: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'current_course_requisite_edge')",
+    let (has_requisite_links, has_description_search): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'current_course_requisite_edge'), \
+         EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'course_description_search')",
     )
     .fetch_one(&mut connection)
     .await?;
@@ -714,6 +734,7 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
         has_term_sources,
         has_section_sources,
         has_requisite_links,
+        has_description_search,
         small_reports,
     })
 }

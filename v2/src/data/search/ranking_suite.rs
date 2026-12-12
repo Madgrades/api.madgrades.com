@@ -102,4 +102,16 @@ async fn ranks_courses_taught_lately_first() {
         named.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(),
         ["Using Computers"]
     );
+
+    // A release that indexes descriptions finds a course by what it
+    // teaches, after the courses titled with the words.
+    if db.has_description_search() {
+        let found = top(&db, "machine learning", 30).await;
+        let place = |number: &str| found.iter().position(|c| c.number == number);
+        let (titled, described) = (place("760"), place("540"));
+        assert!(
+            described.is_some() && titled < described,
+            "\"machine learning\": 760 at {titled:?}, 540 at {described:?}"
+        );
+    }
 }

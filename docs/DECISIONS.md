@@ -408,6 +408,29 @@ a new entry, not an edit.
   "operations management" to O T M 750, last graded in 2005, and the site's
   examples whose top course changed are repinned. course-db's `Search`
   still ranks by BM25; the parity tests compare what each finds. #305.
+- **Course descriptions are a search tier of their own** (2026-12-12). A
+  search for what a course teaches found nothing when its title words
+  differ ("machine learning" missed COMP SCI 540 Introduction to
+  Artificial Intelligence). course-db indexes each course's current Guide
+  description in `course_description_search`, an FTS5 table numbered as
+  `course_search`, about 4.6 MB on disk, mapped and shared like the rest
+  of the release, so it costs no memory per connection and nothing when a
+  release opens. Building the same index in the server instead would take
+  about 0.4 s and 4 MB per connection, or a shared in-memory database kept
+  alive across the pool. A separate table, rather than a low-weighted
+  column of `course_search`, keeps every description match below every
+  match of a course's number, subjects and titles on all the words,
+  however long the description, and leaves `course_search` as older
+  servers read it. The description tier precedes the tiers that match
+  some words: for "neural networks", Matrix Methods in Machine Learning
+  (its description has both words) is a better match than Introduction to
+  Computer Networks (its title has one). A query with a number skips it,
+  since descriptions use numbers to name requisites, so "comp sci 300"
+  would rank courses that require COMP SCI 300. On the 2026-12-12 release
+  with the table added, the budget's searches moved by the same 15 to 30%
+  as calls the change can't affect (SearchSubjects, searches without
+  words), so the tier adds no time that stands out from the machine's
+  noise; the typo suite's results are unchanged. #305.
 
 - **Deep pages in one call with `skip`** (2026-12-08). Page tokens only go
   forward, so madgrades.com walked to page 1400 of the explore table with

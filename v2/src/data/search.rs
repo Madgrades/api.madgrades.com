@@ -431,19 +431,20 @@ where
     }
     let matches = Match::new(&request.query, &vocabulary);
     let every_count = matches.every_count();
+    let described = by_rowid && db.has_description_search();
+    let (parts, every) = parts(&request.query, &matches, described);
     // A part's plan: its matches, filtered, sorted as asked or else by
     // relevance, which compares each match with the part's best.
-    let part_plan = |(i, part): (usize, String)| -> Result<Plan> {
+    let part_plan = |part: Part| -> Result<Plan> {
         let mut plan = if request.list.is_ordered() {
             Plan::new(&request.list, order, filters, "", id)?
         } else {
-            let (fields, order_by) = relevance(
-                &request.query,
-                &vocabulary,
-                &matches,
-                &part,
-                i < every_count,
-            );
+            let (fields, order_by) = match &part {
+                Part::Words { query, every_word } => {
+                    relevance(&request.query, &vocabulary, &matches, query, *every_word)
+                }
+                Part::Description => description::relevance(every.as_deref().unwrap_or_default()),
+            };
             let fields: Vec<(&str, &str)> = fields.iter().map(|(n, s)| (*n, s.as_str())).collect();
             Plan::new(&request.list, &fields, filters, &order_by, id)?
         };
@@ -471,7 +472,7 @@ where
                 Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
             ),
         };
-        Ok(plan.in_one_query().and("course_search MATCH ?", part))
+        Ok(matching(plan.in_one_query(), part, every.as_deref()))
     };
     // The results are the parts' in order: courses that match every word
     // first, then every word with typos, then some words, then some with
@@ -486,12 +487,7 @@ where
     // then the rows of the later parts the page reaches, which the counts
     // say where to start.
     let paging = request.list.paging();
-    let plans: Vec<Plan> = matches
-        .parts()
-        .into_iter()
-        .enumerate()
-        .map(part_plan)
-        .collect::<Result<_>>()?;
+    let plans: Vec<Plan> = parts.into_iter().map(part_plan).collect::<Result<_>>()?;
     // The page's rows and one more, to tell whether there's a next page.
     let wanted = paging.limit + 1;
     let first = plans
@@ -524,6 +520,55 @@ where
         has_all_words_match,
         all_words_indexed,
     })
+}
+
+/// `plan` for `part`'s matches, leaving out those of the description tier
+/// when it's a tier after it, whose FTS5 query for every word is `every`.
+fn matching(plan: Plan, part: Part, every: Option<&str>) -> Plan {
+    match (part, every) {
+        (Part::Words { query, every_word }, every) => {
+            let plan = plan.and("course_search MATCH ?", query);
+            match every {
+                Some(every) if !every_word => {
+                    plan.and(description::NOT_DESCRIBED, every.to_owned())
+                }
+                _ => plan,
+            }
+        }
+        (Part::Description, every) => {
+            let every = every.unwrap_or_default().to_owned();
+            plan.and(description::DESCRIBED, every.clone())
+                .and(description::NOT_MATCHED, every)
+        }
+    }
+}
+
+/// A course search's parts, in the order their matches rank: `matches`'
+/// tiers, with the description tier after those that match every word if
+/// the release is `described` and `query` has no number, and then the FTS5
+/// query for every word that tier matches, with typos if the query has any.
+/// A number in a description names another course, as a requisite, so a
+/// query with a number, such as "comp sci 300", is about the course it
+/// names, not the ones that mention it.
+fn parts(query: &Query, matches: &Match, described: bool) -> (Vec<Part>, Option<String>) {
+    let every_count = matches.every_count();
+    let mut parts: Vec<Part> = matches
+        .parts()
+        .into_iter()
+        .enumerate()
+        .map(|(i, query)| Part::Words {
+            query,
+            every_word: i < every_count,
+        })
+        .collect();
+    let has_number = query.words.iter().any(|word| is_number(word));
+    let every = (described && !has_number)
+        .then(|| matches.tiers(false).last().map(|every| (*every).to_owned()))
+        .flatten();
+    if every.is_some() {
+        parts.insert(every_count, Part::Description);
+    }
+    (parts, every)
 }
 
 /// The order of a course search's matches within a tier, best first, as an
@@ -581,16 +626,29 @@ fn relevance(
     let fields = vec![
         ("exact_title", exact_title(query, vocabulary)),
         (name, sql),
-        (
-            "recent_graded",
-            "(SELECT recent.graded FROM temp.course_recent_graded AS recent \
-             WHERE recent.course_id = course.course_id)"
-                .to_owned(),
-        ),
+        ("recent_graded", RECENT_GRADED.to_owned()),
         ("relevance", COURSES.rank()),
     ];
     let order = format!("exact_title desc, {name} desc, recent_graded desc, relevance");
     (fields, order)
+}
+
+/// A course's A to F grades in the last
+/// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS), NULL if
+/// it wasn't taught in them ([`prepare`]), for a query that joins the course
+/// as `course`.
+const RECENT_GRADED: &str = "(SELECT recent.graded FROM temp.course_recent_graded AS recent \
+     WHERE recent.course_id = course.course_id)";
+
+/// A part of a course search's results, each course in one.
+enum Part {
+    /// The courses whose number, subjects and titles match `query`, an FTS5
+    /// query for a tier's words ([`Match::parts`]), which matches
+    /// `every_word` or some.
+    Words { query: String, every_word: bool },
+    /// The courses whose description matches every word and whose number,
+    /// subjects and titles don't ([`description`]).
+    Description,
 }
 
 /// SQL that is 1 when a course's title, the full title if it has one, is
@@ -889,6 +947,7 @@ fn class(c: char) -> Option<Class> {
     }
 }
 
+mod description;
 #[cfg(test)]
 mod ranking_suite;
 #[cfg(test)]
