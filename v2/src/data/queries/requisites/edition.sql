@@ -7,7 +7,7 @@ SELECT
   pdf.path AS "path!: String",
   pdf.archive_commit AS "archive_commit!: String"
 FROM current_course_requisite AS requisite
-INNER JOIN source_file AS pdf ON pdf.source_file_id = requisite.source_file_id
+INNER JOIN source_file AS pdf ON requisite.source_file_id = pdf.source_file_id
 INNER JOIN source_edition AS edition ON pdf.seq = edition.seq
 ORDER BY edition.seq DESC
 LIMIT 1
