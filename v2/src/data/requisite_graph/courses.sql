@@ -1,6 +1,6 @@
 -- Each course with a requisite link either way: the newest term it was
--- offered in, whether its requisites' tree names any course, its tree, and
--- the subjects it's listed under.
+-- offered in, whether its requisites' tree names any course, its tree, its
+-- number and the subjects it's listed under.
 WITH linked AS (
   SELECT edge.course_id
   FROM current_course_requisite_edge AS edge
@@ -30,6 +30,11 @@ SELECT
     FROM current_course_requisite AS requisite
     WHERE requisite.course_id = linked.course_id
   ) AS "tree?: String",
+  (
+    SELECT course.course_number
+    FROM courses AS course
+    WHERE course.course_id = linked.course_id
+  ) AS "number?: String",
   (
     SELECT JSON_GROUP_ARRAY(listing.subject_code)
     FROM course_listings AS listing
