@@ -1,9 +1,8 @@
 //! How `Suggest` and `ShowSearchPage` order a tier's courses: an exact
 //! title first, then those that match the words best, then courses taught
 //! in the last 3 academic years, most students a year first, then older
-//! ones. The fixture's courses were all
-//! taught in its last two terms, so each test moves some to 1999 or adds
-//! students to a term.
+//! ones. The fixture's courses were all taught in its last two terms, so
+//! each test moves some to 1999 or adds students to a term.
 
 use googletest::prelude::*;
 
