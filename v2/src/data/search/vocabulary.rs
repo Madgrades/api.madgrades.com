@@ -9,7 +9,7 @@
 //! then a few microseconds, where `fst`'s own took about half a millisecond
 //! for an eight-letter word at two typos, on every search.
 
-use std::sync::LazyLock;
+use std::{collections::HashSet, sync::LazyLock};
 
 use fst::{Automaton, IntoStreamer as _, Map, Streamer as _};
 use levenshtein_automata::{DFA, Distance, LevenshteinAutomatonBuilder, SINK_STATE};
@@ -72,8 +72,12 @@ pub struct Near {
     pub rows: u64,
 }
 
-/// A search table's words, with how many rows have each.
-pub struct Vocabulary(Map<Vec<u8>>);
+/// A search table's words, with how many rows have each, and the words
+/// that are codes, such as subjects' first words, searched as typed.
+pub struct Vocabulary {
+    words: Map<Vec<u8>>,
+    codes: HashSet<String>,
+}
 
 impl Vocabulary {
     /// The vocabulary of `words`, each with how many rows have it, in any
@@ -86,22 +90,53 @@ impl Vocabulary {
     pub fn new(mut words: Vec<(String, u64)>) -> Result<Self, fst::Error> {
         words.sort_by(|a, b| a.0.cmp(&b.0));
         words.dedup_by(|a, b| a.0 == b.0);
-        Ok(Self(Map::from_iter(words)?))
+        Ok(Self {
+            words: Map::from_iter(words)?,
+            codes: HashSet::new(),
+        })
     }
 
     /// Whether an indexed word is `word` or, if `prefix`, a word some row
     /// has starts with it. A misspelling is often the start of a word only
     /// one long text has, so only counted words make a prefix a word.
     pub fn has(&self, word: &str, prefix: bool) -> bool {
-        if self.0.contains_key(word) || !prefix {
-            return self.0.contains_key(word);
+        if self.words.contains_key(word) || !prefix {
+            return self.words.contains_key(word);
         }
-        let mut stream = self.0.range().ge(word).into_stream();
+        let mut stream = self.words.range().ge(word).into_stream();
         while let Some((found, rows)) = stream.next() {
             if !found.starts_with(word.as_bytes()) {
                 return false;
             }
             if rows > 0 {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// The vocabulary with `codes`, words that are codes, such as "comp" of
+    /// COMP SCI, which someone types as they are rather than as the start
+    /// of a longer word.
+    #[must_use]
+    pub fn with_codes(self, codes: HashSet<String>) -> Self {
+        Self { codes, ..self }
+    }
+
+    /// Whether `word`, half-typed, is more likely the start of a longer word
+    /// than the word itself: it's no code, and a longer word that starts
+    /// with it is in more rows, as "calculus" is than "calc".
+    pub fn completes_to_more(&self, word: &str) -> bool {
+        if self.codes.contains(word) {
+            return false;
+        }
+        let own = self.words.get(word).unwrap_or(0);
+        let mut stream = self.words.range().gt(word).into_stream();
+        while let Some((found, rows)) = stream.next() {
+            if !found.starts_with(word.as_bytes()) {
+                return false;
+            }
+            if rows > own {
                 return true;
             }
         }
@@ -118,7 +153,7 @@ impl Vocabulary {
         let letters = word.chars().count();
         // A word no row counts, as only a description has, is spelled as
         // meant: its typo matches would be other words.
-        let uncounted = self.0.get(word) == Some(0);
+        let uncounted = self.words.get(word) == Some(0);
         if uncounted || letters < MIN_TYPO_LETTERS || word.chars().all(char::is_numeric) {
             return Vec::new();
         }
@@ -127,7 +162,7 @@ impl Vocabulary {
         // allows 2 and the exact distance decides.
         let automaton = Within(AUTOMATA.build_dfa(word));
         let mut found = Vec::new();
-        let mut stream = self.0.search(automaton).into_stream();
+        let mut stream = self.words.search(automaton).into_stream();
         while let Some((candidate, rows)) = stream.next() {
             let Ok(candidate) = std::str::from_utf8(candidate) else {
                 continue;
@@ -242,6 +277,23 @@ mod tests {
         let v = vocabulary(&[("1000", 1), ("100", 1), ("ces", 1), ("cs", 1)]);
         expect_that!(near(&v, "1001"), is_empty());
         expect_that!(near(&v, "ecs"), is_empty());
+    }
+
+    #[gtest]
+    fn tells_whether_a_half_typed_word_more_likely_starts_a_longer_one() {
+        let v = vocabulary(&[
+            ("calc", 1),
+            ("calculus", 3),
+            ("comp", 1),
+            ("computer", 3),
+            ("art", 5),
+            ("arts", 2),
+        ]);
+        expect_true!(v.completes_to_more("calc"));
+        expect_false!(v.completes_to_more("art"));
+        expect_false!(v.completes_to_more("calculus"));
+        let v = v.with_codes(HashSet::from(["comp".to_owned()]));
+        expect_false!(v.completes_to_more("comp"));
     }
 
     #[gtest]

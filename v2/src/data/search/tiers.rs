@@ -3,7 +3,7 @@
 
 use std::iter;
 
-use super::{Query, join, term, vocabulary::Vocabulary};
+use super::{Query, is_number, join, term, vocabulary::Vocabulary};
 
 /// A query's FTS5 queries: its words' terms joined to match every word,
 /// and then with each word's typo matches, and to match any word, and then
@@ -73,8 +73,24 @@ impl Match {
         let with_typos = |terms: &[String], joiner: &str| {
             has_typos.then(|| join(typo_terms(terms).into_iter(), joiner))
         };
-        let every = as_typed(query.every_terms());
-        let any = (query.words.len() > 1).then(|| as_typed(query.any_terms()));
+        // A half-typed last word that a more common word starts with is
+        // matched only as a prefix: whole, it would rank the rows that
+        // abbreviate the longer word, such as the short titles with "calc",
+        // above those that spell it out, as MATH 221 Calculus and Analytic
+        // Geometry 1 does.
+        let last = query.last;
+        let prefix_only = words[last].1
+            && query.words[last].chars().count() >= 3
+            && !is_number(&query.words[last])
+            && vocabulary.completes_to_more(&query.words[last]);
+        let as_prefix = |mut terms: Vec<String>| {
+            if prefix_only {
+                terms[last] = format!("\"{}\"*", query.words[last]);
+            }
+            terms
+        };
+        let every = as_prefix(as_typed(query.every_terms()));
+        let any = (query.words.len() > 1).then(|| as_prefix(as_typed(query.any_terms())));
         Self {
             every_typos: with_typos(&every, " AND "),
             any_typos: any.as_deref().and_then(|any| with_typos(any, " OR ")),
