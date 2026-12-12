@@ -402,6 +402,8 @@ impl Paging {
 pub(crate) struct Plan {
     conditions: Vec<(&'static str, Vec<Value>)>,
     count_select: Option<&'static str>,
+    /// An order term with one `?`, sorted largest first before `order`.
+    lead: Option<(&'static str, Value)>,
     order: String,
     id: String,
     by_id: bool,
@@ -428,6 +430,7 @@ impl Plan {
         let mut plan = Self {
             conditions: Vec::new(),
             count_select: None,
+            lead: None,
             order: order_sql(order_by, order, id)?,
             id: id.to_owned(),
             by_id: true,
@@ -475,6 +478,14 @@ impl Plan {
     /// that reads less but matches the same rows under the plan's conditions.
     pub fn counting_from(mut self, select: &'static str) -> Self {
         self.count_select = Some(select);
+        self
+    }
+
+    /// Sorts by `sql`, with one `?` where `value` is bound, largest first,
+    /// ahead of the plan's order: for an order that depends on the request,
+    /// such as a course's grades in the term it names.
+    pub fn ordered_first_by(mut self, sql: &'static str, value: impl Into<Value>) -> Self {
+        self.lead = Some((sql, value.into()));
         self
     }
 
@@ -565,7 +576,14 @@ impl Plan {
 
     /// Adds the plan's `ORDER BY` to `query`.
     fn push_order(&self, query: &mut QueryBuilder<Sqlite>) {
-        query.push(" ORDER BY ").push(&self.order);
+        query.push(" ORDER BY ");
+        if let Some((sql, value)) = &self.lead {
+            let (before, after) = sql.split_once('?').unwrap_or((sql, ""));
+            query.push(before);
+            push_value(query, value);
+            query.push(after).push(" DESC, ");
+        }
+        query.push(&self.order);
     }
 
     /// Adds the conditions to `query` as a `WHERE` clause, binding each

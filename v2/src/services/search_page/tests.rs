@@ -656,6 +656,69 @@ async fn filters_by_term_code_including_upcoming_ungraded_terms_and_offering_pat
 
 #[gtest]
 #[tokio::test]
+async fn lists_a_terms_courses_largest_in_that_term_with_its_grades() {
+    // In Fall 2025 (1262) CS 300 grades 50 and CS 252 grades 5, so CS 300
+    // comes first whatever their all-time totals; Fall 2026 (1272) has an
+    // offering but no grades yet.
+    let sql = format!(
+        "INSERT INTO course_offerings VALUES ('f25-252', '{CS_252}', 1262, '252', 'Intro');
+         INSERT INTO course_offerings VALUES ('f25-300', '{CS_300}', 1262, '300', 'Programming II');
+         INSERT INTO course_offerings VALUES ('f26-300', '{CS_300}', 1272, '300', 'Programming II');
+         INSERT INTO mv_course_terms (course_id, term_code, a_count, ab_count, b_count,
+             bc_count, c_count, d_count, f_count, s_count, u_count, cr_count, n_count,
+             p_count, i_count, nw_count, nr_count, other_count, grade_reports)
+         VALUES
+             ('{CS_252}', 1262, 3, 2, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+             ('{CS_300}', 1262, 20, 20, 5, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);"
+    );
+    let server = Server::start_with_sql(&sql).await;
+    let term = |term_code, sort: SearchPageSort| ShowSearchPageRequest {
+        term_code,
+        sort: sort.into(),
+        ..ShowSearchPageRequest::default()
+    };
+    let graded = |page: &ShowSearchPageResponse| {
+        page.courses
+            .iter()
+            .map(|c| (c.course.clone(), c.term_graded))
+            .collect::<Vec<_>>()
+    };
+
+    let fall_2025 = show(&server, term(1262, SearchPageSort::Unspecified)).await;
+    // S grades aren't A to F, so CS 252 has 5.
+    expect_that!(
+        graded(&fall_2025),
+        elements_are![
+            eq(&(format!("courses/{CS_300}"), Some(50))),
+            eq(&(format!("courses/{CS_252}"), Some(5)))
+        ]
+    );
+
+    // A sort by number keeps its order, and still says the term's grades.
+    let by_number = show(&server, term(1262, SearchPageSort::Number)).await;
+    expect_that!(
+        graded(&by_number),
+        elements_are![
+            eq(&(format!("courses/{CS_252}"), Some(5))),
+            eq(&(format!("courses/{CS_300}"), Some(50)))
+        ]
+    );
+
+    // A term without grades yet says 0; without a term, there's no count.
+    let fall_2026 = show(&server, term(1272, SearchPageSort::Unspecified)).await;
+    expect_that!(
+        graded(&fall_2026),
+        elements_are![eq(&(format!("courses/{CS_300}"), Some(0)))]
+    );
+    let any_term = show(&server, query("")).await;
+    expect_that!(
+        any_term.courses.iter().all(|c| c.term_graded.is_none()),
+        eq(true)
+    );
+}
+
+#[gtest]
+#[tokio::test]
 async fn filters_by_course_level_bands_with_and_without_query() {
     // Add a sub-100 course (99) and two graduate courses (700 and 850) so every
     // boundary is exercised: <100 matches no band, 100..=600 match N..=N+99,
