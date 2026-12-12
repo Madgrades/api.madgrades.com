@@ -222,6 +222,7 @@ async fn shows_where_to_start_only_when_asked() {
     let plain = show(&server, request(COMP_SCI)).await;
     expect_that!(plain.starting_courses, is_empty());
     expect_that!(plain.next_steps, is_empty());
+    expect_that!(plain.starting_courses_source, none());
 
     let page = show(
         &server,
@@ -254,6 +255,19 @@ async fn shows_where_to_start_only_when_asked() {
     expect_that!(
         cards(&page.next_steps),
         elements_are![eq(&("COMP SCI 300".to_owned(), 2, 1, 2, true))]
+    );
+    let source = page.starting_courses_source.unwrap_or_default();
+    expect_that!(
+        (
+            source.academic_year.as_str(),
+            source.page,
+            source.archive_url.as_str()
+        ),
+        (
+            eq("2026-27"),
+            eq(0),
+            ends_with("/catalog/2026-27-spring/courses.pdf")
+        )
     );
 }
 

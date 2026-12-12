@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use tonic::{Request, Response, Status};
 
 use super::{
+    catalog::source as wire_source,
     course::course as wire_course,
     course_page::{gpa_series, page_term, wire_counts},
     int32,
@@ -22,9 +23,11 @@ use crate::{
     data::{
         Database,
         queries::{
+            catalog::CatalogSource,
             course_page::{self, GpaCounts},
             courses::{self, Course},
             list::ListRequest,
+            requisites,
             subject_page::{self, SubjectPageRows},
         },
         requisite_graph::{StartingCourse as DataStartingCourse, WhereToStart},
@@ -89,6 +92,8 @@ struct Starting {
     shown: WhereToStart,
     courses: HashMap<String, Course>,
     grades: HashMap<String, GpaCounts>,
+    /// The Guide edition the requisites come from.
+    source: Option<CatalogSource>,
 }
 
 impl Starting {
@@ -132,14 +137,16 @@ async fn starting_courses(db: &Database, subject: &str, include: bool) -> Result
         .chain(&shown.next_steps)
         .map(|s| s.course_id.as_str())
         .collect();
-    let (courses, grades) = tokio::try_join!(
+    let (courses, grades, source) = tokio::try_join!(
         courses::batch_get(db, &ids),
         course_page::totals(db, ids.iter().copied()),
+        requisites::edition(db),
     )?;
     Ok(Starting {
         shown,
         courses: courses.into_iter().map(|c| (c.id.clone(), c)).collect(),
         grades,
+        source,
     })
 }
 
@@ -178,5 +185,6 @@ fn page(
         gpa_series: gpa_series(&[], Some(&rows.terms))?,
         starting_courses: starting.wire(&starting.shown.starting, abbreviations)?,
         next_steps: starting.wire(&starting.shown.next_steps, abbreviations)?,
+        starting_courses_source: starting.source.clone().map(wire_source).transpose()?,
     })
 }
