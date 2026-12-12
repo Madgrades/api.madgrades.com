@@ -266,7 +266,9 @@ async fn shows_where_to_start_only_when_asked() {
         (
             eq("2026-27"),
             eq(0),
-            ends_with("/catalog/2026-27-spring/courses.pdf")
+            eq(
+                "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/1e291db01da04bd7acd3366d1d71d2b03ea67ad45e1cf4d101f85513638e2b5c.pdf"
+            )
         )
     );
 }
