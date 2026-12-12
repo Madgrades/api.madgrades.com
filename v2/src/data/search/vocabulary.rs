@@ -245,6 +245,15 @@ mod tests {
     }
 
     #[gtest]
+    fn takes_an_uncounted_word_as_a_word_but_never_a_typo_or_prefix() {
+        let v = vocabulary(&[("calculus", 3), ("calculi", 0), ("matlab", 0)]);
+        expect_true!(v.has("matlab", false));
+        expect_false!(v.has("matl", true));
+        expect_that!(near(&v, "calculis"), elements_are![eq("calculus")]);
+        expect_that!(near(&v, "calculi"), is_empty());
+    }
+
+    #[gtest]
     fn tells_whether_it_has_a_word_or_prefix() {
         let v = vocabulary(&[("calculus", 1), ("chem", 1)]);
         expect_true!(v.has("calc", true));
