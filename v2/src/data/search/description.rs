@@ -8,6 +8,11 @@
 
 use sqlx::SqliteConnection;
 
+/// How many descriptions a word that no title has must be in to be taken
+/// as a word rather than a typo: "crispr" is in 3, while most words in one
+/// or two are misspellings or variant spellings of title words.
+pub(super) const MIN_DESCRIPTIONS: i64 = 3;
+
 /// The table of course descriptions, each numbered as its course's
 /// `course_search` row.
 pub(super) const TABLE: &str = "course_description_search";

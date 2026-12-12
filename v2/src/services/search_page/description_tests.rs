@@ -128,29 +128,55 @@ async fn searches_titles_alone_in_a_release_without_descriptions() {
 
 #[gtest]
 #[tokio::test]
-async fn takes_a_word_only_a_description_has_as_typed() {
-    // "calculi" is no title's word but two typos from "calculus": with the
-    // descriptions' words it's a word, not a typo to correct or to match
+async fn takes_a_word_several_descriptions_have_as_typed() {
+    // "calculi" is no title's word but two typos from "calculus": in three
+    // descriptions it's a word, not a typo to correct or to match
     // "calculus" for.
-    let server = Server::start_with_sql(&described(&[(
-        HISTORY_101,
-        "Stones and calculi in history",
-    )]))
+    let server = Server::start_with_sql(&described(&[
+        (HISTORY_101, "Stones and calculi in history"),
+        (CS_300, "Calculi of programs"),
+        (CS_400, "More calculi of programs"),
+    ]))
     .await;
     let (suggested, page, _) = found(&server, "calculi").await;
     for ids in [&suggested, &page] {
-        expect_that!(ids, elements_are![eq(HISTORY_101)]);
+        expect_that!(
+            ids,
+            unordered_elements_are![eq(HISTORY_101), eq(CS_300), eq(CS_400)]
+        );
     }
+    expect_that!(corrected(&server, "calculi").await, eq(""));
+}
+
+#[gtest]
+#[tokio::test]
+async fn corrects_a_misspelling_only_one_description_has() {
+    // Descriptions misspell words too: "calculis" in one description is
+    // still a typo of "calculus", so the calculus courses are found.
+    let server = Server::start_with_sql(&described(&[(
+        HISTORY_101,
+        "Stones, or calculis, in history",
+    )]))
+    .await;
+    let (suggested, page, _) = found(&server, "calculis").await;
+    for ids in [&suggested, &page] {
+        expect_that!(ids, contains(eq(MATH_221)), "{ids:?}");
+    }
+    expect_that!(corrected(&server, "calculis").await, eq("calculus"));
+}
+
+/// The query `ShowSearchPage` says it searched for instead of `query`.
+async fn corrected(server: &Server, query: &str) -> String {
     let mut client = SearchPageServiceClient::new(server.channel().await);
-    let shown = client
+    client
         .show_search_page(server.site_request(ShowSearchPageRequest {
-            query: "calculi".to_owned(),
+            query: query.to_owned(),
             ..ShowSearchPageRequest::default()
         }))
         .await
         .unwrap()
-        .into_inner();
-    expect_that!(shown.corrected_query, eq(""));
+        .into_inner()
+        .corrected_query
 }
 
 #[gtest]

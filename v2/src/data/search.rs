@@ -653,9 +653,9 @@ pub async fn corrected_course_query(
 /// when its database opens or the first time a query needs it, and kept for
 /// as long as its database.
 /// With `described`, the release has course descriptions, whose words
-/// join the course table's without a count: a word only a description has,
-/// such as "matlab", is a word, not a typo of a title word, and no typo is
-/// corrected to it.
+/// in at least [`description::MIN_DESCRIPTIONS`] descriptions join the
+/// course table's without a count: such a word, like "matlab", is a word,
+/// not a typo of a title word, and no typo is corrected to it.
 #[derive(Default)]
 pub struct Vocabularies {
     tables: Mutex<HashMap<&'static str, Arc<Vocabulary>>>,
@@ -696,11 +696,16 @@ impl Vocabularies {
         // The table's name is one of the constants above, not input.
         let sql = if self.described && table == COURSES.table {
             // A word only descriptions have counts no rows: it's a word,
-            // not a typo, but no title has it to correct a typo to.
+            // not a typo, but no title has it to correct a typo to. Only a
+            // word in several descriptions, since one description's word is
+            // as often a misspelling ("behaviour", "intoductory") that
+            // should still be corrected.
             format!(
                 "SELECT term, MAX(doc) FROM (SELECT term, doc FROM temp.{table}_vocabulary \
-                 UNION ALL SELECT term, 0 FROM temp.{described}_vocabulary) GROUP BY term",
+                 UNION ALL SELECT term, 0 FROM temp.{described}_vocabulary WHERE doc >= {min}) \
+                 GROUP BY term",
                 described = description::TABLE,
+                min = description::MIN_DESCRIPTIONS,
             )
         } else {
             format!("SELECT term, doc FROM temp.{table}_vocabulary")

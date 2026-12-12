@@ -439,15 +439,15 @@ a new entry, not an edit.
   - A query with a number skips it, since descriptions use numbers to
     name requisites, so "comp sci 300" would rank courses that require
     COMP SCI 300.
-  - A word only descriptions have ("matlab", "crispr", "neurons") is a
-    word, not a typo to correct to a title word: description words join
-    the course vocabulary without a count, so no typo is corrected to
-    one, and only counted words make a half-typed word a prefix, since a
-    misspelling is often the start of a word one description has. Such a
-    word has no typo matches either, so "matlab" lists the courses that
-    teach it, not titles one typo from it. The cost is a misspelling that
-    is a description's word: "convert choir" no longer finds Concert
-    Choir first (the typo suite: 619 of 624 first, from 620).
+  - A word only descriptions have, in 3 or more of them ("matlab",
+    "crispr", "neurons"), is a word, not a typo to correct to a title
+    word: such words join the course vocabulary without a count, so no
+    typo is corrected to one, they have no typo matches of their own, and
+    only counted words make a half-typed word a prefix, since a
+    misspelling is often the start of a word one description has. A word
+    in one or two descriptions is as often a misspelling ("behaviour",
+    "intoductory", "convert") and is still corrected; with every
+    description word, the typo suite lost "convert choir".
   - The server checks that the table's rowids are its courses' when a
     release opens, and searches without descriptions if not.
 
