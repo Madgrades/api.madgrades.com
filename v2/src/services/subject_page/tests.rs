@@ -5,7 +5,7 @@ use tonic::Code;
 
 use crate::{
     proto::madgrades::v2::{
-        ShowSubjectPageRequest, ShowSubjectPageResponse,
+        ShowSubjectPageRequest, ShowSubjectPageResponse, StartingCourse,
         subject_page_service_client::SubjectPageServiceClient,
     },
     services::testing::Server,
@@ -213,6 +213,48 @@ async fn rejects_a_missing_subject_and_bad_requests() {
             .unwrap_err();
         expect_that!(status.code(), eq(code), "{name}: {status:?}");
     }
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_where_to_start_only_when_asked() {
+    let server = Server::start().await;
+    let plain = show(&server, request(COMP_SCI)).await;
+    expect_that!(plain.starting_courses, is_empty());
+    expect_that!(plain.next_steps, is_empty());
+
+    let page = show(
+        &server,
+        ShowSubjectPageRequest {
+            include_starting_courses: true,
+            ..request(COMP_SCI)
+        },
+    )
+    .await;
+    // COMP SCI 252 names no course and leads to COMP SCI 300, 400 and 540;
+    // COMP SCI 300 names courses and leads to 400 and 540.
+    let cards = |courses: &[StartingCourse]| -> Vec<(String, i32, i32, i32, bool)> {
+        courses
+            .iter()
+            .map(|c| {
+                (
+                    c.codes.join(", "),
+                    c.later_count,
+                    c.later_subject_count,
+                    c.direct_count,
+                    c.grades.is_some(),
+                )
+            })
+            .collect()
+    };
+    expect_that!(
+        cards(&page.starting_courses),
+        elements_are![eq(&("COMP SCI 252, E C E 252".to_owned(), 3, 1, 1, true))]
+    );
+    expect_that!(
+        cards(&page.next_steps),
+        elements_are![eq(&("COMP SCI 300".to_owned(), 2, 1, 2, true))]
+    );
 }
 
 #[gtest]

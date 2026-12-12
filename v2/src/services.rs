@@ -18,6 +18,7 @@ pub(crate) mod connect;
 pub(crate) mod cors;
 mod course;
 mod course_page;
+mod course_prerequisites_page;
 mod explore_page;
 mod grades;
 mod instructor;
@@ -49,6 +50,7 @@ use crate::{
         DESCRIPTOR_SET,
         madgrades::v2::{
             course_page_service_server::CoursePageServiceServer,
+            course_prerequisites_page_service_server::CoursePrerequisitesPageServiceServer,
             course_service_server::CourseServiceServer,
             explore_page_service_server::ExplorePageServiceServer,
             instructor_page_service_server::InstructorPageServiceServer,
@@ -92,6 +94,7 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
         .max_decoding_message_size(MAX_REQUEST_BYTES);
 
     let router = Router::new();
+    let router = page_routes(router, state);
     let router = route(
         router,
         CourseServiceServer::new(course::CourseService {
@@ -101,42 +104,7 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     );
     let router = route(
         router,
-        CoursePageServiceServer::new(course_page::CoursePageService {
-            state: state.clone(),
-        })
-        .max_decoding_message_size(MAX_REQUEST_BYTES),
-    );
-    let router = route(
-        router,
-        ExplorePageServiceServer::new(explore_page::ExplorePageService {
-            state: state.clone(),
-        })
-        .max_decoding_message_size(MAX_REQUEST_BYTES),
-    );
-    let router = route(
-        router,
-        SearchPageServiceServer::new(search_page::SearchPageService {
-            state: state.clone(),
-        })
-        .max_decoding_message_size(MAX_REQUEST_BYTES),
-    );
-    let router = route(
-        router,
         InstructorServiceServer::new(instructor::InstructorService {
-            state: state.clone(),
-        })
-        .max_decoding_message_size(MAX_REQUEST_BYTES),
-    );
-    let router = route(
-        router,
-        InstructorPageServiceServer::new(instructor_page::InstructorPageService {
-            state: state.clone(),
-        })
-        .max_decoding_message_size(MAX_REQUEST_BYTES),
-    );
-    let router = route(
-        router,
-        SubjectPageServiceServer::new(subject_page::SubjectPageService {
             state: state.clone(),
         })
         .max_decoding_message_size(MAX_REQUEST_BYTES),
@@ -171,6 +139,54 @@ pub(crate) fn routes(state: &AppState) -> Router<AppState> {
     );
     let router = route(router, reflection_v1);
     route(router, reflection_v1alpha)
+}
+
+/// The routes for the page services, which only the site key may call.
+fn page_routes(router: Router<AppState>, state: &AppState) -> Router<AppState> {
+    let router = route(
+        router,
+        CoursePageServiceServer::new(course_page::CoursePageService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        CoursePrerequisitesPageServiceServer::new(
+            course_prerequisites_page::CoursePrerequisitesPageService {
+                state: state.clone(),
+            },
+        )
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        ExplorePageServiceServer::new(explore_page::ExplorePageService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        SearchPageServiceServer::new(search_page::SearchPageService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    let router = route(
+        router,
+        InstructorPageServiceServer::new(instructor_page::InstructorPageService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    );
+    route(
+        router,
+        SubjectPageServiceServer::new(subject_page::SubjectPageService {
+            state: state.clone(),
+        })
+        .max_decoding_message_size(MAX_REQUEST_BYTES),
+    )
 }
 
 /// Routes the calls to `service`'s methods, under `/{package}.{Service}/`,
@@ -341,6 +357,7 @@ mod tests {
     /// Whether `method` is a page service's, which only the site key may call.
     fn is_page(method: &str) -> bool {
         method.starts_with("madgrades.v2.CoursePageService/")
+            || method.starts_with("madgrades.v2.CoursePrerequisitesPageService/")
             || method.starts_with("madgrades.v2.ExplorePageService/")
             || method.starts_with("madgrades.v2.SearchPageService/")
             || method.starts_with("madgrades.v2.InstructorPageService/")

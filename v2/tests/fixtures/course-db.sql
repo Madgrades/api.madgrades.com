@@ -4411,3 +4411,10 @@ INSERT INTO current_course_designation VALUES('e449f054-a344-3556-b18a-5333e51ce
 INSERT INTO current_course_designation VALUES('e449f054-a344-3556-b18a-5333e51ceb82','ay:2026-27',1,'Breadth','Natural Science',0,816,1,35,1);
 INSERT INTO current_course_designation VALUES('e449f054-a344-3556-b18a-5333e51ceb82','ay:2026-27',2,'Level','Intermediate',0,816,1,35,1);
 INSERT INTO current_course_designation VALUES('e449f054-a344-3556-b18a-5333e51ceb82','ay:2026-27',3,'L&S Credit','L&S Liberal Arts and Science',0,816,1,35,1);
+CREATE TABLE current_course_requisite_edge (course_id TEXT NOT NULL REFERENCES current_course_requisite(course_id), required_course_id TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('required', 'one_of', 'concurrent')), PRIMARY KEY (course_id, required_course_id, kind)) STRICT;
+INSERT INTO current_course_requisite_edge VALUES('07eabcce-fdab-3781-99ca-7dc2dc3544ae','cac576c6-784e-3f56-8a53-6000c77c9a70','one_of');
+INSERT INTO current_course_requisite_edge VALUES('9c6bf9c7-02b9-3540-af32-ca0fce138f07','07eabcce-fdab-3781-99ca-7dc2dc3544ae','one_of');
+INSERT INTO current_course_requisite_edge VALUES('9c6bf9c7-02b9-3540-af32-ca0fce138f07','d7d1cfd4-742a-30c0-997e-00a3ce4c6086','one_of');
+INSERT INTO current_course_requisite_edge VALUES('d7d1cfd4-742a-30c0-997e-00a3ce4c6086','ddd2b9ef-a078-3410-a9fc-57703c32e571','required');
+INSERT INTO current_course_requisite_edge VALUES('ddd2b9ef-a078-3410-a9fc-57703c32e571','2c825f2f-8ffd-32eb-b4a5-5ae0b15642db','one_of');
+INSERT INTO current_course_requisite_edge VALUES('e449f054-a344-3556-b18a-5333e51ceb82','07eabcce-fdab-3781-99ca-7dc2dc3544ae','one_of');

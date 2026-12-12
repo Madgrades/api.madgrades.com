@@ -16,9 +16,9 @@ use crate::{
 
 const CS_252: &str = "cac576c6-784e-3f56-8a53-6000c77c9a70";
 const CS_300: &str = "07eabcce-fdab-3781-99ca-7dc2dc3544ae";
-const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
 const INTL_BUS_365: &str = "6e9aa1b1-8d83-3978-8f70-d990571a58c0";
 const HISTORY_101: &str = "cb3d7c76-77ff-3904-81cb-3c4a4e2aa8d4";
+const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
 const MATH_221_LEGACY: &str = "ba5e501e-ce8d-30f5-afc5-974a94abb3b4";
 /// Taught CS 252 in 1244 and 1252.
 const SKRENTNY: &str = "0000636841";
@@ -58,41 +58,6 @@ fn term_names(page: &CoursePageCourse) -> Vec<String> {
         .iter()
         .map(|t| t.term.as_ref().unwrap().name.clone())
         .collect()
-}
-
-#[gtest]
-#[tokio::test]
-async fn shows_a_whole_course() {
-    let server = Server::start().await;
-    let page = show(&server, request(CS_252, "", "")).await;
-
-    expect_that!(
-        page.course.as_ref().map(|c| c.name.as_str()),
-        some(eq(&format!("courses/{CS_252}")))
-    );
-    expect_that!(page.selection, some(eq(&CoursePageSelection::default())));
-    expect_that!(page.cumulative, eq(page.grades));
-    expect_that!(graded(&page), eq(1383));
-    expect_that!(page.instructors.len(), eq(20));
-    // The latest to teach it first, then by name.
-    expect_that!(
-        page.instructors.first().map(|i| i.display_name.as_str()),
-        some(eq("ETHAN KOWALSKI"))
-    );
-    expect_that!(
-        term_names(&page),
-        elements_are![eq("terms/1252"), eq("terms/1244")]
-    );
-    expect_that!(
-        page.first_term.as_ref().map(|t| t.name.as_str()),
-        some(eq("terms/1244"))
-    );
-    expect_that!(
-        page.last_term.as_ref().map(|t| t.name.as_str()),
-        some(eq("terms/1252"))
-    );
-    expect_that!(page.gpa_series.len(), eq(2));
-    expect_that!(page.cumulative_gpa_series, is_empty());
 }
 
 #[gtest]
@@ -161,6 +126,61 @@ async fn leaves_out_designations_the_guide_does_not_print() {
     let page = show(&server, request(INTL_BUS_365, "", "")).await;
 
     expect_that!(page.designations, none());
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_a_whole_course() {
+    let server = Server::start().await;
+    let page = show(&server, request(CS_252, "", "")).await;
+
+    expect_that!(
+        page.course.as_ref().map(|c| c.name.as_str()),
+        some(eq(&format!("courses/{CS_252}")))
+    );
+    expect_that!(page.selection, some(eq(&CoursePageSelection::default())));
+    expect_that!(page.cumulative, eq(page.grades));
+    expect_that!(graded(&page), eq(1383));
+    expect_that!(page.instructors.len(), eq(20));
+    // The latest to teach it first, then by name.
+    expect_that!(
+        page.instructors.first().map(|i| i.display_name.as_str()),
+        some(eq("ETHAN KOWALSKI"))
+    );
+    expect_that!(
+        term_names(&page),
+        elements_are![eq("terms/1252"), eq("terms/1244")]
+    );
+    expect_that!(
+        page.first_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1244"))
+    );
+    expect_that!(
+        page.last_term.as_ref().map(|t| t.name.as_str()),
+        some(eq("terms/1252"))
+    );
+    expect_that!(page.gpa_series.len(), eq(2));
+    expect_that!(page.cumulative_gpa_series, is_empty());
+}
+
+#[gtest]
+#[tokio::test]
+async fn says_whether_a_course_has_a_prerequisites_page() {
+    let server = Server::start().await;
+    // COMP SCI 252 is a requisite of COMP SCI 300; INTL BUS 365's requisites
+    // name no course and none names it.
+    expect_that!(
+        show(&server, request(CS_252, "", ""))
+            .await
+            .has_prerequisites_page,
+        eq(true)
+    );
+    expect_that!(
+        show(&server, request(INTL_BUS_365, "", ""))
+            .await
+            .has_prerequisites_page,
+        eq(false)
+    );
 }
 
 #[gtest]

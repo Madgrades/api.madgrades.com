@@ -321,6 +321,18 @@ a new entry, not an edit.
   [Cloudflare on CGNAT](https://blog.cloudflare.com/detecting-cgn-to-reduce-collateral-damage/),
   [Cloudflare rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/). #269.
 
+- **What a course leads to is computed in api-v2, in memory per release**
+  (2026-12-11). The prerequisites page and the subject page's "Where to
+  start" count the courses a course eventually leads to, following course-db's
+  requisite links (`current_course_requisite_edge`) forward. The server
+  reads the links into a graph the first time a release is asked and walks
+  it once per course (about 100 ms once; about 3,300 courses and 6,800
+  links in the 2026-27 Guide). Considered: a recursive SQL query per course
+  (about 30 ms each, and a subject ranks dozens of courses per request);
+  a course-db `mv_` table (it would need a course-db release for a number
+  only these pages use). Counts include only courses offered in the last 5
+  academic years, and ranking never uses grades. #277.
+
 ## Product
 
 - **The site key and per-address limits** (owner, 2026-12-07). madgrades.com's

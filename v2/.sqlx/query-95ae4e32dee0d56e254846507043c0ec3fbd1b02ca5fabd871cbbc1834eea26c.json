@@ -1,0 +1,110 @@
+{
+  "db_name": "SQLite",
+  "query": "-- The A to F grades over every term of each course with an ID in the JSON\n-- array ?1 that has any.\nSELECT\n  course.course_id AS \"course_id!: String\",\n  course.a_count,\n  course.ab_count,\n  course.b_count,\n  course.bc_count,\n  course.c_count,\n  course.d_count,\n  course.f_count\nFROM mv_course AS course\nWHERE course.course_id IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "a_count",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "a_count"
+          }
+        }
+      },
+      {
+        "name": "ab_count",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "ab_count"
+          }
+        }
+      },
+      {
+        "name": "b_count",
+        "ordinal": 3,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "b_count"
+          }
+        }
+      },
+      {
+        "name": "bc_count",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "bc_count"
+          }
+        }
+      },
+      {
+        "name": "c_count",
+        "ordinal": 5,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "c_count"
+          }
+        }
+      },
+      {
+        "name": "d_count",
+        "ordinal": 6,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "d_count"
+          }
+        }
+      },
+      {
+        "name": "f_count",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_course",
+            "name": "f_count"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "95ae4e32dee0d56e254846507043c0ec3fbd1b02ca5fabd871cbbc1834eea26c"
+}

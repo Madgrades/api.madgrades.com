@@ -660,6 +660,7 @@ mod tests {
                 "CourseService",
                 "TermService",
                 "CoursePageService",
+                "CoursePrerequisitesPageService",
                 "ExplorePageService",
                 "InstructorService",
                 "InstructorPageService",
@@ -703,6 +704,7 @@ mod tests {
                 "ResolveCourseListing",
                 "SearchCourses",
                 "ShowCoursePage",
+                "ShowCoursePrerequisitesPage",
                 "ShowSearchPage"
             ]
         );
@@ -839,7 +841,7 @@ mod tests {
     fn lists_every_method() {
         let api = api();
         let methods: Vec<_> = api.methods().collect();
-        assert_eq!(methods.len(), 29);
+        assert_eq!(methods.len(), 30);
         assert!(methods.contains(&"madgrades.v2.CourseService/GetCourseOfferingGrades"));
         // A page method without a `name` is about what its request filters by.
         let subject = api.resource("subject").unwrap();

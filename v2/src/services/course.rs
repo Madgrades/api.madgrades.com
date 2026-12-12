@@ -283,7 +283,10 @@ pub(super) fn course(course: courses::Course) -> Result<Course, Status> {
 
 /// A course offering as its wire message.
 /// The requisites of the course with ID `course` as their wire message.
-fn course_requisites(course: &str, requisites: Requisites) -> Result<CourseRequisites, Status> {
+pub(super) fn course_requisites(
+    course: &str,
+    requisites: Requisites,
+) -> Result<CourseRequisites, Status> {
     let name = names::requisites(&names::course(course));
     let Requisites::InCatalog(requisites) = requisites else {
         return Ok(CourseRequisites {
@@ -292,17 +295,11 @@ fn course_requisites(course: &str, requisites: Requisites) -> Result<CourseRequi
             ..CourseRequisites::default()
         });
     };
-    let coverage = match requisites.coverage {
-        Coverage::Full => ParseCoverage::Full,
-        Coverage::Partial => ParseCoverage::Partial,
-        Coverage::Unparsed => ParseCoverage::Unparsed,
-        Coverage::None => ParseCoverage::None,
-    };
     let requisites = *requisites;
     Ok(CourseRequisites {
         name,
         text: requisites.text,
-        parse_coverage: coverage.into(),
+        parse_coverage: wire_coverage(requisites.coverage).into(),
         tree: requisites.tree.and_then(catalog::json_struct),
         exclusions: requisites.exclusions,
         courses: requisites
@@ -313,6 +310,16 @@ fn course_requisites(course: &str, requisites: Requisites) -> Result<CourseRequi
         source: Some(catalog::source(requisites.source)?),
         requirement_edition: requisites.since_edition.unwrap_or_default(),
     })
+}
+
+/// How much of a course's requisites are in their tree, as its wire enum.
+pub(super) fn wire_coverage(coverage: Coverage) -> ParseCoverage {
+    match coverage {
+        Coverage::Full => ParseCoverage::Full,
+        Coverage::Partial => ParseCoverage::Partial,
+        Coverage::Unparsed => ParseCoverage::Unparsed,
+        Coverage::None => ParseCoverage::None,
+    }
 }
 
 fn course_offering(offering: Offering) -> Result<CourseOffering, Status> {

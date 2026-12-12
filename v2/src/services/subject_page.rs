@@ -19,12 +19,18 @@ use super::{
 };
 use crate::{
     AppState,
-    data::queries::{
-        list::ListRequest,
-        subject_page::{self, SubjectPageRows},
+    data::{
+        Database,
+        queries::{
+            course_page::{self, GpaCounts},
+            courses::{self, Course},
+            list::ListRequest,
+            subject_page::{self, SubjectPageRows},
+        },
+        requisite_graph::{StartingCourse as DataStartingCourse, WhereToStart},
     },
     proto::madgrades::v2::{
-        ShowSubjectPageRequest, ShowSubjectPageResponse, SubjectPageCourse,
+        ShowSubjectPageRequest, ShowSubjectPageResponse, StartingCourse, SubjectPageCourse,
         subject_page_service_server,
     },
 };
@@ -57,19 +63,90 @@ impl subject_page_service_server::SubjectPageService for SubjectPageService {
             "madgrades.v2.SubjectPageService/ShowSubjectPage",
             &request,
             async |db| {
-                let rows = subject_page::read(db, &name.subject, &list).await?;
-                let abbreviations =
-                    page_filters::abbreviations(db, rows.courses.items.iter()).await?;
-                page(rows, &abbreviations)
+                let (rows, starting) = tokio::try_join!(
+                    async {
+                        subject_page::read(db, &name.subject, &list)
+                            .await
+                            .map_err(Status::from)
+                    },
+                    starting_courses(db, &name.subject, request.include_starting_courses),
+                )?;
+                let abbreviations = page_filters::abbreviations(
+                    db,
+                    rows.courses.items.iter().chain(starting.courses.values()),
+                )
+                .await?;
+                page(rows, &starting, &abbreviations)
             },
         )
         .await
     }
 }
 
+/// A subject's "Where to start", with what its cards show.
+#[derive(Default)]
+struct Starting {
+    shown: WhereToStart,
+    courses: HashMap<String, Course>,
+    grades: HashMap<String, GpaCounts>,
+}
+
+impl Starting {
+    /// `shown`'s courses as their wire cards.
+    fn wire(
+        &self,
+        shown: &[DataStartingCourse],
+        abbreviations: &HashMap<String, String>,
+    ) -> Result<Vec<StartingCourse>, Status> {
+        shown
+            .iter()
+            .filter_map(|start| Some((start, self.courses.get(&start.course_id)?)))
+            .map(|(start, course)| {
+                Ok(StartingCourse {
+                    course: Some(wire_course(course.clone())?),
+                    codes: page_filters::codes(course, abbreviations),
+                    grades: self.grades.get(&course.id).copied().and_then(wire_counts),
+                    later_count: count("later_count", start.reach.later)?,
+                    later_subject_count: count("later_subject_count", start.reach.subjects)?,
+                    direct_count: count("direct_count", start.reach.direct)?,
+                })
+            })
+            .collect()
+    }
+}
+
+fn count(what: &str, value: usize) -> Result<i32, Status> {
+    int32(what, i64::try_from(value).unwrap_or(i64::MAX))
+}
+
+/// The subject's courses to start with and next steps, with their courses
+/// and grades, when `include` asks for them.
+async fn starting_courses(db: &Database, subject: &str, include: bool) -> Result<Starting, Status> {
+    if !include {
+        return Ok(Starting::default());
+    }
+    let shown = db.requisite_graph().await?.where_to_start(subject);
+    let ids: Vec<&str> = shown
+        .starting
+        .iter()
+        .chain(&shown.next_steps)
+        .map(|s| s.course_id.as_str())
+        .collect();
+    let (courses, grades) = tokio::try_join!(
+        courses::batch_get(db, &ids),
+        course_page::totals(db, ids.iter().copied()),
+    )?;
+    Ok(Starting {
+        shown,
+        courses: courses.into_iter().map(|c| (c.id.clone(), c)).collect(),
+        grades,
+    })
+}
+
 /// The page for a subject's rows.
 fn page(
     rows: SubjectPageRows,
+    starting: &Starting,
     abbreviations: &HashMap<String, String>,
 ) -> Result<ShowSubjectPageResponse, Status> {
     let mut courses = Vec::with_capacity(rows.courses.items.len());
@@ -99,5 +176,7 @@ fn page(
         last_term: rows.span.map(|(_, last)| page_term(last)).transpose()?,
         // Only terms with grade rows have a row, so there are no gaps to show.
         gpa_series: gpa_series(&[], Some(&rows.terms))?,
+        starting_courses: starting.wire(&starting.shown.starting, abbreviations)?,
+        next_steps: starting.wire(&starting.shown.next_steps, abbreviations)?,
     })
 }

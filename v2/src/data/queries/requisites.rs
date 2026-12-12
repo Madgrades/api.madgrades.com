@@ -19,6 +19,20 @@ pub enum Coverage {
     None,
 }
 
+impl Coverage {
+    /// The coverage of course-db's `status`, `None` meaning the catalog
+    /// prints no requisites; `None` for a status it doesn't have.
+    pub(super) fn parse(status: Option<&str>) -> Option<Self> {
+        match status {
+            Some("full") => Some(Self::Full),
+            Some("partial") => Some(Self::Partial),
+            Some("unparsed") => Some(Self::Unparsed),
+            Some("none") | None => Some(Self::None),
+            Some(_) => None,
+        }
+    }
+}
+
 /// A course's current requisites.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Requisites {
@@ -61,13 +75,8 @@ pub async fn get(db: &Database, course: &str) -> Result<Requisites> {
     else {
         return Ok(Requisites::NotInCatalog);
     };
-    let coverage = match row.status.as_deref() {
-        Some("full") => Coverage::Full,
-        Some("partial") => Coverage::Partial,
-        Some("unparsed") => Coverage::Unparsed,
-        Some("none") | None => Coverage::None,
-        Some(other) => return Err(invalid_row(course, &format!("status {other:?}"))),
-    };
+    let coverage = Coverage::parse(row.status.as_deref())
+        .ok_or_else(|| invalid_row(course, &format!("status {:?}", row.status)))?;
     let tree = row
         .tree
         .map(|tree| serde_json::from_str::<Value>(&tree))
@@ -117,7 +126,7 @@ pub async fn get(db: &Database, course: &str) -> Result<Requisites> {
 
 /// Adds the listings `node` and its descendants name, in order, each once:
 /// the `code` of a `course` node and the `targets` of a `placement` one.
-fn tree_listings(node: &Value, listings: &mut Vec<String>) {
+pub(super) fn tree_listings(node: &Value, listings: &mut Vec<String>) {
     let mut add = |listing: Option<&str>| {
         if let Some(listing) = listing
             && !listings.iter().any(|l| l == listing)
@@ -149,7 +158,7 @@ fn tree_listings(node: &Value, listings: &mut Vec<String>) {
     }
 }
 
-fn invalid_row(course: &str, what: &str) -> Error {
+pub(super) fn invalid_row(course: &str, what: &str) -> Error {
     Error::Sqlite(sqlx::Error::Decode(
         format!("course-db's requisites of {course} have an invalid {what}").into(),
     ))

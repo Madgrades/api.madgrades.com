@@ -25,7 +25,7 @@ use sqlx::{
 };
 use tokio::sync::OnceCell;
 
-use super::{redact, search};
+use super::{redact, requisite_graph::RequisiteGraph, search};
 
 /// The schema version of course-db's materialized views (`mv_*` tables) that
 /// this server reads: course-db's `MaterializedViews.SCHEMA_VERSION`. A
@@ -413,6 +413,9 @@ pub struct Database {
     search_rowids: OnceCell<bool>,
     statements: Arc<AtomicU64>,
     has_term_sources: bool,
+    has_requisite_links: bool,
+    /// The requisite links, read the first time a page asks for them.
+    requisite_graph: OnceCell<RequisiteGraph>,
 }
 
 impl Database {
@@ -464,6 +467,7 @@ impl Database {
             });
         }
         let has_term_sources = checked.has_term_sources;
+        let has_requisite_links = checked.has_requisite_links;
         let statements = Arc::new(AtomicU64::new(0));
         let (connected, acquired) = (Arc::clone(&statements), Arc::clone(&statements));
         let pool = SqlitePoolOptions::new()
@@ -486,6 +490,7 @@ impl Database {
         let db = Self {
             statements,
             has_term_sources,
+            has_requisite_links,
             ..Self::with_pool(path.clone(), version, pool)
         };
         // Search reads the vocabularies and how to join its matches on every
@@ -509,6 +514,8 @@ impl Database {
             search_rowids: OnceCell::new(),
             statements: Arc::new(AtomicU64::new(0)),
             has_term_sources: false,
+            has_requisite_links: false,
+            requisite_graph: OnceCell::new(),
         }
     }
 
@@ -559,6 +566,21 @@ impl Database {
         self.has_term_sources
     }
 
+    /// Whether the release has course-db's requisite links
+    /// (`current_course_requisite_edge`), which older releases lack.
+    #[must_use]
+    pub fn has_requisite_links(&self) -> bool {
+        self.has_requisite_links
+    }
+
+    /// The release's requisite links as a graph, read once, the first time
+    /// it's asked for; empty for a release without them.
+    pub async fn requisite_graph(&self) -> Result<&RequisiteGraph, super::Error> {
+        self.requisite_graph
+            .get_or_try_init(|| RequisiteGraph::load(self))
+            .await
+    }
+
     /// Closes the database's connections, waiting for reads in progress.
     pub async fn close(&self) {
         self.pool.close().await;
@@ -578,6 +600,8 @@ impl fmt::Debug for Database {
 struct Checked {
     /// Whether `mv_course_terms` includes the optional provenance columns.
     has_term_sources: bool,
+    /// Whether it has course-db's requisite links.
+    has_requisite_links: bool,
     /// How many grade reports small enough to be redacted have counts.
     small_reports: i64,
 }
@@ -626,11 +650,17 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
     let has_term_sources = PROVENANCE_COLUMNS
         .iter()
         .all(|column| term_columns.contains(*column));
+    let has_requisite_links: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'current_course_requisite_edge')",
+    )
+    .fetch_one(&mut connection)
+    .await?;
     let small_reports = redact::count_small_reports(&mut connection).await?;
     configure(&mut connection).await?;
     connection.close().await?;
     Ok(Checked {
         has_term_sources,
+        has_requisite_links,
         small_reports,
     })
 }

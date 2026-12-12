@@ -163,6 +163,11 @@ message CoursePageCourse {
   // The course's Course Designation line in the newest Guide, unset when
   // the Guide doesn't print the course or prints no designations for it.
   CatalogDesignations designations = 14;
+
+  // Whether the course has a prerequisites page: a requisite link in the
+  // newest catalog resolves to it or from it
+  // (`CoursePrerequisitesPageService`).
+  bool has_prerequisites_page = 20;
 }
 
 // A course's place on DAPIR's yearly list of UW's 100 largest courses: its
