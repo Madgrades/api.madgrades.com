@@ -89,25 +89,37 @@ impl Vocabulary {
         Ok(Self(Map::from_iter(words)?))
     }
 
-    /// Whether an indexed word is `word` or, if `prefix`, starts with it.
+    /// Whether an indexed word is `word` or, if `prefix`, a word some row
+    /// has starts with it. A misspelling is often the start of a word only
+    /// one long text has, so only counted words make a prefix a word.
     pub fn has(&self, word: &str, prefix: bool) -> bool {
-        if !prefix {
+        if self.0.contains_key(word) || !prefix {
             return self.0.contains_key(word);
         }
         let mut stream = self.0.range().ge(word).into_stream();
-        stream
-            .next()
-            .is_some_and(|(found, _)| found.starts_with(word.as_bytes()))
+        while let Some((found, rows)) = stream.next() {
+            if !found.starts_with(word.as_bytes()) {
+                return false;
+            }
+            if rows > 0 {
+                return true;
+            }
+        }
+        false
     }
 
     /// The indexed words one typo from `word`, or for a word of
-    /// [`TWO_TYPO_LETTERS`] or more, two, fewest typos first: words two
+    /// [`TWO_TYPO_LETTERS`] or more, two, that some row has, fewest typos
+    /// first: words two
     /// typos away only when none is one away. The most common come first,
     /// at most [`MAX_TYPO_MATCHES`]. Numbers and words under
-    /// [`MIN_TYPO_LETTERS`] letters have none.
+    /// [`MIN_TYPO_LETTERS`] letters have none, nor has a word no row counts.
     pub fn near(&self, word: &str) -> Vec<Near> {
         let letters = word.chars().count();
-        if letters < MIN_TYPO_LETTERS || word.chars().all(char::is_numeric) {
+        // A word no row counts, as only a description has, is spelled as
+        // meant: its typo matches would be other words.
+        let uncounted = self.0.get(word) == Some(0);
+        if uncounted || letters < MIN_TYPO_LETTERS || word.chars().all(char::is_numeric) {
             return Vec::new();
         }
         let max = if letters >= TWO_TYPO_LETTERS { 2 } else { 1 };
@@ -121,7 +133,8 @@ impl Vocabulary {
                 continue;
             };
             let typos = typos_apart(word, candidate);
-            if (1..=max).contains(&typos) {
+            // A word no row counts is only a word, never a typo's match.
+            if (1..=max).contains(&typos) && rows > 0 {
                 found.push(Near {
                     word: candidate.to_owned(),
                     typos,
@@ -229,6 +242,15 @@ mod tests {
         let v = vocabulary(&[("1000", 1), ("100", 1), ("ces", 1), ("cs", 1)]);
         expect_that!(near(&v, "1001"), is_empty());
         expect_that!(near(&v, "ecs"), is_empty());
+    }
+
+    #[gtest]
+    fn takes_an_uncounted_word_as_a_word_but_never_a_typo_or_prefix() {
+        let v = vocabulary(&[("calculus", 3), ("calculi", 0), ("matlab", 0)]);
+        expect_true!(v.has("matlab", false));
+        expect_false!(v.has("matl", true));
+        expect_that!(near(&v, "calculis"), elements_are![eq("calculus")]);
+        expect_that!(near(&v, "calculi"), is_empty());
     }
 
     #[gtest]

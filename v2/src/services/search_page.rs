@@ -3,6 +3,8 @@
 //! Only the site key may call it (`accounts::auth`).
 
 #[cfg(test)]
+mod description_tests;
+#[cfg(test)]
 mod ranking_tests;
 #[cfg(test)]
 mod tests;

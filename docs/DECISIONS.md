@@ -414,6 +414,47 @@ a new entry, not an edit.
   search may have no close match on its page and rank by recency alone.
   course-db's `Search`
   still ranks by BM25; the parity tests compare what each finds. #305.
+- **Course descriptions are a search tier of their own** (2026-12-12). A
+  search for what a course teaches found nothing when its title words
+  differ ("machine learning" missed COMP SCI 540 Introduction to
+  Artificial Intelligence). course-db indexes each course's current Guide
+  description in `course_description_search`, an FTS5 table numbered as
+  `course_search`, about 4.6 MB on disk, mapped and shared like the rest
+  of the release, so it costs no memory per connection. Building the same
+  index in the server instead would take about 0.4 s and 4 MB per
+  connection, or a shared in-memory database kept alive across the pool.
+  A separate table, rather than a low-weighted column of `course_search`,
+  keeps every description match below every course whose number, subjects
+  and titles match all the words, even with typos, however long the
+  description, and leaves `course_search` as older servers read it.
+  - The tier precedes the tiers that match some words: for "neural
+    networks", Matrix Methods in Machine Learning (its description has
+    both words) is a better match than Introduction to Computer Networks
+    (its title has one). Placed before the title typo tier instead, it
+    cost 2 of the typo suite's 624 cases, as descriptions matched a
+    misspelled title's other words.
+  - It ranks by students a year, then all-time students, without BM25:
+    every match has every word in a long text, and BM25 scored a row at a
+    time took seconds for a page deep in a common word's matches.
+  - A query with a number skips it, since descriptions use numbers to
+    name requisites, so "comp sci 300" would rank courses that require
+    COMP SCI 300.
+  - A word only descriptions have, in 3 or more of them ("matlab",
+    "crispr", "neurons"), is a word, not a typo to correct to a title
+    word: such words join the course vocabulary without a count, so no
+    typo is corrected to one, they have no typo matches of their own, and
+    only counted words make a half-typed word a prefix, since a
+    misspelling is often the start of a word one description has. A word
+    in one or two descriptions is as often a misspelling ("behaviour",
+    "intoductory", "convert") and is still corrected; with every
+    description word, the typo suite lost "convert choir".
+  - The server checks that the table's rowids are its courses' when a
+    release opens, and searches without descriptions if not.
+
+  On the 2026-12-12 release with the table added, the budget's searches
+  take the same time as without it (fastest of 3 alternating runs, -25 to
+  +36%, as calls the change can't affect vary), and a page deep in "the"'s
+  description matches takes about 8 ms. #305.
 
 - **Deep pages in one call with `skip`** (2026-12-08). Page tokens only go
   forward, so madgrades.com walked to page 1400 of the explore table with

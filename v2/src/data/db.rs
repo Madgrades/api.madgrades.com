@@ -514,6 +514,7 @@ impl Database {
             has_term_sources,
             has_section_sources,
             has_requisite_links,
+            vocabularies: checked.vocabularies,
             ..Self::with_pool(path.clone(), version, pool)
         };
         // Search reads the vocabularies, the designations and how to join
@@ -659,6 +660,9 @@ struct Checked {
     has_section_sources: bool,
     /// Whether it has course-db's requisite links.
     has_requisite_links: bool,
+    /// Its search vocabularies, to build, with descriptions if it has them
+    /// ([`search::description::searchable`]).
+    vocabularies: search::Vocabularies,
     /// How many grade reports small enough to be redacted have counts.
     small_reports: i64,
 }
@@ -721,6 +725,7 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
     )
     .fetch_one(&mut connection)
     .await?;
+    let described = search::description::searchable(&mut connection).await?;
     let small_reports = redact::count_small_reports(&mut connection).await?;
     configure(&mut connection).await?;
     connection.close().await?;
@@ -728,6 +733,7 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
         has_term_sources,
         has_section_sources,
         has_requisite_links,
+        vocabularies: search::Vocabularies::new(described),
         small_reports,
     })
 }

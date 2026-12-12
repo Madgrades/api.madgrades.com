@@ -47,7 +47,11 @@ pub use self::{
     designations::{DesignatedCourses, Designation, Designations, courses_with_all, slug},
     exact::{ExactMatch, exact_match},
 };
-use self::{tiers::Match, vocabulary::Vocabulary};
+use self::{
+    parts::{Part, matching, parts},
+    tiers::Match,
+    vocabulary::Vocabulary,
+};
 use super::{
     Database, Error, Result,
     queries::{
@@ -434,20 +438,20 @@ where
         });
     }
     let matches = Match::new(&request.query, &vocabulary);
-    let every_count = matches.every_count();
+    let described = by_rowid && db.vocabularies().described();
+    let (parts, every) = parts(&request.query, &matches, described);
     // A part's plan: its matches, filtered, sorted as asked or else by
     // relevance, which compares each match with the part's best.
-    let part_plan = |(i, part): (usize, String)| -> Result<Plan> {
+    let part_plan = |part: Part| -> Result<Plan> {
         let mut plan = if request.list.is_ordered() {
             Plan::new(&request.list, order, filters, "", id)?
         } else {
-            let (fields, order_by) = relevance(
-                &request.query,
-                &vocabulary,
-                &matches,
-                &part,
-                i < every_count,
-            );
+            let (fields, order_by) = match &part {
+                Part::Words {
+                    query, every_word, ..
+                } => relevance(&request.query, &vocabulary, &matches, query, *every_word),
+                Part::Description => description::relevance(),
+            };
             let fields: Vec<(&str, &str)> = fields.iter().map(|(n, s)| (*n, s.as_str())).collect();
             Plan::new(&request.list, &fields, filters, &order_by, id)?
         };
@@ -475,7 +479,7 @@ where
                 Value::Text(ids_json(exclude_ids.iter().map(String::as_str))),
             ),
         };
-        Ok(plan.in_one_query().and("course_search MATCH ?", part))
+        Ok(matching(plan.in_one_query(), part, every.as_deref()))
     };
     // The results are the parts' in order: courses that match every word
     // first, then every word with typos, then some words, then some with
@@ -490,12 +494,8 @@ where
     // then the rows of the later parts the page reaches, which the counts
     // say where to start.
     let paging = request.list.paging();
-    let plans: Vec<Plan> = matches
-        .parts()
-        .into_iter()
-        .enumerate()
-        .map(part_plan)
-        .collect::<Result<_>>()?;
+    let every_word: Vec<bool> = parts.iter().map(Part::every_word).collect();
+    let plans: Vec<Plan> = parts.into_iter().map(part_plan).collect::<Result<_>>()?;
     // The page's rows and one more, to tell whether there's a next page.
     let wanted = paging.limit + 1;
     let first = plans
@@ -519,7 +519,10 @@ where
         total = total.saturating_add(count);
     }
     items.extend(Box::pin(rows::<T>(db, select, &reads)).await?);
-    let has_all_words_match = counts.iter().take(every_count).any(|&count| count > 0);
+    let has_all_words_match = counts
+        .iter()
+        .zip(&every_word)
+        .any(|(&n, &all)| all && n > 0);
     Ok(CourseSearchResult {
         page: Page {
             total_size: Some(i64::try_from(total).unwrap_or(i64::MAX)),
@@ -585,17 +588,19 @@ fn relevance(
     let fields = vec![
         ("exact_title", exact_title(query, vocabulary)),
         (name, sql),
-        (
-            "recent_graded",
-            "(SELECT recent.graded FROM temp.course_recent_graded AS recent \
-             WHERE recent.course_id = course.course_id)"
-                .to_owned(),
-        ),
+        ("recent_graded", RECENT_GRADED.to_owned()),
         ("relevance", COURSES.rank()),
     ];
     let order = format!("exact_title desc, {name} desc, recent_graded desc, relevance");
     (fields, order)
 }
+
+/// A course's A to F grades in the last
+/// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS), NULL if
+/// it wasn't taught in them ([`prepare`]), for a query that joins the course
+/// as `course`.
+const RECENT_GRADED: &str = "(SELECT recent.graded FROM temp.course_recent_graded AS recent \
+     WHERE recent.course_id = course.course_id)";
 
 /// SQL that is 1 when a course's title, the full title if it has one, is
 /// `query`'s words, misspelled ones as [`Query::corrected`] corrects them,
@@ -651,10 +656,31 @@ pub async fn corrected_course_query(
 /// Each search table's [`Vocabulary`], built from its `fts5vocab` table
 /// when its database opens or the first time a query needs it, and kept for
 /// as long as its database.
+/// With `described`, the release has course descriptions, whose words
+/// in at least [`description::MIN_DESCRIPTIONS`] descriptions join the
+/// course table's without a count: such a word, like "matlab", is a word,
+/// not a typo of a title word, and no typo is corrected to it.
 #[derive(Default)]
-pub struct Vocabularies(Mutex<HashMap<&'static str, Arc<Vocabulary>>>);
+pub struct Vocabularies {
+    tables: Mutex<HashMap<&'static str, Arc<Vocabulary>>>,
+    described: bool,
+}
 
 impl Vocabularies {
+    /// The vocabularies of a release, which has course descriptions if
+    /// `described` ([`description::searchable`]).
+    pub(crate) fn new(described: bool) -> Self {
+        Self {
+            described,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the release has course descriptions to search.
+    pub(crate) fn described(&self) -> bool {
+        self.described
+    }
+
     /// Builds every search table's vocabulary, so no query waits for one.
     ///
     /// # Errors
@@ -672,7 +698,22 @@ impl Vocabularies {
             return Ok(Arc::clone(vocabulary));
         }
         // The table's name is one of the constants above, not input.
-        let sql = format!("SELECT term, doc FROM temp.{table}_vocabulary");
+        let sql = if self.described && table == COURSES.table {
+            // A word only descriptions have counts no rows: it's a word,
+            // not a typo, but no title has it to correct a typo to. Only a
+            // word in several descriptions, since one description's word is
+            // as often a misspelling ("behaviour", "intoductory") that
+            // should still be corrected.
+            format!(
+                "SELECT term, MAX(doc) FROM (SELECT term, doc FROM temp.{table}_vocabulary \
+                 UNION ALL SELECT term, 0 FROM temp.{described}_vocabulary WHERE doc >= {min}) \
+                 GROUP BY term",
+                described = description::TABLE,
+                min = description::MIN_DESCRIPTIONS,
+            )
+        } else {
+            format!("SELECT term, doc FROM temp.{table}_vocabulary")
+        };
         let words: Vec<(String, i64)> = sqlx::query_as(AssertSqlSafe(sql)).fetch_all(pool).await?;
         let words = words
             .into_iter()
@@ -686,7 +727,7 @@ impl Vocabularies {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Arc<Vocabulary>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.tables.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -714,6 +755,14 @@ pub async fn prepare(conn: &mut SqliteConnection) -> sqlx::Result<()> {
             .execute(&mut *conn)
             .await?;
     }
+    // Read only for a release with descriptions; FTS5 looks for the table
+    // when it's read, not here.
+    sqlx::raw_sql(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.course_description_search_vocabulary \
+         USING fts5vocab(main, course_description_search, row)",
+    )
+    .execute(&mut *conn)
+    .await?;
     sqlx::raw_sql(
         "DROP TABLE IF EXISTS temp.course_recent_graded; \
          CREATE TABLE temp.course_recent_graded \
@@ -893,6 +942,8 @@ fn class(c: char) -> Option<Class> {
     }
 }
 
+pub(crate) mod description;
+mod parts;
 #[cfg(test)]
 mod ranking_suite;
 #[cfg(test)]
