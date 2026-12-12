@@ -164,6 +164,12 @@ message CoursePageCourse {
   // the Guide doesn't print the course or prints no designations for it.
   CatalogDesignations designations = 14;
 
+  // Source provenance for each term the course has sections in the
+  // Departmental Instructional Reports (DIRs), oldest first: where its
+  // enrollment comes from, as `term_sources` is where its grades come from.
+  // Empty when the course database does not include provenance metadata.
+  repeated TermSource enrollment_sources = 21;
+
   // Whether the course has a prerequisites page: a requisite link in the
   // newest catalog resolves to it or from it
   // (`CoursePrerequisitesPageService`).
@@ -227,17 +233,17 @@ message CatalogDesignations {
   int32 page = 6;
 }
 
-// Source provenance for one term of a course's grade reports.
+// Source provenance for one term of a course in one of the registrar's
+// reports: the grade report for `term_sources`, the DIR for
+// `enrollment_sources`.
 message TermSource {
   // The term's code, such as 1264 for Spring 2026.
   int32 term_code = 1;
 
-  // The first 1-based page number in the registrar PDF grade report, or 0 if
-  // unknown.
+  // The first 1-based page number in the report's PDF, or 0 if unknown.
   int32 pdf_page_start = 2;
 
-  // The last 1-based page number in the registrar PDF grade report, or 0 if
-  // unknown.
+  // The last 1-based page number in the report's PDF, or 0 if unknown.
   int32 pdf_page_end = 3;
 
   // The first 1-based line number in the cleaned CSV file, or 0 if unknown.
@@ -254,7 +260,7 @@ message TermSource {
   // unknown.
   int32 raw_csv_line_end = 7;
 
-  // Link to the registrar PDF grade report, anchored to `pdf_page_start`.
+  // Link to the report's archived PDF, anchored to `pdf_page_start`.
   string pdf_url = 8;
 
   // Link to the cleaned CSV rows for this course and term on GitHub.
