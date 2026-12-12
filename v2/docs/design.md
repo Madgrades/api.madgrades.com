@@ -120,6 +120,8 @@ Courses and instructors have a short code, such as `gxsj` for COMP SCI 577, that
 
 The course page's `latest_subjects` are the course's listings in its latest term, the one most students took first, from course-db's `course_listings`, for its heading.
 
+The course page's `enrollment_rank` is the course's row in `current_enrollment_rank` for the newest academic year DAPIR has ranked, with the workbook it comes from; a course off that year's list has none, even if an older list has it. Its `designations` are the labels of its Course Designation line in the newest Guide, from `current_course_designation` in printed order, with the course's catalog listing and the PDF and page that print them.
+
 ## Accounts and tokens
 
 Every call to the API's services needs an API token, sent as `authorization: Bearer <token>` metadata, which gRPC-Web sends as a header. `VersionService` and reflection are open. A token identifies who uses the API, and lets one be revoked without affecting anyone else.

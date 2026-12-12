@@ -6,10 +6,11 @@
 use std::collections::HashMap;
 
 use super::{
+    catalog::{CatalogSource, SourceRow},
     courses::{self, Course},
     ids_json,
 };
-use crate::data::{Database, Result};
+use crate::data::{Database, Error, Result};
 
 /// How many students got each grade that counts toward a GPA.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,6 +98,39 @@ pub struct TermSource {
     pub raw_csv_line_end: Option<i64>,
 }
 
+/// A course's place on DAPIR's yearly list of UW's 100 largest courses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EnrollmentRank {
+    /// The rank, from 1 for the largest course.
+    pub rank: i64,
+    /// Students enrolled on the 10th day of class, fall and spring together.
+    pub students: i64,
+    /// The workbook DAPIR published the list in, and its academic year.
+    pub source: CatalogSource,
+}
+
+/// One label on a course's Course Designation line, as the Guide prints it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Designation {
+    /// Its category, such as `Breadth`.
+    pub category: String,
+    /// The label, such as `Humanities`.
+    pub value: String,
+    /// Whether it holds for some sections only.
+    pub some_sections: bool,
+}
+
+/// A course's Course Designation line in the newest Guide.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Designations {
+    /// The labels, in printed order; never empty.
+    pub designations: Vec<Designation>,
+    /// The course as the Guide lists it, such as `COMP SCI/E C E 252`.
+    pub catalog_code: String,
+    /// Where the Guide printed them.
+    pub source: CatalogSource,
+}
+
 /// An instructor credited with grade rows of a course, with their counts in
 /// it and the first and last terms of those rows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +173,11 @@ pub struct CoursePageRows {
     /// Source provenance for each term with sections in the DIRs, oldest
     /// first: where the course's enrollment comes from.
     pub enrollment_sources: Vec<TermSource>,
+    /// The course's place among UW's 100 largest courses in the newest year
+    /// DAPIR has ranked, if it's on that year's list.
+    pub enrollment_rank: Option<EnrollmentRank>,
+    /// Its Course Designation line in the newest Guide, if it has one.
+    pub designations: Option<Designations>,
 }
 
 /// A row of counts in a term, as the `*_terms` views hold them.
@@ -223,6 +262,8 @@ pub async fn read(
         latest_subjects,
         term_sources,
         enrollment_sources,
+        enrollment_rank,
+        designations,
     ) = tokio::try_join!(
         courses::get(db, current),
         total(db, current),
@@ -233,6 +274,8 @@ pub async fn read(
         latest_subjects(db, current),
         term_sources(db, current),
         enrollment_sources(db, current),
+        enrollment_rank(db, current),
+        designations(db, current),
     )?;
     Ok(CoursePageRows {
         course,
@@ -244,6 +287,8 @@ pub async fn read(
         latest_subjects,
         term_sources,
         enrollment_sources,
+        enrollment_rank,
+        designations,
     })
 }
 
@@ -349,6 +394,74 @@ async fn enrollment_sources(db: &Database, course: &str) -> Result<Vec<TermSourc
             .fetch_all(db.pool())
             .await?;
     Ok(rows.into_iter().map(TermSource::from).collect())
+}
+
+async fn enrollment_rank(db: &Database, course: &str) -> Result<Option<EnrollmentRank>> {
+    let row = sqlx::query_file!("src/data/queries/course_page/enrollment_rank.sql", course)
+        .fetch_optional(db.pool())
+        .await?;
+    Ok(row.map(|row| EnrollmentRank {
+        rank: row.rank,
+        students: row.students,
+        source: CatalogSource::from(SourceRow {
+            edition_id: row.edition_id,
+            edition_key: row.edition_key,
+            edition_url: row.edition_url,
+            path: row.path,
+            archive_commit: row.archive_commit,
+            page: None,
+            column: None,
+        }),
+    }))
+}
+
+async fn designations(db: &Database, course: &str) -> Result<Option<Designations>> {
+    let rows = sqlx::query_file!("src/data/queries/course_page/designations.sql", course)
+        .fetch_all(db.pool())
+        .await?;
+    // Every label of a line comes from the same printing, so the first row's
+    // source is the line's.
+    let Some(first) = rows.first() else {
+        return Ok(None);
+    };
+    let catalog_code = first.catalog_code.clone();
+    let source = CatalogSource::from(SourceRow {
+        edition_id: first.edition_id.clone(),
+        edition_key: first.edition_key.clone(),
+        edition_url: first.edition_url.clone(),
+        path: first.path.clone(),
+        archive_commit: first.archive_commit.clone(),
+        page: first.page,
+        column: first.column,
+    });
+    let designations = rows
+        .into_iter()
+        .map(|row| {
+            let some_sections = match row.section_specific {
+                0 => false,
+                1 => true,
+                other => {
+                    return Err(Error::Sqlite(sqlx::Error::Decode(
+                        format!(
+                            "course-db's designation {:?} of {course} has section_specific {other}",
+                            row.value
+                        )
+                        .into(),
+                    )));
+                }
+            };
+            Ok(Designation {
+                category: row.category,
+                value: row.value,
+                some_sections,
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(Some(Designations {
+        designations,
+        catalog_code,
+        source,
+    }))
 }
 
 /// The A to F grades over every term of the courses with `ids`, by ID, for

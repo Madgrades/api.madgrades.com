@@ -9,7 +9,7 @@ use crate::{
     data::queries::course_page::{GpaCounts, TermCounts, TermSource},
     proto::madgrades::v2::{
         CoursePageCourse, CoursePageSelection, ShowCoursePageRequest, TermSource as WireTermSource,
-        course_page_service_client::CoursePageServiceClient,
+        catalog_designations::Designation, course_page_service_client::CoursePageServiceClient,
     },
     services::testing::Server,
 };
@@ -17,6 +17,7 @@ use crate::{
 const CS_252: &str = "cac576c6-784e-3f56-8a53-6000c77c9a70";
 const CS_300: &str = "07eabcce-fdab-3781-99ca-7dc2dc3544ae";
 const INTL_BUS_365: &str = "6e9aa1b1-8d83-3978-8f70-d990571a58c0";
+const HISTORY_101: &str = "cb3d7c76-77ff-3904-81cb-3c4a4e2aa8d4";
 const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
 const MATH_221_LEGACY: &str = "ba5e501e-ce8d-30f5-afc5-974a94abb3b4";
 /// Taught CS 252 in 1244 and 1252.
@@ -57,6 +58,74 @@ fn term_names(page: &CoursePageCourse) -> Vec<String> {
         .iter()
         .map(|t| t.term.as_ref().unwrap().name.clone())
         .collect()
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_the_newest_enrollment_rank_with_its_workbook() {
+    let server = Server::start().await;
+    // The fixture has CS 252's ranks in 2024-25 (25th) and 2025-26 (30th).
+    let page = show(&server, request(CS_252, "", "")).await;
+    let rank = page.enrollment_rank.unwrap_or_default();
+
+    expect_that!(rank.rank, eq(30));
+    expect_that!(rank.students, eq(1213));
+    expect_that!(rank.academic_year, eq("2025-26"));
+    expect_that!(rank.url, starts_with("https://uwmadison.box.com/"));
+    expect_that!(
+        rank.archive_url,
+        ends_with("dapir/top-100/2025-26/2025-26_100_Largest_Courses.xlsx")
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn leaves_out_the_rank_of_a_course_off_the_newest_list() {
+    let server = Server::start().await;
+    let page = show(&server, request(HISTORY_101, "", "")).await;
+
+    expect_that!(page.enrollment_rank, none());
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_the_course_designation_line_in_printed_order() {
+    let server = Server::start().await;
+    let page = show(&server, request(CS_252, "", "")).await;
+    let line = page.designations.unwrap_or_default();
+
+    let label = |category: &str, value: &str| Designation {
+        category: category.to_owned(),
+        value: value.to_owned(),
+        some_sections: false,
+    };
+    expect_that!(
+        line.designations,
+        eq(&vec![
+            label("Core GenEd", "Mathematics & Quantitative Reasoning"),
+            label("Level", "Elementary"),
+            label("L&S Credit", "L&S Liberal Arts and Science"),
+        ])
+    );
+    expect_that!(line.catalog_code, eq("COMP SCI/E C E 252"));
+    expect_that!(line.academic_year, eq("2026-27"));
+    expect_that!(line.url, eq("https://guide.wisc.edu/pdf/courses.pdf"));
+    expect_that!(
+        line.archive_url,
+        ends_with("catalog/2026-27-spring/courses.pdf")
+    );
+    expect_that!(line.page, gt(0));
+}
+
+#[gtest]
+#[tokio::test]
+async fn leaves_out_designations_the_guide_does_not_print() {
+    let server = Server::start().await;
+    // The 2026-27 Guide prints INTL BUS 365's course, as M H R 365, without
+    // a Course Designation line.
+    let page = show(&server, request(INTL_BUS_365, "", "")).await;
+
+    expect_that!(page.designations, none());
 }
 
 #[gtest]

@@ -21,15 +21,19 @@ use crate::{
     data::{
         Database, Error,
         queries::{
-            course_page::{self, CoursePageRows, GpaCounts, TermCounts, TermSource},
+            course_page::{
+                self, CoursePageRows, Designations, EnrollmentRank, GpaCounts, TermCounts,
+                TermSource,
+            },
             terms::{Season, Term},
         },
         requisite_graph::RequisiteGraph,
     },
     proto::madgrades::v2::{
-        CoursePageCourse, CoursePageInstructor, CoursePageSelection, CoursePageTerm,
-        GpaGradeCounts, GpaPoint, ShowCoursePageRequest, ShowCoursePageResponse,
-        TermSource as WireTermSource, course_page_service_server,
+        CatalogDesignations, CoursePageCourse, CoursePageInstructor, CoursePageSelection,
+        CoursePageTerm, EnrollmentRank as WireEnrollmentRank, GpaGradeCounts, GpaPoint,
+        ShowCoursePageRequest, ShowCoursePageResponse, TermSource as WireTermSource,
+        catalog_designations::Designation as WireDesignation, course_page_service_server,
     },
 };
 
@@ -239,16 +243,10 @@ fn page_course(
             Some(_) => gpa_series(&rows.terms, None)?,
             None => Vec::new(),
         },
-        term_sources: rows
-            .term_sources
-            .iter()
-            .map(|source| wire_term_source(source, Report::Grades))
-            .collect::<Result<_, Status>>()?,
-        enrollment_sources: rows
-            .enrollment_sources
-            .iter()
-            .map(|source| wire_term_source(source, Report::Dir))
-            .collect::<Result<_, Status>>()?,
+        term_sources: wire_term_sources(&rows.term_sources, Report::Grades)?,
+        enrollment_sources: wire_term_sources(&rows.enrollment_sources, Report::Dir)?,
+        enrollment_rank: wire_enrollment_rank(rows.enrollment_rank.as_ref())?,
+        designations: wire_designations(rows.designations.as_ref())?,
     })
 }
 
@@ -287,6 +285,54 @@ impl Report {
             Self::Dir => format!("raw/{term_code}-DIR.csv"),
         }
     }
+}
+
+fn wire_enrollment_rank(
+    rank: Option<&EnrollmentRank>,
+) -> Result<Option<WireEnrollmentRank>, Status> {
+    let Some(rank) = rank else {
+        return Ok(None);
+    };
+    Ok(Some(WireEnrollmentRank {
+        rank: int32("enrollment_rank.rank", rank.rank)?,
+        students: int32("enrollment_rank.students", rank.students)?,
+        academic_year: rank.source.academic_year.clone(),
+        url: rank.source.url.clone(),
+        archive_url: rank.source.archive_url.clone(),
+    }))
+}
+
+fn wire_designations(line: Option<&Designations>) -> Result<Option<CatalogDesignations>, Status> {
+    let Some(line) = line else {
+        return Ok(None);
+    };
+    Ok(Some(CatalogDesignations {
+        designations: line
+            .designations
+            .iter()
+            .map(|d| WireDesignation {
+                category: d.category.clone(),
+                value: d.value.clone(),
+                some_sections: d.some_sections,
+            })
+            .collect(),
+        catalog_code: line.catalog_code.clone(),
+        academic_year: line.source.academic_year.clone(),
+        url: line.source.url.clone(),
+        archive_url: line.source.archive_url.clone(),
+        page: optional_int32("designations.page", line.source.page)?,
+    }))
+}
+
+/// Converts `sources` to their wire messages, citing `report`.
+fn wire_term_sources(
+    sources: &[TermSource],
+    report: Report,
+) -> Result<Vec<WireTermSource>, Status> {
+    sources
+        .iter()
+        .map(|source| wire_term_source(source, report))
+        .collect()
 }
 
 /// Converts a database `TermSource` row to its wire message with canonical

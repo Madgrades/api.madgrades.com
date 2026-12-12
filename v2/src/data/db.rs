@@ -338,6 +338,31 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &["subject_code", "abbreviation", "name", "aliases"],
     ),
     ("instructor_search", &["instructor_id", "name", "aliases"]),
+    // The course page's enrollment rank and Course Designation line.
+    (
+        "current_enrollment_rank",
+        &[
+            "entity_kind",
+            "entity_id",
+            "period_id",
+            "rank",
+            "students",
+            "source_file_id",
+        ],
+    ),
+    (
+        "current_course_designation",
+        &[
+            "course_id",
+            "position",
+            "category",
+            "value",
+            "section_specific",
+            "source_page",
+            "source_column",
+            "source_file_id",
+        ],
+    ),
 ];
 
 /// Optional provenance columns on `sections`, each section's first DIR line.
