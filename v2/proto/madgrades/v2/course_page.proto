@@ -155,10 +155,76 @@ message CoursePageCourse {
   // Empty when the course database does not include provenance metadata.
   repeated TermSource term_sources = 12;
 
+  // The course's place among UW's 100 largest courses by enrollment in the
+  // newest academic year DAPIR has ranked, unset when it isn't on that
+  // year's list.
+  EnrollmentRank enrollment_rank = 13;
+
+  // The course's Course Designation line in the newest Guide, unset when
+  // the Guide doesn't print the course or prints no designations for it.
+  CatalogDesignations designations = 14;
+
   // Whether the course has a prerequisites page: a requisite link in the
   // newest catalog resolves to it or from it
   // (`CoursePrerequisitesPageService`).
   bool has_prerequisites_page = 20;
+}
+
+// A course's place on DAPIR's yearly list of UW's 100 largest courses: its
+// rank by students enrolled on the 10th day of class, fall and spring
+// combined, as DAPIR's workbook prints it.
+message EnrollmentRank {
+  // The rank, from 1 for the largest course.
+  int32 rank = 1;
+
+  // How many students were enrolled on the 10th day of class, fall and
+  // spring together.
+  int32 students = 2;
+
+  // The academic year, such as `2025-26`.
+  string academic_year = 3;
+
+  // Where DAPIR published the workbook.
+  string url = 4;
+
+  // Madgrades' archived copy of the workbook.
+  string archive_url = 5;
+}
+
+// The labels on a course's Course Designation line in the newest Guide, as
+// it prints them.
+message CatalogDesignations {
+  // One label of the line.
+  message Designation {
+    // The label's category as printed, such as `Breadth`, `Level` or
+    // `Comm QR`.
+    string category = 1;
+
+    // The label as printed, such as `Humanities`, `Intermediate` or
+    // `Quantitative Reasoning A`.
+    string value = 2;
+
+    // Whether it holds for some sections only, such as Honors Optional.
+    bool some_sections = 3;
+  }
+
+  // The labels, in printed order.
+  repeated Designation designations = 1;
+
+  // The course as the Guide lists it, such as `COMP SCI/E C E 252`.
+  string catalog_code = 2;
+
+  // The academic year of the Guide that prints them, such as `2026-27`.
+  string academic_year = 3;
+
+  // The Guide's PDF that prints them.
+  string url = 4;
+
+  // Madgrades' archived copy of the PDF.
+  string archive_url = 5;
+
+  // The PDF's page that prints them, from 1, or 0 if unknown.
+  int32 page = 6;
 }
 
 // Source provenance for one term of a course's grade reports.
