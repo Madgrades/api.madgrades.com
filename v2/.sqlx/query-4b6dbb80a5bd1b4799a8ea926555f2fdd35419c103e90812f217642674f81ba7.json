@@ -1,0 +1,45 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n  totals.subject_code AS \"code!: String\",\n  totals.last_term_code AS \"last_term_code?: i64\",\n  (\n    SELECT COUNT(*)\n    FROM mv_subject_courses AS listed\n    WHERE listed.subject_code = totals.subject_code\n  ) AS \"course_count!: i64\"\nFROM mv_subject AS totals\nWHERE totals.subject_code IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "code!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mv_subject",
+            "name": "subject_code"
+          }
+        }
+      },
+      {
+        "name": "last_term_code?: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "mv_subject",
+            "name": "last_term_code"
+          }
+        }
+      },
+      {
+        "name": "course_count!: i64",
+        "ordinal": 2,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "4b6dbb80a5bd1b4799a8ea926555f2fdd35419c103e90812f217642674f81ba7"
+}

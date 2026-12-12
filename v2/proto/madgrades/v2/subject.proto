@@ -158,9 +158,11 @@ message ListSubjectsRequest {
   string filter = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the subjects, as a comma-separated list of `name`, `gpa`,
-  // `graded` and `average_graded`, A to F grades per grade report on average,
-  // each followed by `desc` to sort it descending. For example, `gpa desc`. The
-  // default is `name`, by code.
+  // `graded`, `average_graded`, A to F grades per grade report on average,
+  // `display_name`, `courses`, how many courses are listed under it, and
+  // `last_term`, the newest term it had a course in, each followed by `desc`
+  // to sort it descending. For example, `gpa desc`. The default is `name`,
+  // by code.
   string order_by = 4 [(google.api.field_behavior) = OPTIONAL];
 }
 

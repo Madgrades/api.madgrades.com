@@ -222,9 +222,11 @@ message ListInstructorsRequest {
   string filter = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // How to sort the instructors, as a comma-separated list of `name`, `gpa`,
-  // `graded` and `average_graded`, A to F grades per grade report on average,
-  // each followed by `desc` to sort it descending. For example, `graded desc`.
-  // The default is `name`, by ID.
+  // `graded`, `average_graded`, A to F grades per grade report on average,
+  // `display_name`, `courses`, how many courses they taught a section of, and
+  // `last_term`, the newest term they taught in, each followed by `desc` to
+  // sort it descending. For example, `graded desc`. The default is `name`,
+  // by ID.
   string order_by = 4 [(google.api.field_behavior) = OPTIONAL];
 }
 

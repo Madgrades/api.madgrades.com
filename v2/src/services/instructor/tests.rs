@@ -252,3 +252,42 @@ async fn gets_an_instructors_grades() {
     expect_that!(status.code(), eq(Code::NotFound));
     expect_that!(status.message(), eq("instructors/0 doesn't exist."));
 }
+
+#[gtest]
+#[tokio::test]
+async fn lists_instructors_by_name_courses_and_last_term_across_pages() {
+    let server = Server::start().await;
+    let mut client = client(&server).await;
+    for order_by in [
+        "display_name",
+        "courses desc",
+        "last_term",
+        "last_term desc",
+    ] {
+        let mut seen = Vec::new();
+        let mut page_token = String::new();
+        for _ in 0..3 {
+            let page = client
+                .list_instructors(server.request(ListInstructorsRequest {
+                    order_by: order_by.to_owned(),
+                    page_size: 40,
+                    page_token: page_token.clone(),
+                    ..ListInstructorsRequest::default()
+                }))
+                .await
+                .unwrap()
+                .into_inner();
+            seen.extend(page.instructors);
+            page_token = page.next_page_token;
+        }
+        let names: Vec<&str> = seen.iter().map(|i| i.name.as_str()).collect();
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        expect_that!(unique.len(), eq(names.len()), "{order_by} repeats a row");
+        if order_by == "display_name" {
+            let display: Vec<&str> = seen.iter().map(|i| i.display_name.as_str()).collect();
+            expect_true!(display.is_sorted(), "{order_by} isn't A to Z");
+        }
+    }
+}

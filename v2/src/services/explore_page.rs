@@ -17,7 +17,10 @@ use crate::{
     AppState,
     data::{
         Database,
-        queries::{GradeTotals, ListRequest, courses, instructors, subjects, terms},
+        queries::{
+            GradeTotals, ListRequest, courses, instructors, subjects, terms,
+            terms::Term as DataTerm,
+        },
     },
     proto::madgrades::v2::{
         ExploreEntity, ExploreRow, ExploreSort, ShowExplorePageRequest, ShowExplorePageResponse,
@@ -90,8 +93,16 @@ impl Page {
             Ok(ExploreSort::Unspecified) => "graded",
             Ok(ExploreSort::Gpa) => "gpa",
             Ok(ExploreSort::AverageGraded) => "average_graded",
+            Ok(ExploreSort::Name) => "display_name",
+            Ok(ExploreSort::Courses) => "courses",
+            Ok(ExploreSort::LastTerm) => "last_term",
             Err(_) => return Err(Status::invalid_argument("sort isn't a sort.")),
         };
+        if entity == Entity::Courses && matches!(field, "display_name" | "courses" | "last_term") {
+            return Err(Status::invalid_argument(
+                "Courses sort by graded, gpa or average_graded.",
+            ));
+        }
         let direction = if request.ascending { "" } else { " desc" };
         let minimum = |name: &str, value: Option<i32>| {
             value
@@ -223,8 +234,11 @@ async fn instructor_rows(
     } else {
         instructors::list_among(db, &list, &picked.instructor_ids).await?
     };
-    let distributions =
-        instructors::distributions(db, found.items.iter().map(|i| i.id.as_str())).await?;
+    let ids = || found.items.iter().map(|i| i.id.as_str());
+    let (distributions, activity) = tokio::try_join!(
+        instructors::distributions(db, ids()),
+        instructors::activity(db, ids()),
+    )?;
     let rows = found
         .items
         .into_iter()
@@ -233,8 +247,11 @@ async fn instructor_rows(
                 .get(&i.id)
                 .map(grades::distribution)
                 .transpose()?;
+            let activity = activity.get(&i.id).copied().unwrap_or_default();
             Ok(ExploreRow {
                 grades: distribution,
+                course_count: int32("course_count", activity.course_count)?,
+                last_term: activity.last_term_code.map(wire_term_code).transpose()?,
                 ..row(
                     names::instructor(&i.id),
                     i.code,
@@ -253,8 +270,11 @@ async fn subject_rows(
     list: &ListRequest,
 ) -> Result<(Vec<ExploreRow>, Option<i64>), Status> {
     let found = subjects::list(db, list).await?;
-    let distributions =
-        subjects::distributions(db, found.items.iter().map(|s| s.code.as_str())).await?;
+    let codes = || found.items.iter().map(|s| s.code.as_str());
+    let (distributions, activity) = tokio::try_join!(
+        subjects::distributions(db, codes()),
+        subjects::activity(db, codes()),
+    )?;
     let rows = found
         .items
         .into_iter()
@@ -263,8 +283,11 @@ async fn subject_rows(
                 .get(&s.code)
                 .map(grades::distribution)
                 .transpose()?;
+            let activity = activity.get(&s.code).copied().unwrap_or_default();
             Ok(ExploreRow {
                 grades: distribution,
+                course_count: int32("course_count", activity.course_count)?,
+                last_term: activity.last_term_code.map(wire_term_code).transpose()?,
                 ..row(
                     names::subject(&s.code),
                     String::new(),
@@ -304,6 +327,11 @@ fn row(
         code,
         ..ExploreRow::default()
     })
+}
+
+/// The term with `code` as the wire shows it.
+fn wire_term_code(code: i64) -> Result<Term, Status> {
+    wire_term(DataTerm::new(code))
 }
 
 /// The oldest term, the first the totals count.

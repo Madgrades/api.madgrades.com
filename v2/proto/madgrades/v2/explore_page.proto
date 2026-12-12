@@ -141,8 +141,9 @@ message ExploreRow {
   // term.
   GradeDistribution grades = 8;
 
-  // The newest term the course was offered in, unset for instructors and
-  // subjects.
+  // The newest term the course was offered in, the instructor taught a
+  // section in or the subject had a course in; unset for an instructor or
+  // subject without terms.
   Term last_term = 9;
 
   // The terms the course was offered in during the data's last 3 academic
@@ -155,6 +156,9 @@ message ExploreRow {
   // 3 years: its A to F grades in `recent_terms` divided by 3. 0 without
   // any, and for instructors and subjects.
   double recent_graded_per_year = 11;
+  // How many courses the instructor taught a section of, or the subject
+  // lists, in every term; 0 for courses.
+  int32 course_count = 12;
 }
 
 // A picked filter's choice, as its chip shows it.
@@ -192,4 +196,14 @@ enum ExploreSort {
   // How many A to F grades were given per grade report on average, the
   // average class size.
   EXPLORE_SORT_AVERAGE_GRADED = 2;
+  // The instructor's or subject's name, A to Z when ascending. Courses
+  // don't take it.
+  EXPLORE_SORT_NAME = 3;
+  // How many courses the instructor taught or the subject lists, as
+  // `course_count`. Courses don't take it.
+  EXPLORE_SORT_COURSES = 4;
+  // The newest term the instructor taught or the subject had a course in,
+  // as `last_term`; those without one sort last either way. Courses don't
+  // take it.
+  EXPLORE_SORT_LAST_TERM = 5;
 }

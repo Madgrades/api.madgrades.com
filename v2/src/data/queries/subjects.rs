@@ -56,7 +56,8 @@ impl From<Row> for Subject {
 /// A subject's row, from its grade totals, which course-db keeps for every
 /// subject with an index per sort, so a page in any order is an index scan.
 /// Every condition reads only `grades`, so SQLite skips the join to `subject`
-/// until it reads the page's rows, and [`COUNT`] counts the same rows.
+/// until it reads the page's rows (unless the order is by `display_name`),
+/// and [`COUNT`] counts the same rows.
 const SELECT: &str = "SELECT grades.subject_code AS code, \
     COALESCE(subject.display_name, subject.name, '') AS display_name, \
     COALESCE(subject.abbreviation, '') AS abbreviation, grades.graded AS graded, \
@@ -66,11 +67,28 @@ const SELECT: &str = "SELECT grades.subject_code AS code, \
 /// [`SELECT`]'s rows, to count.
 const COUNT: &str = "SELECT 1 FROM subject_grades AS grades";
 
+/// `display_name`, `courses` and `last_term` are computed, so a page sorted
+/// by them sorts every subject. Names compare without case, since catalog
+/// names mix it ("Communication Arts", "Communication arts").
 const ORDER: &[(&str, &str)] = &[
     ("name", "grades.subject_code"),
     ("gpa", "grades.gpa"),
     ("graded", "grades.graded"),
     AVERAGE_GRADED_ORDER,
+    (
+        "display_name",
+        "COALESCE(subject.display_name, subject.name, '') COLLATE NOCASE",
+    ),
+    (
+        "courses",
+        "(SELECT COUNT(*) FROM mv_subject_courses AS listed \
+         WHERE listed.subject_code = grades.subject_code)",
+    ),
+    (
+        "last_term",
+        "(SELECT totals.last_term_code FROM mv_subject AS totals \
+         WHERE totals.subject_code = grades.subject_code)",
+    ),
 ];
 
 const FILTERS: &[FilterField] = &[
@@ -149,6 +167,43 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Subject>>
         .page::<Row>(db, SELECT)
         .await?;
     Ok(page.map(Subject::from))
+}
+
+/// How many courses a subject lists and when it last had one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+    /// How many courses are listed under it.
+    pub course_count: i64,
+    /// The newest term it had a course in, or `None` if it had none.
+    pub last_term_code: Option<i64>,
+}
+
+/// The [`Activity`] of the subjects with `codes` that have totals, by code.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn activity<'a>(
+    db: &Database,
+    codes: impl IntoIterator<Item = &'a str>,
+) -> Result<HashMap<String, Activity>> {
+    let json = ids_json(codes);
+    Ok(
+        sqlx::query_file!("src/data/queries/subjects/activity.sql", json)
+            .fetch_all(db.pool())
+            .await?
+            .into_iter()
+            .map(|row| {
+                (
+                    row.code,
+                    Activity {
+                        course_count: row.course_count,
+                        last_term_code: row.last_term_code,
+                    },
+                )
+            })
+            .collect(),
+    )
 }
 
 /// The grade distributions of the subjects with `codes`, by code, from
