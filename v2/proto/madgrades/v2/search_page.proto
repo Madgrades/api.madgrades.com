@@ -190,6 +190,11 @@ message SearchPageCourse {
   // Whether the query is a subject and a course number, such as `bio 130`,
   // that name this course.
   bool exact_match = 10;
+
+  // How many A to F grades the course gave in the request's `term_code`,
+  // such as 1412 for Fall 2025, 0 for a term without grades; unset when
+  // the request names no term.
+  optional int32 term_graded = 11;
 }
 
 // Why a course matched a search via an instructor who taught it.
@@ -273,7 +278,8 @@ enum OfferingPattern {
 
 // How the search page sorts its courses.
 enum SearchPageSort {
-  // The best match first, or without words, the most graded first.
+  // The best match first, or without words, the most graded first: with a
+  // `term_code`, the most graded in that term first, then the most graded.
   SEARCH_PAGE_SORT_UNSPECIFIED = 0;
 
   // By course number, smallest first.
