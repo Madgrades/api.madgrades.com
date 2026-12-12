@@ -12,7 +12,7 @@ use tonic::{Request, Response, Status};
 use super::{
     catalog::source as wire_source,
     course::course as wire_course,
-    course_page::{gpa_series, page_term, wire_counts},
+    course_page::{Report, gpa_series, page_term, wire_counts, wire_term_sources},
     int32,
     names::SubjectName,
     page_filters, respond,
@@ -28,13 +28,13 @@ use crate::{
             courses::{self, Course},
             list::ListRequest,
             requisites,
-            subject_page::{self, SubjectPageRows},
+            subject_page::{self, SubjectEnrollment, SubjectPageRows},
         },
         requisite_graph::{StartingCourse as DataStartingCourse, WhereToStart},
     },
     proto::madgrades::v2::{
         ShowSubjectPageRequest, ShowSubjectPageResponse, StartingCourse, SubjectPageCourse,
-        subject_page_service_server,
+        SubjectTermEnrollment, subject_page_service_server,
     },
 };
 
@@ -66,20 +66,21 @@ impl subject_page_service_server::SubjectPageService for SubjectPageService {
             "madgrades.v2.SubjectPageService/ShowSubjectPage",
             &request,
             async |db| {
-                let (rows, starting) = tokio::try_join!(
+                let (rows, starting, enrollment) = tokio::try_join!(
                     async {
                         subject_page::read(db, &name.subject, &list)
                             .await
                             .map_err(Status::from)
                     },
                     starting_courses(db, &name.subject, request.include_starting_courses),
+                    Box::pin(enrollment(db, &name.subject, request.include_enrollment)),
                 )?;
                 let abbreviations = page_filters::abbreviations(
                     db,
                     rows.courses.items.iter().chain(starting.courses.values()),
                 )
                 .await?;
-                page(rows, &starting, &abbreviations)
+                page(rows, &starting, enrollment, &abbreviations)
             },
         )
         .await
@@ -150,10 +151,23 @@ async fn starting_courses(db: &Database, subject: &str, include: bool) -> Result
     })
 }
 
+/// The subject's enrollment each term, when `include` asks for it.
+async fn enrollment(
+    db: &Database,
+    subject: &str,
+    include: bool,
+) -> Result<SubjectEnrollment, Status> {
+    if !include {
+        return Ok(SubjectEnrollment::default());
+    }
+    Ok(subject_page::enrollment(db, subject).await?)
+}
+
 /// The page for a subject's rows.
 fn page(
     rows: SubjectPageRows,
     starting: &Starting,
+    enrollment: SubjectEnrollment,
     abbreviations: &HashMap<String, String>,
 ) -> Result<ShowSubjectPageResponse, Status> {
     let mut courses = Vec::with_capacity(rows.courses.items.len());
@@ -186,5 +200,19 @@ fn page(
         starting_courses: starting.wire(&starting.shown.starting, abbreviations)?,
         next_steps: starting.wire(&starting.shown.next_steps, abbreviations)?,
         starting_courses_source: starting.source.clone().map(wire_source).transpose()?,
+        enrollment_series: enrollment
+            .terms
+            .into_iter()
+            .map(|term| {
+                Ok(SubjectTermEnrollment {
+                    term: Some(page_term(term.term_code)?),
+                    students: term
+                        .students
+                        .map(|students| int32("students", students))
+                        .transpose()?,
+                })
+            })
+            .collect::<Result<_, Status>>()?,
+        enrollment_sources: wire_term_sources(&enrollment.sources, Report::Dir)?,
     })
 }

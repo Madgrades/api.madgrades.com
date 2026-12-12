@@ -78,6 +78,9 @@ message ShowSubjectPageRequest {
 
   // Whether to return `starting_courses` and `next_steps`.
   bool include_starting_courses = 20 [(google.api.field_behavior) = OPTIONAL];
+
+  // Whether to return `enrollment_series` and `enrollment_sources`.
+  bool include_enrollment = 21 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Everything madgrades.com's subject page shows, shaped as it shows it.
@@ -129,6 +132,31 @@ message ShowSubjectPageResponse {
   // requisites behind `starting_courses` and `next_steps` come from, with
   // no page. Unset without requisites.
   CatalogSource starting_courses_source = 22;
+
+  // When the request sets `include_enrollment`, the students enrolled in
+  // the subject's courses in each term they were offered, oldest first,
+  // from the Departmental Instructional Reports (DIRs). Each term counts
+  // the courses with a listing under the subject that term, each once,
+  // with all of its students, including those under its other listings.
+  repeated SubjectTermEnrollment enrollment_series = 23;
+
+  // When the request sets `include_enrollment`, where each term's count
+  // comes from: the DIR pages and CSV lines of the subject's own listings
+  // that term, oldest first. Empty when the course database does not
+  // include provenance metadata.
+  repeated TermSource enrollment_sources = 24;
+}
+
+// The students enrolled in a subject's courses in one term.
+message SubjectTermEnrollment {
+  // The term.
+  Term term = 1;
+
+  // How many students enrolled: for each course, the sum of its largest
+  // component's sections (a student enrolls in one lecture and one
+  // discussion, say), added up over the courses. Unset when no section of
+  // the subject's courses has a count that term.
+  optional int32 students = 2;
 }
 
 // A course on the subject page's "Where to start", with how much it leads

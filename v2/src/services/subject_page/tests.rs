@@ -5,8 +5,8 @@ use tonic::Code;
 
 use crate::{
     proto::madgrades::v2::{
-        ShowSubjectPageRequest, ShowSubjectPageResponse, StartingCourse,
-        subject_page_service_client::SubjectPageServiceClient,
+        ShowSubjectPageRequest, ShowSubjectPageResponse, StartingCourse, SubjectTermEnrollment,
+        TermSource, subject_page_service_client::SubjectPageServiceClient,
     },
     services::testing::Server,
 };
@@ -270,6 +270,123 @@ async fn shows_where_to_start_only_when_asked() {
                 "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/1e291db01da04bd7acd3366d1d71d2b03ea67ad45e1cf4d101f85513638e2b5c.pdf"
             )
         )
+    );
+}
+
+fn enrollment_request(name: &str) -> ShowSubjectPageRequest {
+    ShowSubjectPageRequest {
+        page_size: 1,
+        include_enrollment: true,
+        ..request(name)
+    }
+}
+
+/// Each term's name and students, as `(name, students)`.
+fn enrollment(series: &[SubjectTermEnrollment]) -> Vec<(String, Option<i32>)> {
+    series
+        .iter()
+        .map(|point| {
+            (
+                point.term.as_ref().map_or_default(|t| t.name.clone()),
+                point.students,
+            )
+        })
+        .collect()
+}
+
+#[gtest]
+#[tokio::test]
+async fn leaves_out_enrollment_unless_asked() {
+    let server = Server::start().await;
+    let page = show(&server, request(COMP_SCI)).await;
+    expect_that!(page.enrollment_series, is_empty());
+    expect_that!(page.enrollment_sources, is_empty());
+}
+
+#[gtest]
+#[tokio::test]
+async fn sums_the_students_of_a_subjects_courses_each_term() {
+    let server = Server::start().await;
+    let page = show(&server, enrollment_request(COMP_SCI)).await;
+    // Fall 2024: COMP SCI 252 has 815 students over its two COMP SCI offers
+    // and its E C E 252 listing, counted once (97 + 223 + 81 + 218 + 196),
+    // with 300's 791, 400's 804 and 540's 454.
+    expect_that!(
+        enrollment(&page.enrollment_series),
+        elements_are![
+            eq(&("terms/1244".to_owned(), Some(2864))),
+            eq(&("terms/1252".to_owned(), Some(2806))),
+        ]
+    );
+    // E C E counts the same 815 students of 252 as COMP SCI does.
+    let ece = show(&server, enrollment_request("subjects/320")).await;
+    expect_that!(
+        enrollment(&ece.enrollment_series),
+        elements_are![
+            eq(&("terms/1244".to_owned(), Some(815))),
+            eq(&("terms/1252".to_owned(), Some(653))),
+        ]
+    );
+    // Without provenance columns there are no sources.
+    expect_that!(page.enrollment_sources, is_empty());
+}
+
+#[gtest]
+#[tokio::test]
+async fn leaves_a_term_without_any_count_unset() {
+    let server = Server::start_with_sql(
+        "UPDATE sections SET total_enrollment = NULL WHERE term_code = 1252;",
+    )
+    .await;
+    let page = show(&server, enrollment_request("subjects/448")).await;
+    expect_that!(
+        enrollment(&page.enrollment_series),
+        elements_are![
+            eq(&("terms/1244".to_owned(), Some(132))),
+            eq(&("terms/1252".to_owned(), None)),
+        ]
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn cites_the_subjects_own_listings_each_term() {
+    // COMP SCI 252's E C E 252 listing prints under E C E, far from COMP
+    // SCI's pages, so only COMP SCI's sections are cited.
+    let server = Server::start_with_sql(
+        "ALTER TABLE sections ADD COLUMN pdf_page INTEGER;
+         ALTER TABLE sections ADD COLUMN raw_csv_line INTEGER;
+         ALTER TABLE sections ADD COLUMN clean_csv_line INTEGER;
+         UPDATE sections
+            SET pdf_page = 90 + CAST(section AS INTEGER),
+                raw_csv_line = 500 + CAST(section AS INTEGER),
+                clean_csv_line = 400 + CAST(section AS INTEGER)
+          WHERE term_code = 1244 AND subject_code = '266';
+         UPDATE sections
+            SET pdf_page = 213, raw_csv_line = 9100, clean_csv_line = 9001
+          WHERE term_code = 1244 AND subject_code = '320';",
+    )
+    .await;
+    let page = show(&server, enrollment_request(COMP_SCI)).await;
+    expect_that!(
+        page.enrollment_sources,
+        elements_are![all![
+            field!(TermSource.term_code, eq(&1244)),
+            field!(TermSource.pdf_page_start, eq(&91)),
+            field!(TermSource.pdf_page_end, eq(&95)),
+            field!(
+                TermSource.pdf_url,
+                eq(
+                    "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/dir/1244-dir.pdf#page=91"
+                )
+            ),
+            field!(
+                TermSource.clean_csv_url,
+                eq(
+                    "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/dir/1244.csv?plain=1#L401-L405"
+                )
+            ),
+        ]]
     );
 }
 

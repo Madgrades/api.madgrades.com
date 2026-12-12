@@ -325,7 +325,7 @@ fn wire_designations(line: Option<&Designations>) -> Result<Option<CatalogDesign
 }
 
 /// Converts `sources` to their wire messages, citing `report`.
-fn wire_term_sources(
+pub(super) fn wire_term_sources(
     sources: &[TermSource],
     report: Report,
 ) -> Result<Vec<WireTermSource>, Status> {
