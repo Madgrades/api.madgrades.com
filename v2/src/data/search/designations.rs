@@ -18,7 +18,7 @@ use std::{
 
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-use super::super::{Database, Error, Result};
+use super::super::{Database, Error, Result, queries::ids_json};
 
 /// Other names people type for a category, beyond the words the Guide
 /// prints it with. A category missing here is still named by its own words.
@@ -42,6 +42,22 @@ const CATEGORY_ALIASES: &[(&str, &[&str])] = &[
 /// letters, as search's own short words, so "b" names Communication B and
 /// not every value with a word starting with b.
 const WHOLE_WORD_LENGTH: usize = 2;
+
+/// Value words that only a whole typed word matches: filler in the Guide's
+/// labels, such as Grad 50%'s "Counts toward 50% graduate coursework
+/// requirement", which a course search's "course" or "count" would
+/// otherwise name.
+const WHOLE_ONLY_WORDS: &[&str] = &[
+    "and",
+    "counts",
+    "courses",
+    "coursework",
+    "only",
+    "or",
+    "plus",
+    "requirement",
+    "toward",
+];
 
 /// `text` as a slug: Unicode NFKD without combining marks, lowercased, `&`
 /// as `and`, `+` as `plus`, and every run of characters outside `a-z` and
@@ -100,7 +116,9 @@ pub struct Designation {
     /// Its value as the Guide prints it, such as `Social & Behavioral Science`.
     pub value: String,
     /// The IDs of the courses that have it, sorted.
-    course_ids: Arc<[String]>,
+    course_ids: Vec<String>,
+    /// The same, as the course queries bind them.
+    courses: DesignatedCourses,
     /// The words that name its category: the category's own and its
     /// aliases'.
     category_words: Vec<String>,
@@ -127,9 +145,9 @@ impl Designation {
 }
 
 /// Whether typed `word` matches `known`: `known` starts with it, or is it
-/// when it's short.
+/// when it's short or `known` is filler.
 fn matches(word: &str, known: &str) -> bool {
-    if word.len() <= WHOLE_WORD_LENGTH {
+    if word.len() <= WHOLE_WORD_LENGTH || WHOLE_ONLY_WORDS.contains(&known) {
         known == word
     } else {
         known.starts_with(word)
@@ -198,6 +216,7 @@ impl Designations {
                     slug,
                     category,
                     value,
+                    courses: DesignatedCourses::of(&course_ids),
                     course_ids: course_ids.into_iter().collect(),
                     category_words,
                 }
@@ -274,22 +293,34 @@ impl Designations {
     }
 }
 
-/// The IDs of the courses that have every one of `designations`, sorted, or
-/// `None` without any.
-pub fn courses_with_all(designations: &[&Designation]) -> Option<Arc<[String]>> {
+/// The courses that have every one of a request's designations, as the
+/// JSON array of their IDs that the course queries bind, made once per
+/// designation when a release opens rather than on every query.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DesignatedCourses(Arc<str>);
+
+impl DesignatedCourses {
+    fn of<'a>(ids: impl IntoIterator<Item = &'a String>) -> Self {
+        Self(ids_json(ids.into_iter().map(String::as_str)).into())
+    }
+
+    /// The courses' IDs, as a JSON array of strings.
+    pub fn ids_json(&self) -> &str {
+        &self.0
+    }
+}
+
+/// The courses that have every one of `designations`, or `None` without
+/// any.
+pub fn courses_with_all(designations: &[&Designation]) -> Option<DesignatedCourses> {
     let (first, rest) = designations.split_first()?;
     if rest.is_empty() {
-        return Some(Arc::clone(&first.course_ids));
+        return Some(first.courses.clone());
     }
-    Some(
-        first
-            .course_ids
-            .iter()
-            .filter(|id| {
-                rest.iter()
-                    .all(|other| other.course_ids.binary_search(id).is_ok())
-            })
-            .cloned()
-            .collect(),
-    )
+    Some(DesignatedCourses::of(first.course_ids.iter().filter(
+        |id| {
+            rest.iter()
+                .all(|other| other.course_ids.binary_search(id).is_ok())
+        },
+    )))
 }

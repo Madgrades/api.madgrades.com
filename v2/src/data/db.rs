@@ -517,9 +517,10 @@ impl Database {
             ..Self::with_pool(path.clone(), version, pool)
         };
         // Search reads the vocabularies, the designations and how to join
-        // its matches on every query, so they're read before the first. Where the raw CSV rows
-        // start takes seconds to read on a slow server, so it's read here
-        // too, rather than on the first course page.
+        // its matches on every query, so they're read before the first.
+        // Where the raw CSV rows start takes seconds to read on a slow
+        // server, so it's read here too, rather than on the first course
+        // page.
         let loaded = tokio::try_join!(
             db.vocabularies.load(db.pool()),
             db.search_rowids(),

@@ -215,8 +215,10 @@ fn courses_with_all_intersects() {
         .unwrap();
 
     expect_that!(
-        courses_with_all(&named).as_deref(),
-        some(elements_are![eq("b"), eq("c")])
+        courses_with_all(&named)
+            .as_ref()
+            .map(DesignatedCourses::ids_json),
+        some(eq(r#"["b","c"]"#))
     );
     expect_that!(courses_with_all(&[]), none());
 }
@@ -290,8 +292,29 @@ fn suggests_value_words_alone_most_courses_first() {
 }
 
 #[gtest]
+fn filler_words_match_only_whole() {
+    // Grad 50%'s "Counts toward 50% graduate coursework requirement".
+    expect_that!(suggested("course"), is_empty());
+    expect_that!(
+        suggested("coursework"),
+        elements_are![eq(
+            "grad-50/counts-toward-50-graduate-coursework-requirement"
+        )]
+    );
+}
+
+#[gtest]
 fn suggests_nothing_for_a_course_search() {
-    for query in ["comp sci 577", "calculus", "intro to psychology", "", "co"] {
+    for query in [
+        "comp sci 577",
+        "course",
+        "count",
+        "require",
+        "calculus",
+        "intro to psychology",
+        "",
+        "co",
+    ] {
         expect_that!(suggested(query), is_empty(), "{query:?}");
     }
 }

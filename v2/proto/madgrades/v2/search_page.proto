@@ -113,12 +113,10 @@ message ShowSearchPageRequest {
 
   // Guide course designations' slugs, such as
   // `core-gened/social-and-behavioral-science`: only courses whose Course
-  // Designation line in the newest Guide has every one of them. A slug is
-  // the designation's category and value, each lowercased with `&` as `and`,
-  // `+` as `plus` and every other run of characters outside `a-z` and `0-9`
-  // as `-`, joined by `/`, as `CourseDesignation.slug` and the course page's
-  // designations give it. A slug that names no designation is
-  // `INVALID_ARGUMENT`. Empty for any.
+  // Designation line in the newest Guide has every one of them. Take a slug
+  // from a `CourseDesignation.slug`, as `Suggest` returns, or from the course
+  // page's designations; clients never compute one. A slug that names no
+  // designation is `INVALID_ARGUMENT`. Empty for any.
   repeated string designations = 10 [(google.api.field_behavior) = OPTIONAL];
 }
 
@@ -161,8 +159,8 @@ message ShowSearchPageResponse {
   // `total_count` and `page_count` leave them out.
   repeated SearchPageCourse exact_matches = 9;
 
-  // The request's designations, for the page's heading and chips, in the
-  // request's order.
+  // The request's designations, for the page's heading and chips, each
+  // once, in the request's order.
   repeated CourseDesignation designations = 10;
 }
 
@@ -291,7 +289,8 @@ message SuggestResponse {
 
   // Up to 3 Guide course designations every word of the query names, by
   // its category, such as `gen ed` or `comm`, or by a word of its value,
-  // such as `social`, the most courses first.
+  // such as `social`: those whose value more of the words name first, then
+  // the most courses first.
   repeated CourseDesignation designations = 4;
 }
 

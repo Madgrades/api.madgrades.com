@@ -1,6 +1,6 @@
 //! `courses/{course}`: a course across terms.
 
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 use sqlx::{FromRow, QueryBuilder, Sqlite};
 
@@ -420,7 +420,7 @@ pub struct WhenOffered {
     pub levels: LevelBands,
     /// Filter to these courses' IDs: those with every one of the search
     /// page's Guide course designations ([`search::courses_with_all`]).
-    pub designated: Option<Arc<[String]>>,
+    pub designated: Option<search::DesignatedCourses>,
 }
 
 /// The condition that keeps the courses whose IDs are in the JSON array
@@ -534,10 +534,7 @@ async fn when_conditions(db: &Database, when: &WhenOffered) -> Result<Vec<(&'sta
         ));
     }
     if let Some(ids) = &when.designated {
-        conditions.push((
-            IDS_CONDITION,
-            Value::Text(ids_json(ids.iter().map(String::as_str))),
-        ));
+        conditions.push((IDS_CONDITION, Value::Text(ids.ids_json().to_owned())));
     }
     Ok(conditions)
 }
@@ -759,7 +756,7 @@ pub async fn taught_by(
     }
     if let Some(ids) = &when.designated {
         query.push(" AND instructor_course.course_id IN (SELECT ids.value FROM JSON_EACH(");
-        query.push_bind(ids_json(ids.iter().map(String::as_str)));
+        query.push_bind(ids.ids_json().to_owned());
         query.push(") AS ids)");
     }
     query.push(match sort {

@@ -40,7 +40,7 @@ use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteR
 use tokio::task::spawn_blocking;
 
 pub use self::{
-    designations::{Designation, Designations, courses_with_all, slug},
+    designations::{DesignatedCourses, Designation, Designations, courses_with_all, slug},
     exact::{ExactMatch, exact_match},
 };
 use self::{tiers::Match, vocabulary::Vocabulary};

@@ -1,5 +1,7 @@
 //! The search page's Guide course designation filter and suggestions.
 
+use std::fmt::Write as _;
+
 use googletest::prelude::*;
 use tonic::Code;
 
@@ -189,4 +191,102 @@ async fn suggests_the_designations_a_query_names_beside_courses() {
     let course_search = suggest(&server, "comp sci 252", 5).await;
     expect_that!(course_search.designations, is_empty());
     expect_that!(course_search.courses, not(is_empty()));
+}
+
+#[gtest]
+#[tokio::test]
+async fn names_a_repeated_designation_once() {
+    let server = Server::start().await;
+    let page = show(&server, designated(&[MATH_QR, MATH_QR])).await;
+
+    expect_that!(page.designations, len(eq(1)));
+    expect_that!(page.total_count, eq(5));
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_an_exact_match_only_with_the_designations() {
+    let server = Server::start().await;
+    let with = |slug: &str| ShowSearchPageRequest {
+        query: "comp sci 252".to_owned(),
+        ..designated(&[slug])
+    };
+
+    let elementary = show(&server, with(ELEMENTARY)).await;
+    expect_that!(
+        elementary
+            .exact_matches
+            .iter()
+            .map(|c| c.course.as_str())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&format!("courses/{CS_252}"))]
+    );
+
+    let advanced = show(&server, with(ADVANCED)).await;
+    expect_that!(advanced.exact_matches, is_empty());
+    expect_that!(ids(&advanced), not(contains(eq(&CS_252))));
+}
+
+#[gtest]
+#[tokio::test]
+async fn combines_designations_with_a_term() {
+    let server = Server::start().await;
+    // Without a sort, a term's courses come largest in that term first.
+    let page = show(
+        &server,
+        ShowSearchPageRequest {
+            term_code: 1252,
+            ..designated(&[MATH_QR, ADVANCED])
+        },
+    )
+    .await;
+
+    expect_that!(ids(&page), elements_are![eq(&CS_540)]);
+    expect_that!(page.total_count, eq(1));
+    expect_that!(page.courses[0].term_graded, some(ge(0)));
+}
+
+#[gtest]
+#[tokio::test]
+async fn pages_a_designation_s_courses() {
+    // 26 made-up courses with Workplace Experience, more than a page.
+    let mut sql = String::new();
+    for i in 0..26 {
+        let id = format!("00000000-0000-0000-0000-{i:012}");
+        let (number, graded) = (300 + i, 100 + i);
+        writeln!(
+            sql,
+            "INSERT INTO courses (course_id, course_number, title, full_title, code) \
+             VALUES ('{id}', '{number}', 'Internship', 'Internship', 'w{i:03}'); \
+             INSERT INTO course_grades (course_id, graded, grade_reports, gpa) \
+             VALUES ('{id}', {graded}, 1, 3.5); \
+             INSERT INTO current_course_designation (course_id, period_id, position, \
+             category, value, section_specific, source_page, source_column, recorded_seq, \
+             source_file_id) VALUES ('{id}', 'ay:2026-27', 0, 'Workplace', \
+             'Workplace Experience', 0, 1, 1, 35, 1);"
+        )
+        .unwrap();
+    }
+    let server = Server::start_with_sql(&sql).await;
+    let request = |page: i32| ShowSearchPageRequest {
+        page,
+        ..designated(&["workplace/workplace-experience"])
+    };
+
+    let first = show(&server, request(1)).await;
+    expect_that!(first.courses, len(eq(25)));
+    expect_that!(first.total_count, eq(26));
+    expect_that!(first.page_count, eq(2));
+
+    // The least graded is last, alone on the second page.
+    let second = show(&server, request(2)).await;
+    expect_that!(
+        ids(&second),
+        elements_are![eq(&"00000000-0000-0000-0000-000000000000")]
+    );
+    expect_that!(second.total_count, eq(26));
+    expect_that!(
+        second.designations.first().map(|d| d.course_count),
+        some(eq(26))
+    );
 }
