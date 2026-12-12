@@ -1,6 +1,7 @@
 //! How `Suggest` and `ShowSearchPage` find courses by their descriptions:
 //! after every course whose number, subjects or titles match every word,
-//! before those that match some, and only in a release that indexes them.
+//! before those that match some, by students a year, and only in a release
+//! that indexes them.
 
 use std::fmt::Write as _;
 
@@ -117,10 +118,39 @@ async fn lists_a_course_once_when_its_description_and_title_match() {
 
 #[gtest]
 #[tokio::test]
-async fn finds_no_descriptions_in_a_release_without_them() {
+async fn searches_titles_alone_in_a_release_without_descriptions() {
+    // No `course_description_search`: the search reads no table it lacks.
     let server = Server::start_with_sql("").await;
-    let (_, page, _) = found(&server, "programming").await;
-    expect_that!(page, not(contains(eq(HISTORY_101))));
+    let (_, page, total) = found(&server, "programming").await;
+    expect_that!(page, contains(eq(CS_300)));
+    expect_that!(usize::try_from(total).unwrap(), eq(page.len()));
+}
+
+#[gtest]
+#[tokio::test]
+async fn takes_a_word_only_a_description_has_as_typed() {
+    // "calculi" is no title's word but two typos from "calculus": with the
+    // descriptions' words it's a word, not a typo to correct or to match
+    // "calculus" for.
+    let server = Server::start_with_sql(&described(&[(
+        HISTORY_101,
+        "Stones and calculi in history",
+    )]))
+    .await;
+    let (suggested, page, _) = found(&server, "calculi").await;
+    for ids in [&suggested, &page] {
+        expect_that!(ids, elements_are![eq(HISTORY_101)]);
+    }
+    let mut client = SearchPageServiceClient::new(server.channel().await);
+    let shown = client
+        .show_search_page(server.site_request(ShowSearchPageRequest {
+            query: "calculi".to_owned(),
+            ..ShowSearchPageRequest::default()
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    expect_that!(shown.corrected_query, eq(""));
 }
 
 #[gtest]

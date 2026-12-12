@@ -148,6 +148,17 @@ fn search_calls(subject: &str, instructor: &str) -> Vec<Call> {
                 ..ShowSearchPageRequest::default()
             },
         ),
+        // On a release with descriptions, its page is in the description
+        // tier, which ranks every match it has.
+        search(
+            "\"the\", a page of descriptions",
+            SEARCH_COURSES_MS,
+            ShowSearchPageRequest {
+                query: "the".to_owned(),
+                page: 120,
+                ..ShowSearchPageRequest::default()
+            },
+        ),
         search(
             "no words, by number",
             LIST_COURSES_MS,

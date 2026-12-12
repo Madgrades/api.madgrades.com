@@ -43,7 +43,11 @@ use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteR
 use tokio::task::spawn_blocking;
 
 pub use self::exact::{ExactMatch, exact_match};
-use self::{tiers::Match, vocabulary::Vocabulary};
+use self::{
+    parts::{Part, matching, parts},
+    tiers::Match,
+    vocabulary::Vocabulary,
+};
 use super::{
     Database, Error, Result,
     queries::{
@@ -430,8 +434,7 @@ where
         });
     }
     let matches = Match::new(&request.query, &vocabulary);
-    let every_count = matches.every_count();
-    let described = by_rowid && db.has_description_search();
+    let described = by_rowid && db.vocabularies().described();
     let (parts, every) = parts(&request.query, &matches, described);
     // A part's plan: its matches, filtered, sorted as asked or else by
     // relevance, which compares each match with the part's best.
@@ -440,10 +443,10 @@ where
             Plan::new(&request.list, order, filters, "", id)?
         } else {
             let (fields, order_by) = match &part {
-                Part::Words { query, every_word } => {
-                    relevance(&request.query, &vocabulary, &matches, query, *every_word)
-                }
-                Part::Description => description::relevance(every.as_deref().unwrap_or_default()),
+                Part::Words {
+                    query, every_word, ..
+                } => relevance(&request.query, &vocabulary, &matches, query, *every_word),
+                Part::Description => description::relevance(),
             };
             let fields: Vec<(&str, &str)> = fields.iter().map(|(n, s)| (*n, s.as_str())).collect();
             Plan::new(&request.list, &fields, filters, &order_by, id)?
@@ -487,6 +490,7 @@ where
     // then the rows of the later parts the page reaches, which the counts
     // say where to start.
     let paging = request.list.paging();
+    let every_word: Vec<bool> = parts.iter().map(Part::every_word).collect();
     let plans: Vec<Plan> = parts.into_iter().map(part_plan).collect::<Result<_>>()?;
     // The page's rows and one more, to tell whether there's a next page.
     let wanted = paging.limit + 1;
@@ -511,7 +515,10 @@ where
         total = total.saturating_add(count);
     }
     items.extend(Box::pin(rows::<T>(db, select, &reads)).await?);
-    let has_all_words_match = counts.iter().take(every_count).any(|&count| count > 0);
+    let has_all_words_match = counts
+        .iter()
+        .zip(&every_word)
+        .any(|(&n, &all)| all && n > 0);
     Ok(CourseSearchResult {
         page: Page {
             total_size: Some(i64::try_from(total).unwrap_or(i64::MAX)),
@@ -520,55 +527,6 @@ where
         has_all_words_match,
         all_words_indexed,
     })
-}
-
-/// `plan` for `part`'s matches, leaving out those of the description tier
-/// when it's a tier after it, whose FTS5 query for every word is `every`.
-fn matching(plan: Plan, part: Part, every: Option<&str>) -> Plan {
-    match (part, every) {
-        (Part::Words { query, every_word }, every) => {
-            let plan = plan.and("course_search MATCH ?", query);
-            match every {
-                Some(every) if !every_word => {
-                    plan.and(description::NOT_DESCRIBED, every.to_owned())
-                }
-                _ => plan,
-            }
-        }
-        (Part::Description, every) => {
-            let every = every.unwrap_or_default().to_owned();
-            plan.and(description::DESCRIBED, every.clone())
-                .and(description::NOT_MATCHED, every)
-        }
-    }
-}
-
-/// A course search's parts, in the order their matches rank: `matches`'
-/// tiers, with the description tier after those that match every word if
-/// the release is `described` and `query` has no number, and then the FTS5
-/// query for every word that tier matches, with typos if the query has any.
-/// A number in a description names another course, as a requisite, so a
-/// query with a number, such as "comp sci 300", is about the course it
-/// names, not the ones that mention it.
-fn parts(query: &Query, matches: &Match, described: bool) -> (Vec<Part>, Option<String>) {
-    let every_count = matches.every_count();
-    let mut parts: Vec<Part> = matches
-        .parts()
-        .into_iter()
-        .enumerate()
-        .map(|(i, query)| Part::Words {
-            query,
-            every_word: i < every_count,
-        })
-        .collect();
-    let has_number = query.words.iter().any(|word| is_number(word));
-    let every = (described && !has_number)
-        .then(|| matches.tiers(false).last().map(|every| (*every).to_owned()))
-        .flatten();
-    if every.is_some() {
-        parts.insert(every_count, Part::Description);
-    }
-    (parts, every)
 }
 
 /// The order of a course search's matches within a tier, best first, as an
@@ -640,17 +598,6 @@ fn relevance(
 const RECENT_GRADED: &str = "(SELECT recent.graded FROM temp.course_recent_graded AS recent \
      WHERE recent.course_id = course.course_id)";
 
-/// A part of a course search's results, each course in one.
-enum Part {
-    /// The courses whose number, subjects and titles match `query`, an FTS5
-    /// query for a tier's words ([`Match::parts`]), which matches
-    /// `every_word` or some.
-    Words { query: String, every_word: bool },
-    /// The courses whose description matches every word and whose number,
-    /// subjects and titles don't ([`description`]).
-    Description,
-}
-
 /// SQL that is 1 when a course's title, the full title if it has one, is
 /// `query`'s words, misspelled ones as [`Query::corrected`] corrects them,
 /// and 0 otherwise, for a query that joins the course as `course`. Case,
@@ -705,10 +652,31 @@ pub async fn corrected_course_query(
 /// Each search table's [`Vocabulary`], built from its `fts5vocab` table
 /// when its database opens or the first time a query needs it, and kept for
 /// as long as its database.
+/// With `described`, the release has course descriptions, whose words
+/// join the course table's without a count: a word only a description has,
+/// such as "matlab", is a word, not a typo of a title word, and no typo is
+/// corrected to it.
 #[derive(Default)]
-pub struct Vocabularies(Mutex<HashMap<&'static str, Arc<Vocabulary>>>);
+pub struct Vocabularies {
+    tables: Mutex<HashMap<&'static str, Arc<Vocabulary>>>,
+    described: bool,
+}
 
 impl Vocabularies {
+    /// The vocabularies of a release, which has course descriptions if
+    /// `described` ([`descriptions_match`]).
+    pub(crate) fn new(described: bool) -> Self {
+        Self {
+            described,
+            ..Self::default()
+        }
+    }
+
+    /// Whether the release has course descriptions to search.
+    pub(crate) fn described(&self) -> bool {
+        self.described
+    }
+
     /// Builds every search table's vocabulary, so no query waits for one.
     ///
     /// # Errors
@@ -726,7 +694,17 @@ impl Vocabularies {
             return Ok(Arc::clone(vocabulary));
         }
         // The table's name is one of the constants above, not input.
-        let sql = format!("SELECT term, doc FROM temp.{table}_vocabulary");
+        let sql = if self.described && table == COURSES.table {
+            // A word only descriptions have counts no rows: it's a word,
+            // not a typo, but no title has it to correct a typo to.
+            format!(
+                "SELECT term, MAX(doc) FROM (SELECT term, doc FROM temp.{table}_vocabulary \
+                 UNION ALL SELECT term, 0 FROM temp.{described}_vocabulary) GROUP BY term",
+                described = description::TABLE,
+            )
+        } else {
+            format!("SELECT term, doc FROM temp.{table}_vocabulary")
+        };
         let words: Vec<(String, i64)> = sqlx::query_as(AssertSqlSafe(sql)).fetch_all(pool).await?;
         let words = words
             .into_iter()
@@ -740,7 +718,7 @@ impl Vocabularies {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<&'static str, Arc<Vocabulary>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.tables.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -768,6 +746,14 @@ pub async fn prepare(conn: &mut SqliteConnection) -> sqlx::Result<()> {
             .execute(&mut *conn)
             .await?;
     }
+    // Read only for a release with descriptions; FTS5 looks for the table
+    // when it's read, not here.
+    sqlx::raw_sql(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.course_description_search_vocabulary \
+         USING fts5vocab(main, course_description_search, row)",
+    )
+    .execute(&mut *conn)
+    .await?;
     sqlx::raw_sql(
         "DROP TABLE IF EXISTS temp.course_recent_graded; \
          CREATE TABLE temp.course_recent_graded \
@@ -947,7 +933,8 @@ fn class(c: char) -> Option<Class> {
     }
 }
 
-mod description;
+pub(crate) mod description;
+mod parts;
 #[cfg(test)]
 mod ranking_suite;
 #[cfg(test)]

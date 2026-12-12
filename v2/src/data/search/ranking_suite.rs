@@ -105,7 +105,7 @@ async fn ranks_courses_taught_lately_first() {
 
     // A release that indexes descriptions finds a course by what it
     // teaches, after the courses titled with the words.
-    if db.has_description_search() {
+    if db.vocabularies().described() {
         let found = top(&db, "machine learning", 30).await;
         let place = |number: &str| found.iter().position(|c| c.number == number);
         let (titled, described) = (place("760"), place("540"));

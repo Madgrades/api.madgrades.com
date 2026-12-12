@@ -6,7 +6,7 @@
 //! Introduction to Artificial Intelligence without a description match
 //! outranking a title match.
 
-use super::{COURSES, POPULARITY};
+use sqlx::SqliteConnection;
 
 /// The table of course descriptions, each numbered as its course's
 /// `course_search` row.
@@ -27,24 +27,33 @@ pub(super) const NOT_DESCRIBED: &str = "course_search.rowid NOT IN \
 pub(super) const NOT_MATCHED: &str = "course_search.rowid NOT IN \
      (SELECT rowid FROM course_search WHERE course_search MATCH ?)";
 
-/// The order of the tier's matches, as [`super::relevance`] gives a tier's:
-/// courses taught lately first, most students first, then by how well the
-/// description matches `every`, the FTS5 query for every word, weighted by
-/// all-time popularity. Every match matches every word in a text much longer
-/// than a title, so how close a match is says less than in a title tier.
-pub(super) fn relevance(every: &str) -> (Vec<(&'static str, String)>, String) {
-    let every = every.replace('\'', "''");
-    let bm25 = format!(
-        "(SELECT BM25({TABLE}) FROM {TABLE} WHERE {TABLE} MATCH '{every}' \
-         AND {TABLE}.rowid = {courses}.rowid)",
-        courses = COURSES.table,
-    );
+/// The order of the tier's matches: courses taught lately first, most
+/// students a year first, then the rest by all-time students. Every match
+/// has every word in a text much longer than a title, so how well it
+/// matches says little, and its BM25, scored a row at a time, would cost
+/// as much as the rest of the search for a common word.
+pub(super) fn relevance() -> (Vec<(&'static str, String)>, String) {
     let fields = vec![
         ("recent_graded", super::RECENT_GRADED.to_owned()),
-        (
-            "relevance",
-            format!("{bm25} * (1 + {POPULARITY} * LN(1 + COALESCE(grades.graded, 0)))"),
-        ),
+        ("graded", "COALESCE(grades.graded, 0)".to_owned()),
     ];
-    (fields, "recent_graded desc, relevance".to_owned())
+    (fields, "recent_graded desc, graded desc".to_owned())
+}
+
+/// Whether every `course_description_search` row's rowid is its course's
+/// `course_grades` rowid, as course-db builds it, so a search can find a
+/// course's description by its `course_search` rowid. Only for a release
+/// that has the table.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub(crate) async fn descriptions_match(conn: &mut SqliteConnection) -> sqlx::Result<bool> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM course_description_search \
+         LEFT JOIN course_grades AS grades ON course_description_search.rowid = grades.rowid \
+         WHERE grades.course_id IS NOT course_description_search.course_id)",
+    )
+    .fetch_one(conn)
+    .await
 }
