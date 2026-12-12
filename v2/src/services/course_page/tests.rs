@@ -4,11 +4,11 @@
 use googletest::prelude::*;
 use tonic::Code;
 
-use super::{gpa_series, wire_term_source};
+use super::{Report, gpa_series, wire_term_source};
 use crate::{
     data::queries::course_page::{GpaCounts, TermCounts, TermSource},
     proto::madgrades::v2::{
-        CoursePageCourse, CoursePageSelection, ShowCoursePageRequest,
+        CoursePageCourse, CoursePageSelection, ShowCoursePageRequest, TermSource as WireTermSource,
         catalog_designations::Designation, course_page_service_client::CoursePageServiceClient,
     },
     services::testing::Server,
@@ -480,15 +480,18 @@ async fn shows_a_course_by_its_code_with_its_latest_listings() {
 
 #[gtest]
 fn builds_canonical_term_source_urls() {
-    let single = wire_term_source(&TermSource {
-        term_code: 1264,
-        pdf_page_start: Some(110),
-        pdf_page_end: Some(110),
-        clean_csv_line_start: Some(42),
-        clean_csv_line_end: Some(42),
-        raw_csv_line_start: Some(88),
-        raw_csv_line_end: Some(88),
-    })
+    let single = wire_term_source(
+        &TermSource {
+            term_code: 1264,
+            pdf_page_start: Some(110),
+            pdf_page_end: Some(110),
+            clean_csv_line_start: Some(42),
+            clean_csv_line_end: Some(42),
+            raw_csv_line_start: Some(88),
+            raw_csv_line_end: Some(88),
+        },
+        Report::Grades,
+    )
     .unwrap();
     expect_that!(
         single.pdf_url,
@@ -509,15 +512,18 @@ fn builds_canonical_term_source_urls() {
         )
     );
 
-    let range = wire_term_source(&TermSource {
-        term_code: 1252,
-        pdf_page_start: Some(10),
-        pdf_page_end: Some(12),
-        clean_csv_line_start: Some(100),
-        clean_csv_line_end: Some(105),
-        raw_csv_line_start: Some(210),
-        raw_csv_line_end: Some(216),
-    })
+    let range = wire_term_source(
+        &TermSource {
+            term_code: 1252,
+            pdf_page_start: Some(10),
+            pdf_page_end: Some(12),
+            clean_csv_line_start: Some(100),
+            clean_csv_line_end: Some(105),
+            raw_csv_line_start: Some(210),
+            raw_csv_line_end: Some(216),
+        },
+        Report::Grades,
+    )
     .unwrap();
     expect_that!(
         range.pdf_url,
@@ -538,15 +544,18 @@ fn builds_canonical_term_source_urls() {
         )
     );
 
-    let missing = wire_term_source(&TermSource {
-        term_code: 1244,
-        pdf_page_start: None,
-        pdf_page_end: None,
-        clean_csv_line_start: None,
-        clean_csv_line_end: None,
-        raw_csv_line_start: None,
-        raw_csv_line_end: None,
-    })
+    let missing = wire_term_source(
+        &TermSource {
+            term_code: 1244,
+            pdf_page_start: None,
+            pdf_page_end: None,
+            clean_csv_line_start: None,
+            clean_csv_line_end: None,
+            raw_csv_line_start: None,
+            raw_csv_line_end: None,
+        },
+        Report::Grades,
+    )
     .unwrap();
     expect_that!(missing.pdf_page_start, eq(0));
     expect_that!(missing.pdf_url, eq(""));
@@ -631,4 +640,111 @@ async fn returns_term_sources_when_provenance_columns_exist() {
             "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-PDGR.csv?plain=1#L210-L216"
         )
     );
+}
+
+#[gtest]
+fn builds_dir_source_urls_for_enrollment() {
+    let source = wire_term_source(
+        &TermSource {
+            term_code: 1252,
+            pdf_page_start: Some(213),
+            pdf_page_end: Some(214),
+            clean_csv_line_start: Some(9001),
+            clean_csv_line_end: Some(9030),
+            raw_csv_line_start: Some(9100),
+            raw_csv_line_end: Some(9130),
+        },
+        Report::Dir,
+    )
+    .unwrap();
+    expect_that!(
+        source.pdf_url,
+        eq(
+            "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/dir/1252-dir.pdf#page=213"
+        )
+    );
+    expect_that!(
+        source.clean_csv_url,
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/dir/1252.csv?plain=1#L9001-L9030"
+        )
+    );
+    expect_that!(
+        source.raw_csv_url,
+        eq(
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-DIR.csv?plain=1#L9100-L9130"
+        )
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn omits_enrollment_sources_on_database_without_section_provenance() {
+    let server = Server::start().await;
+    let page = show(&server, request(CS_252, "", "")).await;
+    expect_that!(page.enrollment_sources, is_empty());
+}
+
+#[gtest]
+#[tokio::test]
+async fn returns_enrollment_sources_across_listings_by_term() {
+    // CS 252 is cross-listed as E C E 252 (subject 320), whose sections
+    // print on other DIR pages; a section without a source is left out.
+    let server = Server::start_with_sql(
+        "ALTER TABLE sections ADD COLUMN pdf_page INTEGER;
+         ALTER TABLE sections ADD COLUMN raw_csv_line INTEGER;
+         ALTER TABLE sections ADD COLUMN clean_csv_line INTEGER;
+         UPDATE sections
+            SET pdf_page = 90 + CAST(section AS INTEGER),
+                raw_csv_line = 500 + CAST(section AS INTEGER),
+                clean_csv_line = 400 + CAST(section AS INTEGER)
+          WHERE term_code = 1244 AND subject_code = '266' AND course_number = '252';
+         UPDATE sections
+            SET pdf_page = 213, raw_csv_line = 9100, clean_csv_line = 9001
+          WHERE term_code = 1252 AND subject_code = '320' AND course_number = '252'
+            AND section = '001';
+         UPDATE sections
+            SET pdf_page = 214, raw_csv_line = 9130, clean_csv_line = 9030
+          WHERE term_code = 1252 AND subject_code = '266' AND course_number = '252'
+            AND section = '006';",
+    )
+    .await;
+    let page = show(&server, request(CS_252, "", "")).await;
+    expect_that!(
+        page.enrollment_sources,
+        elements_are![
+            all![
+                field!(WireTermSource.term_code, eq(&1244)),
+                field!(WireTermSource.pdf_page_start, eq(&91)),
+                field!(WireTermSource.pdf_page_end, eq(&95)),
+                field!(WireTermSource.raw_csv_line_start, eq(&501)),
+                field!(WireTermSource.raw_csv_line_end, eq(&505)),
+                field!(
+                    WireTermSource.pdf_url,
+                    eq(
+                        "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/dir/1244-dir.pdf#page=91"
+                    )
+                ),
+                field!(
+                    WireTermSource.clean_csv_url,
+                    eq(
+                        "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/dir/1244.csv?plain=1#L401-L405"
+                    )
+                ),
+            ],
+            all![
+                field!(WireTermSource.term_code, eq(&1252)),
+                field!(WireTermSource.pdf_page_start, eq(&213)),
+                field!(WireTermSource.pdf_page_end, eq(&214)),
+                field!(
+                    WireTermSource.raw_csv_url,
+                    eq(
+                        "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/1252-DIR.csv?plain=1#L9100-L9130"
+                    )
+                ),
+            ],
+        ]
+    );
+    // The grade citations are unchanged: still none without their columns.
+    expect_that!(page.term_sources, is_empty());
 }

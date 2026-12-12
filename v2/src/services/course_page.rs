@@ -243,14 +243,48 @@ fn page_course(
             Some(_) => gpa_series(&rows.terms, None)?,
             None => Vec::new(),
         },
-        term_sources: rows
-            .term_sources
-            .iter()
-            .map(wire_term_source)
-            .collect::<Result<_, Status>>()?,
+        term_sources: wire_term_sources(&rows.term_sources, Report::Grades)?,
+        enrollment_sources: wire_term_sources(&rows.enrollment_sources, Report::Dir)?,
         enrollment_rank: wire_enrollment_rank(rows.enrollment_rank.as_ref())?,
         designations: wire_designations(rows.designations.as_ref())?,
     })
+}
+
+/// Which of a term's registrar reports a [`TermSource`] cites, for its
+/// archive and course-data paths.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Report {
+    /// The grade report (PDGR): where grades come from.
+    Grades,
+    /// The Departmental Instructional Report (DIR): where enrollment,
+    /// sections and instructors come from.
+    Dir,
+}
+
+impl Report {
+    /// The PDF's path in madgrades-pdf-archive.
+    fn pdf_path(self, term_code: i32) -> String {
+        match self {
+            Self::Grades => format!("grades/{term_code}-grades.pdf"),
+            Self::Dir => format!("dir/{term_code}-dir.pdf"),
+        }
+    }
+
+    /// The cleaned CSV's path in madgrades-course-data.
+    fn clean_csv_path(self, term_code: i32) -> String {
+        match self {
+            Self::Grades => format!("clean/grades/{term_code}.csv"),
+            Self::Dir => format!("clean/dir/{term_code}.csv"),
+        }
+    }
+
+    /// The raw extracted CSV's path in madgrades-course-data.
+    fn raw_csv_path(self, term_code: i32) -> String {
+        match self {
+            Self::Grades => format!("raw/{term_code}-PDGR.csv"),
+            Self::Dir => format!("raw/{term_code}-DIR.csv"),
+        }
+    }
 }
 
 fn wire_enrollment_rank(
@@ -290,9 +324,23 @@ fn wire_designations(line: Option<&Designations>) -> Result<Option<CatalogDesign
     }))
 }
 
+/// Converts `sources` to their wire messages, citing `report`.
+fn wire_term_sources(
+    sources: &[TermSource],
+    report: Report,
+) -> Result<Vec<WireTermSource>, Status> {
+    sources
+        .iter()
+        .map(|source| wire_term_source(source, report))
+        .collect()
+}
+
 /// Converts a database `TermSource` row to its wire message with canonical
-/// PDF and GitHub CSV URLs.
-pub(super) fn wire_term_source(source: &TermSource) -> Result<WireTermSource, Status> {
+/// PDF and GitHub CSV URLs for `report`.
+pub(super) fn wire_term_source(
+    source: &TermSource,
+    report: Report,
+) -> Result<WireTermSource, Status> {
     let term_code = int32("term_code", source.term_code)?;
     let pdf_page_start = optional_int32("pdf_page_start", source.pdf_page_start)?;
     let pdf_page_end = optional_int32("pdf_page_end", source.pdf_page_end)?;
@@ -303,21 +351,24 @@ pub(super) fn wire_term_source(source: &TermSource) -> Result<WireTermSource, St
 
     let pdf_url = if pdf_page_start > 0 {
         format!(
-            "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/grades/{term_code}-grades.pdf#page={pdf_page_start}"
+            "https://raw.githubusercontent.com/Madgrades/madgrades-pdf-archive/main/{}#page={pdf_page_start}",
+            report.pdf_path(term_code)
         )
     } else {
         String::new()
     };
     let clean_csv_url = github_line_url(
         &format!(
-            "https://github.com/Madgrades/madgrades-course-data/blob/main/clean/grades/{term_code}.csv"
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/{}",
+            report.clean_csv_path(term_code)
         ),
         clean_csv_line_start,
         clean_csv_line_end,
     );
     let raw_csv_url = github_line_url(
         &format!(
-            "https://github.com/Madgrades/madgrades-course-data/blob/main/raw/{term_code}-PDGR.csv"
+            "https://github.com/Madgrades/madgrades-course-data/blob/main/{}",
+            report.raw_csv_path(term_code)
         ),
         raw_csv_line_start,
         raw_csv_line_end,

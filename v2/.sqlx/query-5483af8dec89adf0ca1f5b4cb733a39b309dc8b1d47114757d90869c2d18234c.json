@@ -1,0 +1,74 @@
+{
+  "db_name": "SQLite",
+  "query": "-- The newest Guide edition that printed any course's current requisites,\n-- with its PDF.\nSELECT\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_course_requisite AS requisite\nINNER JOIN source_file AS pdf ON requisite.source_file_id = pdf.source_file_id\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nORDER BY edition.seq DESC\nLIMIT 1\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "edition_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "edition_id"
+          }
+        }
+      },
+      {
+        "name": "edition_key!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "key"
+          }
+        }
+      },
+      {
+        "name": "edition_url!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_edition",
+            "name": "url"
+          }
+        }
+      },
+      {
+        "name": "path!: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "path"
+          }
+        }
+      },
+      {
+        "name": "archive_commit!: String",
+        "ordinal": 4,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "archive_commit"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "5483af8dec89adf0ca1f5b4cb733a39b309dc8b1d47114757d90869c2d18234c"
+}
