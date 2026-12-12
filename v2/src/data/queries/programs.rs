@@ -67,6 +67,31 @@ pub struct Program {
     pub source: CatalogSource,
 }
 
+/// How much of a requirement group the Guide asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rule {
+    /// Every course of the group.
+    All,
+    /// This many of its items.
+    Courses(i64),
+    /// At least this many credits from it.
+    Credits(i64),
+}
+
+impl Rule {
+    /// The rule in course-db's `rule` and `rule_count` columns, or `None`
+    /// when the Guide states none; `Err` when the two disagree.
+    fn parse(rule: Option<&str>, count: Option<i64>) -> std::result::Result<Option<Self>, String> {
+        match (rule, count) {
+            (None, None) => Ok(None),
+            (Some("all"), None) => Ok(Some(Self::All)),
+            (Some("courses"), Some(n)) if n > 0 => Ok(Some(Self::Courses(n))),
+            (Some("credits"), Some(n)) if n > 0 => Ok(Some(Self::Credits(n))),
+            (rule, count) => Err(format!("rule {rule:?} with count {count:?}")),
+        }
+    }
+}
+
 /// A group of a program's requirements.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
@@ -76,6 +101,8 @@ pub struct Group {
     pub section: String,
     /// Its own label, if any.
     pub label: Option<String>,
+    /// How much of it the Guide asks for, if it says.
+    pub rule: Option<Rule>,
     /// The fewest credits printed, if any.
     pub credits_min: Option<i64>,
     /// The most credits printed, if any.
@@ -267,6 +294,8 @@ pub async fn get(db: &Database, key: &str) -> Result<(Program, Vec<Group>)> {
             Group {
                 number: row.number,
                 section: row.section,
+                rule: Rule::parse(row.rule.as_deref(), row.rule_count)
+                    .map_err(|e| invalid_row(key, &format!("group {}: {e}", row.number)))?,
                 label: row.label,
                 credits_min: row.credits_min,
                 credits_max: row.credits_max,
@@ -362,6 +391,24 @@ mod tests {
         let first = &groups[0].items[0].alternatives[0];
         expect_that!(first.listings, elements_are![eq("MATH 221")]);
         expect_that!(first.source.page, some(eq(759)));
+    }
+
+    #[gtest]
+    fn reads_a_group_s_rule_only_when_its_columns_agree() {
+        expect_that!(Rule::parse(None, None), ok(none()));
+        expect_that!(Rule::parse(Some("all"), None), ok(some(eq(&Rule::All))));
+        expect_that!(
+            Rule::parse(Some("courses"), Some(2)),
+            ok(some(eq(&Rule::Courses(2))))
+        );
+        expect_that!(
+            Rule::parse(Some("credits"), Some(9)),
+            ok(some(eq(&Rule::Credits(9))))
+        );
+        expect_that!(Rule::parse(Some("courses"), None), err(anything()));
+        expect_that!(Rule::parse(Some("all"), Some(1)), err(anything()));
+        expect_that!(Rule::parse(None, Some(1)), err(anything()));
+        expect_that!(Rule::parse(Some("some"), Some(1)), err(anything()));
     }
 
     #[gtest]

@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- A program's requirement groups, in order, with where each was printed.\nSELECT\n  requirement_group.group_number AS \"number!: i64\",\n  requirement_group.section AS \"section!: String\",\n  requirement_group.label AS \"label?: String\",\n  requirement_group.credits_min AS \"credits_min?: i64\",\n  requirement_group.credits_max AS \"credits_max?: i64\",\n  requirement_group.source_page AS \"page?: i64\",\n  requirement_group.source_column AS \"column?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_program_requirement_group AS requirement_group\nINNER JOIN source_file AS pdf USING (source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE requirement_group.program_key = ?1\nORDER BY requirement_group.group_number\n",
+  "query": "-- A program's requirement groups, in order, with where each was printed.\nSELECT\n  requirement_group.group_number AS \"number!: i64\",\n  requirement_group.section AS \"section!: String\",\n  requirement_group.label AS \"label?: String\",\n  requirement_group.rule AS \"rule?: String\",\n  requirement_group.rule_count AS \"rule_count?: i64\",\n  requirement_group.credits_min AS \"credits_min?: i64\",\n  requirement_group.credits_max AS \"credits_max?: i64\",\n  requirement_group.source_page AS \"page?: i64\",\n  requirement_group.source_column AS \"column?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_program_requirement_group AS requirement_group\nINNER JOIN source_file AS pdf USING (source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE requirement_group.program_key = ?1\nORDER BY requirement_group.group_number\n",
   "describe": {
     "columns": [
       {
@@ -37,8 +37,30 @@
         }
       },
       {
-        "name": "credits_min?: i64",
+        "name": "rule?: String",
         "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_group",
+            "name": "rule"
+          }
+        }
+      },
+      {
+        "name": "rule_count?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "current_program_requirement_group",
+            "name": "rule_count"
+          }
+        }
+      },
+      {
+        "name": "credits_min?: i64",
+        "ordinal": 5,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -49,7 +71,7 @@
       },
       {
         "name": "credits_max?: i64",
-        "ordinal": 4,
+        "ordinal": 6,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -60,7 +82,7 @@
       },
       {
         "name": "page?: i64",
-        "ordinal": 5,
+        "ordinal": 7,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -71,7 +93,7 @@
       },
       {
         "name": "column?: i64",
-        "ordinal": 6,
+        "ordinal": 8,
         "type_info": "Integer",
         "origin": {
           "Table": {
@@ -82,7 +104,7 @@
       },
       {
         "name": "edition_id!: String",
-        "ordinal": 7,
+        "ordinal": 9,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -93,7 +115,7 @@
       },
       {
         "name": "edition_key!: String",
-        "ordinal": 8,
+        "ordinal": 10,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -104,7 +126,7 @@
       },
       {
         "name": "edition_url!: String",
-        "ordinal": 9,
+        "ordinal": 11,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -115,7 +137,7 @@
       },
       {
         "name": "path!: String",
-        "ordinal": 10,
+        "ordinal": 12,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -126,7 +148,7 @@
       },
       {
         "name": "archive_commit!: String",
-        "ordinal": 11,
+        "ordinal": 13,
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -147,6 +169,8 @@
       true,
       true,
       true,
+      true,
+      true,
       false,
       false,
       false,
@@ -154,5 +178,5 @@
       false
     ]
   },
-  "hash": "f524c9f6797dec700999ab589e0688416a73838595066ad88ccc8dfe8a83a4ed"
+  "hash": "eb00a872f28b1574fa1c1285508fc5ede856431902d45900a595a9a5188d5c30"
 }
