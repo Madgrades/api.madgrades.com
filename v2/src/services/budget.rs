@@ -24,7 +24,7 @@ use crate::{
         Limit,
         site_key::{self, Origin},
     },
-    data::Database,
+    data::{Database, search},
     proto::madgrades::v2::{
         BatchGetInstructorsRequest, GetCourseGradesRequest, GetCourseOfferingGradesRequest,
         GetCourseOfferingRequest, GetCourseRequest, GetInstructorGradesRequest,
@@ -111,6 +111,8 @@ struct Worst {
     instructor: String,
     /// The subject with the most offerings.
     subject: String,
+    /// The slug of the Guide course designation with the most courses.
+    designation: String,
     /// The 100 instructors with the most grades.
     instructors: Vec<String>,
 }
@@ -159,6 +161,13 @@ async fn worst(db: &Database) -> Worst {
         one("SELECT instructor_id FROM teachings GROUP BY 1 ORDER BY count(*) DESC LIMIT 1").await;
     let subject =
         one("SELECT subject_code FROM offerings GROUP BY 1 ORDER BY count(*) DESC LIMIT 1").await;
+    let (category, value): (String, String) = sqlx::query_as(
+        "SELECT category, value FROM current_course_designation \
+         GROUP BY 1, 2 ORDER BY count(DISTINCT course_id) DESC LIMIT 1",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
     let instructors = sqlx::query_scalar(
         "SELECT instructor_id FROM instructor_grades ORDER BY graded DESC LIMIT 100",
     )
@@ -173,6 +182,7 @@ async fn worst(db: &Database) -> Worst {
         sectioned_course,
         instructor,
         subject,
+        designation: search::slug(&category, &value),
         instructors,
     }
 }
@@ -328,7 +338,7 @@ fn calls(worst: &Worst) -> Vec<Call> {
     calls.extend(other_calls(worst));
     calls.extend(list_calls(&subject));
     calls.extend(search_calls(&subject, &instructor));
-    calls.extend(page_calls::calls(&subject, &instructor));
+    calls.extend(page_calls::calls(&subject, &instructor, &worst.designation));
     calls
 }
 

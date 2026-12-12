@@ -333,7 +333,7 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Course>> 
 ///
 /// Returns [`Error::InvalidArgument`] if `request` isn't valid.
 pub async fn search(db: &Database, request: &CourseSearchRequest) -> Result<Page<Course>> {
-    Ok(search_when(db, request, WhenOffered::default(), &[])
+    Ok(search_when(db, request, &WhenOffered::default(), &[])
         .await?
         .page)
 }
@@ -405,7 +405,7 @@ impl LevelBands {
 }
 
 /// Extra offering filters on courses beyond the public AIP-160 `filter`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WhenOffered {
     /// Filter to courses offered in this specific term code.
     pub term_code: Option<i64>,
@@ -418,7 +418,14 @@ pub struct WhenOffered {
     pub level_range: Option<(i64, i64)>,
     /// Filter to courses in any of these level bands (`100`..`600`, `700` for 700+).
     pub levels: LevelBands,
+    /// Filter to these courses' IDs: those with every one of the search
+    /// page's Guide course designations ([`search::courses_with_all`]).
+    pub designated: Option<search::DesignatedCourses>,
 }
+
+/// The condition that keeps the courses whose IDs are in the JSON array
+/// bound to its `?`.
+const IDS_CONDITION: &str = "grades.course_id IN (SELECT ids.value FROM JSON_EACH(?) AS ids)";
 
 /// The result of a course search with [`WhenOffered`] filters, including match
 /// tier metadata.
@@ -485,7 +492,7 @@ fn pattern_condition(pattern: OfferingPattern) -> Option<&'static str> {
     }
 }
 
-async fn when_conditions(db: &Database, when: WhenOffered) -> Result<Vec<(&'static str, Value)>> {
+async fn when_conditions(db: &Database, when: &WhenOffered) -> Result<Vec<(&'static str, Value)>> {
     let mut conditions = Vec::new();
     if let Some(term_code) = when.term_code {
         conditions.push((TERM_CODE_CONDITION, Value::Integer(term_code)));
@@ -526,6 +533,9 @@ async fn when_conditions(db: &Database, when: WhenOffered) -> Result<Vec<(&'stat
             Value::Text(when.levels.as_json()),
         ));
     }
+    if let Some(ids) = &when.designated {
+        conditions.push((IDS_CONDITION, Value::Text(ids.ids_json().to_owned())));
+    }
     Ok(conditions)
 }
 
@@ -538,7 +548,7 @@ async fn when_conditions(db: &Database, when: WhenOffered) -> Result<Vec<(&'stat
 pub async fn list_when(
     db: &Database,
     request: &ListRequest,
-    when: WhenOffered,
+    when: &WhenOffered,
 ) -> Result<Page<Course>> {
     let plan = Plan::new(request, ORDER, FILTERS, "", "grades.course_id")?;
     list_planned(db, plan, when).await
@@ -554,7 +564,7 @@ pub async fn list_when(
 pub async fn list_when_by_term_graded(
     db: &Database,
     request: &ListRequest,
-    when: WhenOffered,
+    when: &WhenOffered,
     term_code: i64,
 ) -> Result<Page<Course>> {
     let plan = Plan::new(request, ORDER, FILTERS, "", "grades.course_id")?
@@ -568,7 +578,7 @@ const TERM_GRADED: &str = "(SELECT COALESCE(SUM(term_grades.a_count + term_grade
     + term_grades.f_count), 0) FROM mv_course_terms AS term_grades \
     WHERE term_grades.course_id = grades.course_id AND term_grades.term_code = ?)";
 
-async fn list_planned(db: &Database, plan: Plan, when: WhenOffered) -> Result<Page<Course>> {
+async fn list_planned(db: &Database, plan: Plan, when: &WhenOffered) -> Result<Page<Course>> {
     let mut plan = plan.counting_from(COUNT);
     for (condition, value) in when_conditions(db, when).await? {
         plan = plan.and(condition, value);
@@ -611,7 +621,7 @@ pub async fn term_graded(
 pub async fn search_when(
     db: &Database,
     request: &CourseSearchRequest,
-    when: WhenOffered,
+    when: &WhenOffered,
     exclude_ids: &[String],
 ) -> Result<CourseSearchPage> {
     let extra = when_conditions(db, when).await?;
@@ -647,7 +657,7 @@ pub async fn matching_ids(
     db: &Database,
     query: &search::Query,
     subject_names: &[String],
-    when: WhenOffered,
+    when: &WhenOffered,
     candidate_ids: &[String],
 ) -> Result<Vec<String>> {
     if candidate_ids.is_empty() {
@@ -658,7 +668,7 @@ pub async fn matching_ids(
     let request = CourseSearchRequest::from_query(query.clone(), list);
     let mut extra = when_conditions(db, when).await?;
     extra.push((
-        "grades.course_id IN (SELECT ids.value FROM JSON_EACH(?) AS ids)",
+        IDS_CONDITION,
         Value::Text(ids_json(candidate_ids.iter().map(String::as_str))),
     ));
     let found = search::courses_where::<Row>(
@@ -684,7 +694,7 @@ pub async fn taught_by(
     db: &Database,
     instructor_id: &str,
     subject_codes: &[String],
-    when: WhenOffered,
+    when: &WhenOffered,
     sort: TaughtSort,
 ) -> Result<Vec<InstructorCourseMatch>> {
     let mut query = QueryBuilder::<Sqlite>::new(
@@ -743,6 +753,11 @@ pub async fn taught_by(
         );
         query.push_bind(when.levels.as_json());
         query.push(") AS levels)");
+    }
+    if let Some(ids) = &when.designated {
+        query.push(" AND instructor_course.course_id IN (SELECT ids.value FROM JSON_EACH(");
+        query.push_bind(ids.ids_json().to_owned());
+        query.push(") AS ids)");
     }
     query.push(match sort {
         TaughtSort::Recent => {
