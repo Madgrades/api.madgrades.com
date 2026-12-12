@@ -39,9 +39,9 @@ use crate::{
         search::{self, CourseSearchRequest},
     },
     proto::madgrades::v2::{
-        MatchedInstructor, OfferingPattern, SearchPageCourse, SearchPageInstructor, SearchPageSort,
-        ShowSearchPageRequest, ShowSearchPageResponse, Subject, SuggestRequest, SuggestResponse,
-        search_page_service_server,
+        CourseDesignation, MatchedInstructor, OfferingPattern, SearchPageCourse,
+        SearchPageInstructor, SearchPageSort, ShowSearchPageRequest, ShowSearchPageResponse,
+        Subject, SuggestRequest, SuggestResponse, search_page_service_server,
     },
 };
 
@@ -69,6 +69,7 @@ pub(super) struct SearchPageService {
 }
 
 /// A search page's request, parsed.
+#[derive(Clone)]
 struct Page {
     /// The words, trimmed; empty lists every course.
     query: String,
@@ -76,7 +77,11 @@ struct Page {
     filters: Filters,
     offset: usize,
     compare_course: Option<CourseName>,
+    /// Without `designated`, which [`show`] sets from `designations`.
     when: WhenOffered,
+    /// The Guide course designations' slugs, which the release's
+    /// designations resolve.
+    designations: Vec<String>,
 }
 
 impl Page {
@@ -121,6 +126,7 @@ impl Page {
                 levels,
                 ..WhenOffered::default()
             },
+            designations: request.designations.clone(),
         })
     }
 
@@ -147,6 +153,8 @@ impl Page {
 /// A parsed `Suggest` request.
 struct Suggest {
     query: search::Query,
+    /// The query as typed, for the designations it names.
+    text: String,
     limit: usize,
 }
 
@@ -160,7 +168,11 @@ impl Suggest {
                 .min(MAX_SUGGEST_COURSES),
             _ => return Err(Status::invalid_argument("limit can't be negative.")),
         };
-        Ok(Self { query, limit })
+        Ok(Self {
+            query,
+            text: request.query.clone(),
+            limit,
+        })
     }
 }
 
@@ -198,15 +210,21 @@ impl search_page_service_server::SearchPageService for SearchPageService {
 }
 
 async fn suggest(db: &Database, req: &Suggest) -> Result<SuggestResponse, Status> {
-    let (courses, subjects, instructors) = tokio::try_join!(
+    let (courses, subjects, instructors, designations) = tokio::try_join!(
         suggest_courses(db, &req.query, req.limit),
         suggest_subjects(db, &req.query),
         suggest_instructors(db, &req.query),
+        async { Ok::<_, Status>(db.designations().await?) },
     )?;
     Ok(SuggestResponse {
         courses,
         subjects,
         instructors,
+        designations: designations
+            .suggest(&req.text, SUGGEST_ENTITY_LIMIT)
+            .into_iter()
+            .map(wire_designation)
+            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -224,7 +242,7 @@ async fn suggest_courses(
         async { Ok::<_, Status>(courses::batch_get(db, &exact_ids).await?) },
         async {
             Ok::<_, Status>(
-                courses::search_when(db, &request, WhenOffered::default(), &exact_ids)
+                courses::search_when(db, &request, &WhenOffered::default(), &exact_ids)
                     .await?
                     .page
                     .items,
@@ -253,13 +271,14 @@ async fn exact_courses(
     db: &Database,
     exact: Option<&search::ExactMatch>,
     picked: &Picked,
-    when: WhenOffered,
+    when: &WhenOffered,
 ) -> Result<Vec<Course>, Status> {
     let Some(exact) = exact else {
         return Ok(Vec::new());
     };
     let instructors = picked.instructor_names();
-    if picked.subject_names.is_empty() && instructors.is_empty() && when == WhenOffered::default() {
+    if picked.subject_names.is_empty() && instructors.is_empty() && *when == WhenOffered::default()
+    {
         return Ok(courses::batch_get(db, &exact.course_ids).await?);
     }
     let subjects: Vec<String> = exact
@@ -307,6 +326,14 @@ async fn read_search_instructors(
 }
 
 async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Status> {
+    let designations = db.designations().await?.named(&page.designations)?;
+    let page = &Page {
+        when: WhenOffered {
+            designated: search::courses_with_all(&designations),
+            ..page.when.clone()
+        },
+        ..page.clone()
+    };
     // The filters' instructors that exist go into the search, so they're
     // read first; the compared course meanwhile.
     let (picked, compared) = tokio::try_join!(
@@ -321,6 +348,10 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
     if let Some(term_code) = page.when.term_code {
         with_term_graded(db, &mut response, term_code).await?;
     }
+    response.designations = designations
+        .into_iter()
+        .map(wire_designation)
+        .collect::<Result<_, _>>()?;
     Ok(response)
 }
 
@@ -371,9 +402,9 @@ async fn show_unfiltered(
     // A term's courses without a sort come largest in that term first.
     let found = match (page.sort, page.when.term_code) {
         (SearchPageSort::Unspecified, Some(term_code)) => {
-            courses::list_when_by_term_graded(db, &list, page.when, term_code).await?
+            courses::list_when_by_term_graded(db, &list, &page.when, term_code).await?
         }
-        _ => courses::list_when(db, &list, page.when).await?,
+        _ => courses::list_when(db, &list, &page.when).await?,
     };
     let total = found.total_size.unwrap_or_default();
     build_response(
@@ -410,8 +441,8 @@ async fn show_query(
         .map_or_else(Vec::new, |e| e.course_ids.clone());
     let shown = exact.as_ref().filter(|_| page.offset == 0);
     let (exact, text_result, corrected, matching_ids) = tokio::try_join!(
-        exact_courses(db, shown, &picked, page.when),
-        async { Ok(courses::search_when(db, &search_req, page.when, &exact_ids).await?) },
+        exact_courses(db, shown, &picked, &page.when),
+        async { Ok(courses::search_when(db, &search_req, &page.when, &exact_ids).await?) },
         async { Ok(search::corrected_course_query(db, &search_req).await?) },
         async { Ok(search::instructors(db, &parsed_query, MATCHING_INSTRUCTORS_LIMIT).await?) },
     )?;
@@ -423,11 +454,15 @@ async fn show_query(
     let (matching_instructors, taught) =
         tokio::try_join!(read_search_instructors(db, &matching_ids), async {
             match top_id {
-                Some(id) => {
-                    courses::taught_by(db, id, &picked.subject_codes, page.when, page.taught_sort())
-                        .await
-                        .map_err(Status::from)
-                }
+                Some(id) => courses::taught_by(
+                    db,
+                    id,
+                    &picked.subject_codes,
+                    &page.when,
+                    page.taught_sort(),
+                )
+                .await
+                .map_err(Status::from),
                 None => Ok(Vec::new()),
             }
         })?;
@@ -535,7 +570,7 @@ async fn merge_with_taught(
             db,
             parsed_query,
             &picked.subject_names,
-            page.when,
+            &page.when,
             &taught_ids,
         )
         .await?
@@ -591,7 +626,7 @@ async fn merge_prefer_instructor(
             .any_of("subjects", &picked.subject_names)
             .any_of("instructors", &picked.instructor_names());
         let req = CourseSearchRequest::from_query(parsed_query.clone(), list);
-        let extra = courses::search_when(db, &req, page.when, &taught_ids).await?;
+        let extra = courses::search_when(db, &req, &page.when, &taught_ids).await?;
         let count = usize::try_from(extra.page.total_size.unwrap_or_default()).unwrap_or(0);
         if remaining > 0 {
             items.extend(extra.page.items.into_iter().take(remaining));
@@ -672,6 +707,7 @@ async fn build_response(
             .iter()
             .map(|c| exact_card(c, &abbreviations, &summaries))
             .collect::<Result<_, _>>()?,
+        designations: Vec::new(),
     })
 }
 
@@ -689,6 +725,18 @@ async fn compared(
         Err(Error::NotFound(_)) => Ok(None),
         Err(error) => Err(error.into()),
     }
+}
+
+fn wire_designation(designation: &search::Designation) -> Result<CourseDesignation, Status> {
+    Ok(CourseDesignation {
+        slug: designation.slug.clone(),
+        category: designation.category.clone(),
+        value: designation.value.clone(),
+        course_count: int32(
+            "course_count",
+            i64::try_from(designation.course_count()).unwrap_or(i64::MAX),
+        )?,
+    })
 }
 
 fn wire_search_instructor(instructor: SearchInstructor) -> Result<SearchPageInstructor, Status> {

@@ -433,6 +433,8 @@ pub struct Database {
     has_requisite_links: bool,
     /// The requisite links, read the first time a page asks for them.
     requisite_graph: OnceCell<RequisiteGraph>,
+    /// The Guide's course designations, read when the release opens.
+    designations: OnceCell<search::Designations>,
     /// Where the raw CSVs' rows start, read the first time a page asks.
     raw_csv_rows: OnceCell<RawCsvRows>,
 }
@@ -512,16 +514,20 @@ impl Database {
             has_term_sources,
             has_section_sources,
             has_requisite_links,
-            vocabularies: search::Vocabularies::new(checked.has_description_search),
+            vocabularies: checked.vocabularies,
             ..Self::with_pool(path.clone(), version, pool)
         };
-        // Search reads the vocabularies and how to join its matches on every
-        // query, so they're read before the first. Where the raw CSV rows
-        // start takes seconds to read on a slow server, so it's read here
-        // too, rather than on the first course page.
-        let loaded = tokio::try_join!(db.vocabularies.load(db.pool()), db.search_rowids(), async {
-            db.raw_csv_rows().await.map(drop)
-        },);
+        // Search reads the vocabularies, the designations and how to join
+        // its matches on every query, so they're read before the first.
+        // Where the raw CSV rows start takes seconds to read on a slow
+        // server, so it's read here too, rather than on the first course
+        // page.
+        let loaded = tokio::try_join!(
+            db.vocabularies.load(db.pool()),
+            db.search_rowids(),
+            async { db.designations().await.map(drop) },
+            async { db.raw_csv_rows().await.map(drop) },
+        );
         loaded.map_err(|error| OpenError::Invalid {
             path,
             source: sqlx::Error::Protocol(error.to_string()),
@@ -543,6 +549,7 @@ impl Database {
             has_section_sources: false,
             has_requisite_links: false,
             requisite_graph: OnceCell::new(),
+            designations: OnceCell::new(),
             raw_csv_rows: OnceCell::new(),
         }
     }
@@ -615,6 +622,13 @@ impl Database {
             .await
     }
 
+    /// The release's Guide course designations, read once, when it opens.
+    pub async fn designations(&self) -> Result<&search::Designations, super::Error> {
+        self.designations
+            .get_or_try_init(|| search::Designations::load(self))
+            .await
+    }
+
     /// Where the release's raw CSV rows start, read once, the first time
     /// it's asked for.
     pub async fn raw_csv_rows(&self) -> Result<&RawCsvRows, super::Error> {
@@ -639,10 +653,6 @@ impl fmt::Debug for Database {
 }
 
 /// What [`check`] found in a file.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "a flag per table older releases lack"
-)]
 struct Checked {
     /// Whether `mv_course_terms` includes the optional provenance columns.
     has_term_sources: bool,
@@ -650,9 +660,9 @@ struct Checked {
     has_section_sources: bool,
     /// Whether it has course-db's requisite links.
     has_requisite_links: bool,
-    /// Whether it indexes course descriptions for search, numbered as
-    /// `course_grades` ([`search::description::descriptions_match`]).
-    has_description_search: bool,
+    /// Its search vocabularies, to build, with descriptions if it has them
+    /// ([`search::description::searchable`]).
+    vocabularies: search::Vocabularies,
     /// How many grade reports small enough to be redacted have counts.
     small_reports: i64,
 }
@@ -710,14 +720,12 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
     let has_section_sources = SECTION_PROVENANCE_COLUMNS
         .iter()
         .all(|column| section_columns.contains(*column));
-    let (has_requisite_links, has_description_search): (bool, bool) = sqlx::query_as(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'current_course_requisite_edge'), \
-         EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'course_description_search')",
+    let has_requisite_links: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'current_course_requisite_edge')",
     )
     .fetch_one(&mut connection)
     .await?;
-    let has_description_search =
-        has_description_search && search::description::descriptions_match(&mut connection).await?;
+    let described = search::description::searchable(&mut connection).await?;
     let small_reports = redact::count_small_reports(&mut connection).await?;
     configure(&mut connection).await?;
     connection.close().await?;
@@ -725,7 +733,7 @@ async fn check(options: &SqliteConnectOptions) -> sqlx::Result<Checked> {
         has_term_sources,
         has_section_sources,
         has_requisite_links,
-        has_description_search,
+        vocabularies: search::Vocabularies::new(described),
         small_reports,
     })
 }

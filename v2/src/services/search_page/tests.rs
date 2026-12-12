@@ -882,3 +882,5 @@ async fn filters_by_course_level_bands_with_and_without_query() {
         expect_that!(err.code(), eq(Code::InvalidArgument));
     }
 }
+
+mod designations;

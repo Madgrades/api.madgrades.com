@@ -42,7 +42,7 @@ async fn top(db: &Database, query: &str, n: i32) -> Vec<courses::Course> {
         .unwrap()
         .map_or_else(Vec::new, |exact| exact.course_ids);
     let request = CourseSearchRequest::parse(query, n, "", 0, "", "").unwrap();
-    courses::search_when(db, &request, courses::WhenOffered::default(), &exact)
+    courses::search_when(db, &request, &courses::WhenOffered::default(), &exact)
         .await
         .unwrap()
         .page

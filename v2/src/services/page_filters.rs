@@ -25,6 +25,7 @@ use crate::{
 };
 
 /// A page's subject and instructor filters, parsed from its request.
+#[derive(Clone)]
 pub(super) struct Filters {
     subjects: Vec<String>,
     instructors: Vec<String>,

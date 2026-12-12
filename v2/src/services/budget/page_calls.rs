@@ -30,9 +30,10 @@ const VIEWS: [(ExploreEntity, &str, i32, i32); 3] = [
 /// and a few small reads, so it has that method's budget; so does a filtered
 /// explore page, which reads the filters' subquery as ListCourses does,
 /// until #216.
-pub(super) fn calls(subject: &str, instructor: &str) -> Vec<Call> {
+pub(super) fn calls(subject: &str, instructor: &str, designation: &str) -> Vec<Call> {
     let mut calls = explore_calls(subject, instructor);
     calls.extend(search_calls(subject, instructor));
+    calls.extend(designation_calls(designation));
     calls.extend(typical_calls());
     calls
 }
@@ -174,6 +175,37 @@ fn search_calls(subject: &str, instructor: &str) -> Vec<Call> {
                 subjects: vec![subject.to_owned()],
                 ..ShowSearchPageRequest::default()
             },
+        ),
+    ]
+}
+
+/// The search page filtered by the Guide course designation with the most
+/// courses, which binds the most course IDs, with and without words, and a
+/// suggestion that names designations.
+fn designation_calls(designation: &str) -> Vec<Call> {
+    let designated = |query: &str| ShowSearchPageRequest {
+        query: query.to_owned(),
+        designations: vec![designation.to_owned()],
+        ..ShowSearchPageRequest::default()
+    };
+    vec![
+        call(
+            "ShowSearchPage no words, largest designation",
+            LIST_COURSES_MS,
+            Rpc::ShowSearchPage(designated("")),
+        ),
+        call(
+            "ShowSearchPage \"intro\", largest designation",
+            SEARCH_COURSES_MS,
+            Rpc::ShowSearchPage(designated("intro")),
+        ),
+        call(
+            "Suggest \"gen ed social\"",
+            TYPICAL_SEARCH_MS,
+            Rpc::Suggest(SuggestRequest {
+                query: "gen ed social".to_owned(),
+                limit: 0,
+            }),
         ),
     ]
 }

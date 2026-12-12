@@ -1,0 +1,50 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Every course's labels on its Course Designation line in the newest Guide.\n-- A course repeats a label only when the Guide prints it twice, which the\n-- server reads as once.\nSELECT\n  designation.category AS \"category!: String\",\n  designation.value AS \"value!: String\",\n  designation.course_id AS \"course_id!: String\"\nFROM current_course_designation AS designation\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "category!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_designation",
+            "name": "category"
+          }
+        }
+      },
+      {
+        "name": "value!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_designation",
+            "name": "value"
+          }
+        }
+      },
+      {
+        "name": "course_id!: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_designation",
+            "name": "course_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d2f84cefbfb490d46fce3ca79b92d68b249c4713548a2a5ab94642d6af4e62af"
+}

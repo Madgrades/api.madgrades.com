@@ -45,15 +45,22 @@ pub(super) fn relevance() -> (Vec<(&'static str, String)>, String) {
     (fields, "recent_graded desc, graded desc".to_owned())
 }
 
-/// Whether every `course_description_search` row's rowid is its course's
-/// `course_grades` rowid, as course-db builds it, so a search can find a
-/// course's description by its `course_search` rowid. Only for a release
-/// that has the table.
+/// Whether the release has `course_description_search` and every row's
+/// rowid is its course's `course_grades` rowid, as course-db builds it, so
+/// a search can find a course's description by its `course_search` rowid.
 ///
 /// # Errors
 ///
 /// Returns an error if SQLite fails.
-pub(crate) async fn descriptions_match(conn: &mut SqliteConnection) -> sqlx::Result<bool> {
+pub(crate) async fn searchable(conn: &mut SqliteConnection) -> sqlx::Result<bool> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'course_description_search')",
+    )
+    .fetch_one(&mut *conn)
+    .await?;
+    if !exists {
+        return Ok(false);
+    }
     sqlx::query_scalar(
         "SELECT NOT EXISTS (SELECT 1 FROM course_description_search \
          LEFT JOIN course_grades AS grades ON course_description_search.rowid = grades.rowid \

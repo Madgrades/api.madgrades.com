@@ -30,6 +30,7 @@
 //! same SQL as its FTS5 query, so a filter narrows every match and not a page
 //! of them ([`courses`]).
 
+mod designations;
 mod exact;
 mod tiers;
 mod vocabulary;
@@ -42,7 +43,10 @@ use std::{
 use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteRow};
 use tokio::task::spawn_blocking;
 
-pub use self::exact::{ExactMatch, exact_match};
+pub use self::{
+    designations::{DesignatedCourses, Designation, Designations, courses_with_all, slug},
+    exact::{ExactMatch, exact_match},
+};
 use self::{
     parts::{Part, matching, parts},
     tiers::Match,
@@ -664,7 +668,7 @@ pub struct Vocabularies {
 
 impl Vocabularies {
     /// The vocabularies of a release, which has course descriptions if
-    /// `described` ([`descriptions_match`]).
+    /// `described` ([`description::searchable`]).
     pub(crate) fn new(described: bool) -> Self {
         Self {
             described,
