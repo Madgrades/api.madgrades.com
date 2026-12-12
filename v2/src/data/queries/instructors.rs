@@ -80,7 +80,8 @@ impl From<Row> for Instructor {
 /// An instructor's row, from their grade totals, which course-db keeps for
 /// every instructor with an index per sort, so a page in any order is an
 /// index scan. Every condition reads only `grades`, so SQLite skips the join
-/// to `instructor` until it reads the page's rows, and [`COUNT`] counts the same rows.
+/// to `instructor` until it reads the page's rows (unless the order is by
+/// `display_name`), and [`COUNT`] counts the same rows.
 const SELECT: &str = "SELECT grades.instructor_id AS id, \
     COALESCE(instructor.name, '') AS display_name, \
     grades.graded AS graded, grades.grade_reports AS grade_reports, \
@@ -91,15 +92,15 @@ const SELECT: &str = "SELECT grades.instructor_id AS id, \
 /// [`SELECT`]'s rows, to count.
 const COUNT: &str = "SELECT 1 FROM instructor_grades AS grades";
 
-/// `display_name`, `courses` and `last_term` read other tables, so a page
-/// sorted by them reads every instructor; with about 30,000 that's a few
-/// milliseconds, and the explore page caches the result by data version.
+/// `display_name`, `courses` and `last_term` are computed, not columns of
+/// `instructor_grades`, so a page sorted by them sorts every instructor:
+/// about 10 ms for the 32,000 on the full data.
 const ORDER: &[(&str, &str)] = &[
     ("name", "grades.instructor_id"),
     ("gpa", "grades.gpa"),
     ("graded", "grades.graded"),
     AVERAGE_GRADED_ORDER,
-    ("display_name", "instructor.name"),
+    ("display_name", "COALESCE(instructor.name, '')"),
     (
         "courses",
         "(SELECT COUNT(*) FROM mv_instructor_courses AS taught \
@@ -291,7 +292,7 @@ pub struct Activity {
     pub last_term_code: Option<i64>,
 }
 
-/// The [`Activity`] of the instructors with `ids` that have any, by ID.
+/// The [`Activity`] of the instructors with `ids` that have totals, by ID.
 ///
 /// # Errors
 ///

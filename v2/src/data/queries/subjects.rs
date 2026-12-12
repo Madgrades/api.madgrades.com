@@ -56,7 +56,8 @@ impl From<Row> for Subject {
 /// A subject's row, from its grade totals, which course-db keeps for every
 /// subject with an index per sort, so a page in any order is an index scan.
 /// Every condition reads only `grades`, so SQLite skips the join to `subject`
-/// until it reads the page's rows, and [`COUNT`] counts the same rows.
+/// until it reads the page's rows (unless the order is by `display_name`),
+/// and [`COUNT`] counts the same rows.
 const SELECT: &str = "SELECT grades.subject_code AS code, \
     COALESCE(subject.display_name, subject.name, '') AS display_name, \
     COALESCE(subject.abbreviation, '') AS abbreviation, grades.graded AS graded, \
@@ -66,6 +67,9 @@ const SELECT: &str = "SELECT grades.subject_code AS code, \
 /// [`SELECT`]'s rows, to count.
 const COUNT: &str = "SELECT 1 FROM subject_grades AS grades";
 
+/// `display_name`, `courses` and `last_term` are computed, so a page sorted
+/// by them sorts every subject. Names compare without case, since catalog
+/// names mix it ("Communication Arts", "Communication arts").
 const ORDER: &[(&str, &str)] = &[
     ("name", "grades.subject_code"),
     ("gpa", "grades.gpa"),
@@ -73,7 +77,7 @@ const ORDER: &[(&str, &str)] = &[
     AVERAGE_GRADED_ORDER,
     (
         "display_name",
-        "COALESCE(subject.display_name, subject.name, '')",
+        "COALESCE(subject.display_name, subject.name, '') COLLATE NOCASE",
     ),
     (
         "courses",
@@ -174,7 +178,7 @@ pub struct Activity {
     pub last_term_code: Option<i64>,
 }
 
-/// The [`Activity`] of the subjects with `codes` that have any, by code.
+/// The [`Activity`] of the subjects with `codes` that have totals, by code.
 ///
 /// # Errors
 ///

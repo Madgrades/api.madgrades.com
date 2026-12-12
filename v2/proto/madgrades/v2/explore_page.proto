@@ -156,8 +156,8 @@ message ExploreRow {
   // 3 years: its A to F grades in `recent_terms` divided by 3. 0 without
   // any, and for instructors and subjects.
   double recent_graded_per_year = 11;
-  // How many courses the instructor taught a section of, or are listed
-  // under the subject, in every term; 0 for courses.
+  // How many courses the instructor taught a section of, or the subject
+  // lists, in every term; 0 for courses.
   int32 course_count = 12;
 }
 
@@ -203,7 +203,7 @@ enum ExploreSort {
   // `course_count`. Courses don't take it.
   EXPLORE_SORT_COURSES = 4;
   // The newest term the instructor taught or the subject had a course in,
-  // as `last_term`; those without one sort last when descending. Courses
-  // don't take it.
+  // as `last_term`; those without one sort last either way. Courses don't
+  // take it.
   EXPLORE_SORT_LAST_TERM = 5;
 }
