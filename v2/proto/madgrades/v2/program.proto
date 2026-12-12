@@ -44,6 +44,7 @@ service ProgramService {
   // requirement_groups {
   //   number: 1
   //   section: "REQUIREMENTS FOR THE MAJOR FOUNDATIONAL MATH COURSES"
+  //   all_courses {}
   //   items {
   //     number: 1
   //     alternatives {
@@ -215,6 +216,25 @@ message RequirementGroup {
 
   // Where the Guide printed the group's heading.
   CatalogSource source = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // Every course of a group: the Guide lists them with no label, or labels
+  // them `Complete the following:`.
+  message AllCourses {}
+
+  // How much of the group the Guide asks for, as its label (or, for an
+  // unlabeled group, its section heading) words it. Unset when it states
+  // none, as in `Capstone` or `Option A:`.
+  oneof rule {
+    // Every course of the group.
+    AllCourses all_courses = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // This many of the group's items, as in `Complete two:`.
+    int32 course_count = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+    // At least this many credits from the group, as in `Select 9 credits
+    // from the following:`.
+    int32 credit_count = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  }
 }
 
 // A line of a requirement group: one of its alternatives satisfies it.

@@ -3,6 +3,8 @@ SELECT
   requirement_group.group_number AS "number!: i64",
   requirement_group.section AS "section!: String",
   requirement_group.label AS "label?: String",
+  requirement_group.rule AS "rule?: String",
+  requirement_group.rule_count AS "rule_count?: i64",
   requirement_group.credits_min AS "credits_min?: i64",
   requirement_group.credits_max AS "credits_max?: i64",
   requirement_group.source_page AS "page?: i64",

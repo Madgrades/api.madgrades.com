@@ -8,6 +8,7 @@ use crate::{
         CourseReference, GetProgramRequest, ListProgramsRequest,
         program::{CipMatch, Kind},
         program_service_client::ProgramServiceClient,
+        requirement_group::{AllCourses, Rule},
     },
     services::testing::Server,
 };
@@ -109,4 +110,35 @@ async fn lists_programs_by_id_without_requirements() {
     expect_that!(page.total_size, eq(2));
     expect_that!(page.next_page_token, eq(""));
     expect_that!(page.programs[1].requirement_groups.len(), eq(0));
+}
+
+#[gtest]
+#[tokio::test]
+async fn says_how_much_of_each_group_the_guide_asks_for() {
+    let server = Server::start().await;
+    let mut client = ProgramServiceClient::new(server.channel().await);
+    let program = client
+        .get_program(server.request(GetProgramRequest {
+            name: "programs/computer-sciences-bs".to_owned(),
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    let rules: Vec<_> = program.requirement_groups.iter().map(|g| g.rule).collect();
+    // Foundational math and basic computer sciences are all required; then
+    // one linear algebra, one statistics, one theory, two software and
+    // hardware, one application and two electives.
+    expect_that!(
+        rules,
+        elements_are![
+            some(eq(&Rule::AllCourses(AllCourses {}))),
+            some(eq(&Rule::AllCourses(AllCourses {}))),
+            some(eq(&Rule::CourseCount(1))),
+            some(eq(&Rule::CourseCount(1))),
+            some(eq(&Rule::CourseCount(1))),
+            some(eq(&Rule::CourseCount(2))),
+            some(eq(&Rule::CourseCount(1))),
+            some(eq(&Rule::CourseCount(2))),
+        ]
+    );
 }
