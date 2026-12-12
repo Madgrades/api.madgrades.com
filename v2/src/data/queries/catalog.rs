@@ -9,16 +9,17 @@ use crate::data::{Database, Result};
 /// Where Madgrades keeps its copies of the Guide's PDFs, by commit and path.
 const ARCHIVE: &str = "https://github.com/Madgrades/madgrades-pdf-archive/blob";
 
-/// Where an edition of the Guide printed something.
+/// Where an edition of a source printed something: the Guide's catalogs, or
+/// another yearly publication such as DAPIR's list of the largest courses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CatalogSource {
     /// The edition's ID, such as `guide-catalog:ay:2026-27:2`.
     pub edition: String,
     /// The academic year it's for, such as `2026-27`.
     pub academic_year: String,
-    /// The PDF where the Guide published it.
+    /// The file where its publisher published it, such as the Guide's PDF.
     pub url: String,
-    /// Madgrades' archived copy of the PDF.
+    /// Madgrades' archived copy of the file.
     pub archive_url: String,
     /// The page, from 1, if known.
     pub page: Option<i64>,
