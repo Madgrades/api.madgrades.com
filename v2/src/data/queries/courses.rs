@@ -540,7 +540,36 @@ pub async fn list_when(
     request: &ListRequest,
     when: WhenOffered,
 ) -> Result<Page<Course>> {
-    let mut plan = Plan::new(request, ORDER, FILTERS, "", "grades.course_id")?.counting_from(COUNT);
+    let plan = Plan::new(request, ORDER, FILTERS, "", "grades.course_id")?;
+    list_planned(db, plan, when).await
+}
+
+/// Lists courses as [`list_when`] does, but the most A to F grades in
+/// `term_code` first, then in `request`'s order: a term's largest courses.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidArgument`] if `request` isn't valid, or an error
+/// if SQLite fails.
+pub async fn list_when_by_term_graded(
+    db: &Database,
+    request: &ListRequest,
+    when: WhenOffered,
+    term_code: i64,
+) -> Result<Page<Course>> {
+    let plan = Plan::new(request, ORDER, FILTERS, "", "grades.course_id")?
+        .ordered_first_by(TERM_GRADED, term_code);
+    list_planned(db, plan, when).await
+}
+
+/// A course's A to F grades in the term bound to its `?`, 0 without any.
+const TERM_GRADED: &str = "(SELECT COALESCE(SUM(term_grades.a_count + term_grades.ab_count \
+    + term_grades.b_count + term_grades.bc_count + term_grades.c_count + term_grades.d_count \
+    + term_grades.f_count), 0) FROM mv_course_terms AS term_grades \
+    WHERE term_grades.course_id = grades.course_id AND term_grades.term_code = ?)";
+
+async fn list_planned(db: &Database, plan: Plan, when: WhenOffered) -> Result<Page<Course>> {
+    let mut plan = plan.counting_from(COUNT);
     for (condition, value) in when_conditions(db, when).await? {
         plan = plan.and(condition, value);
     }
@@ -550,6 +579,27 @@ pub async fn list_when(
         next_page_token: page.next_page_token,
         total_size: page.total_size,
     })
+}
+
+/// The A to F grades each of the courses with `ids` gave in `term_code`, by
+/// ID; a course without any in that term is left out.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn term_graded(
+    db: &Database,
+    ids: impl IntoIterator<Item = &str>,
+    term_code: i64,
+) -> Result<HashMap<String, i64>> {
+    let ids = ids_json(ids);
+    let rows = sqlx::query_file!("src/data/queries/courses/term_graded.sql", ids, term_code)
+        .fetch_all(db.pool())
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.course_id, row.graded))
+        .collect())
 }
 
 /// Searches courses with [`WhenOffered`] filters and optional excluded IDs.

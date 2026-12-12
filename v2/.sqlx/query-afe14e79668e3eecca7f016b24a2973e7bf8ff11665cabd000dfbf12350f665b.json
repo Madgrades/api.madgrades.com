@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT\n  course_id AS \"course_id!\",\n  SUM(a_count + ab_count + b_count + bc_count + c_count + d_count + f_count)\n    AS \"graded!: i64\"\nFROM mv_course_terms\nWHERE\n  course_id IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)\n  AND term_code = ?2\nGROUP BY course_id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "mv_course_terms",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "graded!: i64",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "afe14e79668e3eecca7f016b24a2973e7bf8ff11665cabd000dfbf12350f665b"
+}
