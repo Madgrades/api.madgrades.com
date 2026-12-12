@@ -1,15 +1,15 @@
-//! Generates the API's Rust types and gRPC services, and the configuration's
-//! types, from `proto/descriptor.binpb`, the descriptor set `buf build` makes
-//! from the `.proto` files and their imports. Building from the committed
-//! descriptor needs neither `protoc` nor `buf`, so the crate builds the same
-//! way everywhere, and CI checks that the descriptor matches the `.proto`
-//! files.
+//! Builds the descriptor set of the `.proto` files and their imports with
+//! `buf build`, then generates the API's Rust types and gRPC services, and the
+//! configuration's types, from it. The set is built rather than committed: a
+//! committed binary can't be merged, so every two branches that changed a
+//! `.proto` conflicted. buf is pinned to one version, since the set's bytes,
+//! which reflection serves, differ between versions.
 //!
 //! It also writes `api.binpb`, the descriptor set without the configuration's
 //! package, which reflection serves and the docs read: the configuration
 //! isn't part of the API.
 
-use std::{collections::HashSet, env, error::Error, fs, path::PathBuf};
+use std::{collections::HashSet, env, error::Error, fs, path::PathBuf, process::Command};
 
 use prost::{
     Message,
@@ -17,7 +17,13 @@ use prost::{
 };
 use prost_types::{FileDescriptorProto, FileDescriptorSet};
 
-const DESCRIPTOR: &str = "proto/descriptor.binpb";
+/// The buf release the descriptor set is built with, as `buf --version` prints
+/// it; CI's `BUF_VERSION` and the Dockerfile's match it.
+const BUF_VERSION: &str = "1.76.0";
+
+/// The program to run as buf: `BUF` when set, such as a path to a pinned
+/// copy, otherwise `buf` on the `PATH`.
+const BUF_ENV: &str = "BUF";
 
 /// The packages to generate types for: the API's own and the configuration's,
 /// and the `google.type` messages the API's fields use. The rest of the
@@ -29,9 +35,14 @@ const PACKAGES: [&str; 3] = ["madgrades.", "google.type", "google.protobuf"];
 const CONFIG_PACKAGE: &str = "madgrades.config.";
 
 fn main() -> Result<(), Box<dyn Error>> {
-    println!("cargo::rerun-if-changed={DESCRIPTOR}");
+    println!("cargo::rerun-if-changed=proto/buf.yaml");
+    println!("cargo::rerun-if-changed=proto/buf.lock");
+    println!("cargo::rerun-if-changed=proto/madgrades");
+    println!("cargo::rerun-if-env-changed={BUF_ENV}");
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
-    let descriptor = fs::read(DESCRIPTOR)?;
+    let descriptor_path = out_dir.join("descriptor.binpb");
+    build_descriptor(&descriptor_path)?;
+    let descriptor = fs::read(&descriptor_path)?;
 
     fs::write(out_dir.join("api.binpb"), api(&descriptor)?)?;
 
@@ -45,6 +56,31 @@ fn main() -> Result<(), Box<dyn Error>> {
         .out_dir(&out_dir)
         .compile_fds(files)?;
 
+    Ok(())
+}
+
+/// Runs `buf build` on `proto/`, writing the descriptor set to `out`, after
+/// checking buf is the pinned version.
+fn build_descriptor(out: &std::path::Path) -> Result<(), Box<dyn Error>> {
+    let buf = env::var_os(BUF_ENV).unwrap_or_else(|| "buf".into());
+    let install = format!(
+        "install buf {BUF_VERSION} (https://buf.build/docs/cli/installation/), or set {BUF_ENV} to its path"
+    );
+    let version = Command::new(&buf)
+        .arg("--version")
+        .output()
+        .map_err(|error| format!("couldn't run buf ({error}): {install}"))?;
+    let version = String::from_utf8(version.stdout)?;
+    if version.trim() != BUF_VERSION {
+        return Err(format!("buf is {}, not {BUF_VERSION}: {install}", version.trim()).into());
+    }
+    let status = Command::new(&buf)
+        .args(["build", "proto", "-o"])
+        .arg(out)
+        .status()?;
+    if !status.success() {
+        return Err(format!("buf build failed: {status}").into());
+    }
     Ok(())
 }
 

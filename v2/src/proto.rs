@@ -37,7 +37,8 @@ pub const DESCRIPTOR_SET: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/api.
 
 /// Every `.proto` file's descriptor set, the configuration's included, which
 /// the configuration is parsed with.
-pub(crate) const FULL_DESCRIPTOR_SET: &[u8] = include_bytes!("../proto/descriptor.binpb");
+pub(crate) const FULL_DESCRIPTOR_SET: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/descriptor.binpb"));
 
 #[cfg(test)]
 mod tests {

@@ -5,7 +5,9 @@
 !/Cargo.toml
 !/build.rs
 !/config/docker.textproto
-!/proto/descriptor.binpb
+!/proto/buf.yaml
+!/proto/buf.lock
+!/proto/madgrades/
 !/src/
 !/migrations/
 !/static/
