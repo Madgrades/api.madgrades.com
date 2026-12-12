@@ -88,6 +88,9 @@ pub(super) struct CourseFacts {
     pub(super) newest_term: Option<i64>,
     /// Whether its requisites' tree names any course.
     pub(super) names_course: bool,
+    /// Whether every way to meet its requisites needs graduate or
+    /// professional standing.
+    pub(super) graduate_only: bool,
     /// The codes of the subjects it's listed under.
     pub(super) subjects: Vec<String>,
 }
@@ -98,6 +101,7 @@ struct Node {
     /// The courses whose requisites name this one, each once.
     later: Vec<(usize, LinkKind)>,
     names_course: bool,
+    graduate_only: bool,
     recent: bool,
     subjects: Vec<String>,
     reach: Reach,
@@ -141,10 +145,17 @@ impl RequisiteGraph {
             .map(|course| {
                 let subjects = serde_json::from_str(&course.subjects)
                     .map_err(|e| invalid(&format!("subjects: {e}")))?;
+                let graduate_only = match course.tree.as_deref() {
+                    None => false,
+                    Some(tree) => needs_graduate_standing(
+                        &serde_json::from_str(tree).map_err(|e| invalid(&format!("tree: {e}")))?,
+                    ),
+                };
                 Ok(CourseFacts {
                     course_id: course.course_id,
                     newest_term: course.newest_term,
                     names_course: course.names_course,
+                    graduate_only,
                     subjects,
                 })
             })
@@ -177,6 +188,7 @@ impl RequisiteGraph {
                 id: course.course_id,
                 later: Vec::new(),
                 names_course: course.names_course,
+                graduate_only: course.graduate_only,
                 subjects: course.subjects,
                 reach: Reach::default(),
             });
@@ -260,8 +272,9 @@ impl RequisiteGraph {
     }
 
     /// The courses to start with in the subject with code `subject`, and its
-    /// next steps: courses offered recently that lead to at least one other,
-    /// those that lead to the most first, never ranked by grades.
+    /// next steps: courses offered recently that lead to at least one other
+    /// and that an undergraduate can take, those that lead to the most
+    /// first, never ranked by grades.
     #[must_use]
     pub fn where_to_start(&self, subject: &str) -> WhereToStart {
         let mut candidates: Vec<&Node> = self
@@ -270,7 +283,7 @@ impl RequisiteGraph {
             .into_iter()
             .flatten()
             .map(|&position| &self.nodes[position])
-            .filter(|node| node.recent && node.reach.later > 0)
+            .filter(|node| node.recent && !node.graduate_only && node.reach.later > 0)
             .collect();
         candidates.sort_by(|a, b| {
             (b.reach.later, b.reach.direct)
@@ -295,6 +308,40 @@ impl RequisiteGraph {
     }
 }
 
+/// Whether every way to meet a requisites tree (course-db's JSON) needs
+/// graduate or professional standing: a standing whose levels are all
+/// graduate or professional, needed by an "and" or by every part of an
+/// "or". Such a course is no place for an undergraduate to start.
+fn needs_graduate_standing(node: &serde_json::Value) -> bool {
+    let parts = || {
+        node.get("args")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    match node.get("type").and_then(serde_json::Value::as_str) {
+        Some("and" | "concurrent") => parts().any(needs_graduate_standing),
+        Some("or") => {
+            let mut parts = parts().peekable();
+            parts.peek().is_some() && parts.all(needs_graduate_standing)
+        }
+        Some("standing") => {
+            let levels: Vec<&str> = node
+                .get("levels")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            !levels.is_empty()
+                && levels
+                    .iter()
+                    .all(|level| level.contains("graduate") || level.contains("professional"))
+        }
+        _ => false,
+    }
+}
+
 fn invalid(what: &str) -> super::Error {
     super::Error::Sqlite(sqlx::Error::Decode(
         format!("course-db's requisite links have an invalid {what}").into(),
@@ -313,6 +360,7 @@ mod tests {
             course_id: id.to_owned(),
             newest_term: Some(term),
             names_course,
+            graduate_only: false,
             subjects: subjects.iter().map(|&s| s.to_owned()).collect(),
         }
     }
@@ -375,6 +423,58 @@ mod tests {
             elements_are![field!(StartingCourse.course_id, eq("cross"))]
         );
         expect_that!(graph.where_to_start("3"), eq(&WhereToStart::default()));
+    }
+
+    #[gtest]
+    fn leaves_out_courses_only_graduate_students_can_take() {
+        let graph = RequisiteGraph::build(
+            &[
+                edge("next", "grad", LinkKind::OneOf),
+                edge("next", "intro", LinkKind::OneOf),
+            ],
+            vec![
+                CourseFacts {
+                    graduate_only: true,
+                    ..course("grad", 1272, false, &["1"])
+                },
+                course("intro", 1272, false, &["1"]),
+                course("next", 1272, true, &["1"]),
+            ],
+            Some(1272),
+        );
+        expect_that!(
+            graph.where_to_start("1").starting,
+            elements_are![field!(StartingCourse.course_id, eq("intro"))]
+        );
+    }
+
+    #[gtest]
+    fn graduate_standing_must_be_needed_every_way() {
+        let standing = |level: &str| serde_json::json!({"type": "standing", "levels": [level]});
+        let course = serde_json::json!({"type": "course", "code": "COMP SCI 300"});
+        expect_that!(
+            needs_graduate_standing(&standing("graduate/professional")),
+            eq(true)
+        );
+        expect_that!(needs_graduate_standing(&standing("senior")), eq(false));
+        expect_that!(
+            needs_graduate_standing(
+                &serde_json::json!({"type": "or", "args": [course, standing("graduate/professional")]})
+            ),
+            eq(false)
+        );
+        expect_that!(
+            needs_graduate_standing(
+                &serde_json::json!({"type": "and", "args": [course, standing("graduate/professional")]})
+            ),
+            eq(true)
+        );
+        expect_that!(
+            needs_graduate_standing(
+                &serde_json::json!({"type": "or", "args": [standing("graduate"), standing("professional")]})
+            ),
+            eq(true)
+        );
     }
 
     #[gtest]
