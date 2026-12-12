@@ -112,6 +112,7 @@ pub mod instructor_page;
 pub mod instructors;
 pub mod list;
 pub mod offerings;
+pub mod program_page;
 pub mod programs;
 pub mod requisites;
 pub mod subject_page;

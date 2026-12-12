@@ -93,7 +93,7 @@ impl program_service_server::ProgramService for ProgramService {
 }
 
 /// A program, without its requirements, as its wire message.
-fn program(program: programs::Program) -> Result<Program, Status> {
+pub(super) fn program(program: programs::Program) -> Result<Program, Status> {
     let kind = match program.kind {
         Kind::Major => WireKind::Major,
         Kind::Option => WireKind::Option,
@@ -125,7 +125,7 @@ fn program(program: programs::Program) -> Result<Program, Status> {
 
 /// A requirement group as its wire message, with the courses its listings
 /// name from `courses`.
-fn group(
+pub(super) fn group(
     group: Group,
     courses: &std::collections::HashMap<String, String>,
 ) -> Result<RequirementGroup, Status> {

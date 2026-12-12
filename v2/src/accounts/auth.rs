@@ -35,6 +35,7 @@ pub const SITE_ONLY_PREFIXES: &[&str] = &[
     "/madgrades.v2.CoursePageService/",
     "/madgrades.v2.CoursePrerequisitesPageService/",
     "/madgrades.v2.ExplorePageService/",
+    "/madgrades.v2.ProgramPageService/",
     "/madgrades.v2.SearchPageService/",
     "/madgrades.v2.InstructorPageService/",
     "/madgrades.v2.SubjectPageService/",
