@@ -85,9 +85,9 @@ MADGRADES_BUDGET_DB=/path/to/course-db.sqlite cargo test --release --lib data::s
 When the site's examples change, copy them into the CSV.
 
 `data::search::ranking_suite` runs the same way on the same release: the
-first 10 courses of broad searches students make ("comp sci", "math",
-"psych", "calculus", "statistics") must all have been taught in the last 3
-academic years, and searches that name an old course by its title ("using
+first 10 courses of searches students make ("comp sci", "comp sci 300",
+"math", "psych", "calculus", "machine learning", "statistics") must all have
+been taught in the last 3 academic years, and searches that name an old course by its title ("using
 computers") or its subject and number ("comp sci 132") must find it first:
 
 ```sh

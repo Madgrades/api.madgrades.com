@@ -406,7 +406,13 @@ a new entry, not an edit.
   of 27 runs: ShowSearchPage "comp sci 300" 7.95 to 10.40 ms, "psych" 2.88
   to 4.29 ms), within every budget. Exact-title-first moves
   "operations management" to O T M 750, last graded in 2005, and the site's
-  examples whose top course changed are repinned. course-db's `Search`
+  examples whose top course changed are repinned. The close-match and
+  words-matched terms embed the tier's FTS5 queries in the SQL rather than
+  binding them, as `exact_title` already did: a query's words are only
+  letters and numbers, quotes are doubled anyway, and `Plan` binds no values
+  in its order. The best score is the tier's unfiltered, so a filtered
+  search may have no close match on its page and rank by recency alone.
+  course-db's `Search`
   still ranks by BM25; the parity tests compare what each finds. #305.
 
 - **Deep pages in one call with `skip`** (2026-12-08). Page tokens only go

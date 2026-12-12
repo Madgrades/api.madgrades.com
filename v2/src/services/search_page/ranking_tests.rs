@@ -1,6 +1,7 @@
 //! How `Suggest` and `ShowSearchPage` order a tier's courses: an exact
-//! title first, then courses taught in the last 3 academic years, most
-//! students a year first, then older ones. The fixture's courses were all
+//! title first, then those that match the words best, then courses taught
+//! in the last 3 academic years, most students a year first, then older
+//! ones. The fixture's courses were all
 //! taught in its last two terms, so each test moves some to 1999 or adds
 //! students to a term.
 
@@ -173,5 +174,23 @@ async fn ranks_a_weak_match_after_close_ones_however_many_students() {
     let (suggested, page) = ranked(&server, "programming").await;
     for ids in [&suggested, &page] {
         expect_that!(ids, elements_are![eq(CS_300), eq(CS_400), eq(MATH_221)]);
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn counts_a_short_last_word_whole_as_its_tier_matches_it() {
+    // In "programming calculus 2" the some-words tier matches "2" whole:
+    // MATH 222's title has it, so it matches two words, and MATH 221 only
+    // "calculus", though its number starts with 2. More students don't
+    // bring MATH 221 level with it.
+    let server = Server::start_with_sql(&format!(
+        "UPDATE mv_course_terms SET a_count = a_count + 5000
+         WHERE course_id = '{MATH_221}' AND term_code = 1252;"
+    ))
+    .await;
+    let (suggested, page) = ranked(&server, "programming calculus 2").await;
+    for ids in [&suggested, &page] {
+        expect_that!(place(ids, MATH_222), lt(place(ids, MATH_221)), "{ids:?}");
     }
 }
