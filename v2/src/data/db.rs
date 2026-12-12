@@ -338,6 +338,18 @@ const SCHEMA: &[(&str, &[&str])] = &[
         &["subject_code", "abbreviation", "name", "aliases"],
     ),
     ("instructor_search", &["instructor_id", "name", "aliases"]),
+    // Where the archive keeps each cited file: a release asset for the
+    // Guide's PDFs (source_file.asset_url, course-db's provenance schema 2).
+    (
+        "source_file",
+        &[
+            "source_file_id",
+            "seq",
+            "path",
+            "archive_commit",
+            "asset_url",
+        ],
+    ),
     // The course page's enrollment rank and Course Designation line.
     (
         "current_enrollment_rank",

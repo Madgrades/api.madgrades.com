@@ -143,6 +143,7 @@ struct Row {
     edition_url: String,
     path: String,
     archive_commit: String,
+    asset_url: Option<String>,
 }
 
 impl TryFrom<Row> for Program {
@@ -180,6 +181,7 @@ impl TryFrom<Row> for Program {
                 edition_url: row.edition_url,
                 path: row.path,
                 archive_commit: row.archive_commit,
+                asset_url: row.asset_url,
                 page: row.page,
                 column: None,
             }),
@@ -194,7 +196,7 @@ const SELECT: &str = "SELECT program.program_key AS key, program.name AS display
     program.found AS found, program.cip_code AS cip_code, program.cip_status AS cip_status, \
     program.cip_reason AS cip_reason, program.source_page AS page, \
     edition.edition_id AS edition_id, edition.key AS edition_key, edition.url AS edition_url, \
-    pdf.path AS path, pdf.archive_commit AS archive_commit \
+    pdf.path AS path, pdf.archive_commit AS archive_commit, pdf.asset_url AS asset_url \
     FROM current_program AS program \
     INNER JOIN source_file AS pdf USING (source_file_id) \
     INNER JOIN source_edition AS edition ON pdf.seq = edition.seq";
@@ -278,6 +280,7 @@ pub async fn get(db: &Database, key: &str) -> Result<(Program, Vec<Group>)> {
                     edition_url: row.edition_url,
                     path: row.path,
                     archive_commit: row.archive_commit,
+                    asset_url: row.asset_url,
                     page: row.page,
                     column: row.column,
                 }),
@@ -301,6 +304,7 @@ pub async fn get(db: &Database, key: &str) -> Result<(Program, Vec<Group>)> {
                 edition_url: row.edition_url,
                 path: row.path,
                 archive_commit: row.archive_commit,
+                asset_url: row.asset_url,
                 page: row.page,
                 column: row.column,
             }),

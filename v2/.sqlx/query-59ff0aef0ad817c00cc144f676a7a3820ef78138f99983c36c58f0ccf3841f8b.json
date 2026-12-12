@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- programs.rs's SELECT for one program, with the macros' type overrides.\nSELECT\n  program.program_key AS \"key!: String\",\n  program.name AS \"display_name!: String\",\n  program.kind AS \"kind!: String\",\n  program.degree AS \"degree?: String\",\n  program.qualifier AS \"qualifier?: String\",\n  program.parent_key AS \"parent_key?: String\",\n  program.option_name AS \"option_title?: String\",\n  program.found AS \"found!: i64\",\n  program.cip_code AS \"cip_code?: String\",\n  program.cip_status AS \"cip_status?: String\",\n  program.cip_reason AS \"cip_reason?: String\",\n  program.source_page AS \"page?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\"\nFROM current_program AS program\nINNER JOIN source_file AS pdf USING (source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE program.program_key = ?1\n",
+  "query": "-- programs.rs's SELECT for one program, with the macros' type overrides.\nSELECT\n  program.program_key AS \"key!: String\",\n  program.name AS \"display_name!: String\",\n  program.kind AS \"kind!: String\",\n  program.degree AS \"degree?: String\",\n  program.qualifier AS \"qualifier?: String\",\n  program.parent_key AS \"parent_key?: String\",\n  program.option_name AS \"option_title?: String\",\n  program.found AS \"found!: i64\",\n  program.cip_code AS \"cip_code?: String\",\n  program.cip_status AS \"cip_status?: String\",\n  program.cip_reason AS \"cip_reason?: String\",\n  program.source_page AS \"page?: i64\",\n  edition.edition_id AS \"edition_id!: String\",\n  edition.key AS \"edition_key!: String\",\n  edition.url AS \"edition_url!: String\",\n  pdf.path AS \"path!: String\",\n  pdf.archive_commit AS \"archive_commit!: String\",\n  pdf.asset_url AS \"asset_url?: String\"\nFROM current_program AS program\nINNER JOIN source_file AS pdf USING (source_file_id)\nINNER JOIN source_edition AS edition ON pdf.seq = edition.seq\nWHERE program.program_key = ?1\n",
   "describe": {
     "columns": [
       {
@@ -189,6 +189,17 @@
             "name": "archive_commit"
           }
         }
+      },
+      {
+        "name": "asset_url?: String",
+        "ordinal": 17,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "source_file",
+            "name": "asset_url"
+          }
+        }
       }
     ],
     "parameters": {
@@ -211,8 +222,9 @@
       false,
       false,
       false,
-      false
+      false,
+      true
     ]
   },
-  "hash": "707ca417066a743e5fe6d80825174d01e9f61d8160af93c388d90ffe289548b9"
+  "hash": "59ff0aef0ad817c00cc144f676a7a3820ef78138f99983c36c58f0ccf3841f8b"
 }

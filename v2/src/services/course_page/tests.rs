@@ -74,7 +74,9 @@ async fn shows_the_newest_enrollment_rank_with_its_workbook() {
     expect_that!(rank.url, starts_with("https://uwmadison.box.com/"));
     expect_that!(
         rank.archive_url,
-        ends_with("dapir/top-100/2025-26/2025-26_100_Largest_Courses.xlsx")
+        eq(
+            "https://github.com/Madgrades/madgrades-pdf-archive/blob/3390783ddc9a9833506f4759991a87d1deeead40/dapir/top-100/2025-26/2025-26_100_Largest_Courses.xlsx"
+        )
     );
 }
 
@@ -112,9 +114,11 @@ async fn shows_the_course_designation_line_in_printed_order() {
     expect_that!(line.url, eq("https://guide.wisc.edu/pdf/courses.pdf"));
     expect_that!(
         line.archive_url,
-        ends_with("catalog/2026-27-spring/courses.pdf")
+        eq(
+            "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/1e291db01da04bd7acd3366d1d71d2b03ea67ad45e1cf4d101f85513638e2b5c.pdf"
+        )
     );
-    expect_that!(line.page, gt(0));
+    expect_that!(line.page, eq(810));
 }
 
 #[gtest]
