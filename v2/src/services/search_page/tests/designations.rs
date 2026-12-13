@@ -74,6 +74,74 @@ async fn keeps_the_courses_with_every_designation() {
 
 #[gtest]
 #[tokio::test]
+async fn keeps_the_courses_with_any_of_a_category_s_designations() {
+    let server = Server::start().await;
+    let page = show(&server, designated(&[ELEMENTARY, ADVANCED])).await;
+    let elementary = show(&server, designated(&[ELEMENTARY])).await;
+    let advanced = show(&server, designated(&[ADVANCED])).await;
+
+    expect_that!(
+        page.total_count,
+        eq(elementary.total_count + advanced.total_count)
+    );
+    expect_that!(ids(&page), superset_of([&CS_252, &CS_540]));
+}
+
+#[gtest]
+#[tokio::test]
+async fn joins_within_a_category_and_intersects_across() {
+    let server = Server::start().await;
+    // Of the five Mathematics & Quantitative Reasoning courses, COMP SCI 252
+    // is Elementary and COMP SCI 540 Advanced; the others are Intermediate.
+    let page = show(&server, designated(&[ELEMENTARY, MATH_QR, ADVANCED])).await;
+
+    expect_that!(ids(&page), elements_are![eq(&CS_252), eq(&CS_540)]);
+    expect_that!(page.total_count, eq(2));
+    expect_that!(
+        page.designations
+            .iter()
+            .map(|d| d.slug.as_str())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&ELEMENTARY), eq(&MATH_QR), eq(&ADVANCED)]
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn lists_every_designation_only_when_asked() {
+    let server = Server::start().await;
+    let without = show(&server, designated(&[MATH_QR])).await;
+    expect_that!(without.all_designations, is_empty());
+
+    let page = show(
+        &server,
+        ShowSearchPageRequest {
+            list_designations: true,
+            ..designated(&[MATH_QR])
+        },
+    )
+    .await;
+    // Every designation, whatever the request filters by, the most
+    // courses first.
+    expect_that!(page.all_designations.len(), gt(3));
+    expect_that!(
+        page.all_designations
+            .iter()
+            .map(|d| d.slug.as_str())
+            .collect::<Vec<_>>(),
+        superset_of([&MATH_QR, &ELEMENTARY, &ADVANCED])
+    );
+    expect_that!(
+        page.all_designations
+            .windows(2)
+            .all(|pair| pair[0].course_count >= pair[1].course_count),
+        eq(true)
+    );
+    expect_that!(page.total_count, eq(without.total_count));
+}
+
+#[gtest]
+#[tokio::test]
 async fn combines_designations_with_subjects_and_levels() {
     let server = Server::start().await;
     let comp_sci = show(

@@ -235,6 +235,11 @@ impl Designations {
         Self { all, by_slug }
     }
 
+    /// Every designation, the most courses first, then by slug.
+    pub fn all(&self) -> &[Designation] {
+        &self.all
+    }
+
     /// The designations `slugs` name, in their order, each once.
     ///
     /// # Errors
@@ -293,9 +298,9 @@ impl Designations {
     }
 }
 
-/// The courses that have every one of a request's designations, as the
-/// JSON array of their IDs that the course queries bind, made once per
-/// designation when a release opens rather than on every query.
+/// The courses that a request's designations keep, as the JSON array of
+/// their IDs that the course queries bind, made once per designation when a
+/// release opens rather than on every query.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesignatedCourses(Arc<str>);
 
@@ -310,17 +315,39 @@ impl DesignatedCourses {
     }
 }
 
-/// The courses that have every one of `designations`, or `None` without
-/// any.
-pub fn courses_with_all(designations: &[&Designation]) -> Option<DesignatedCourses> {
-    let (first, rest) = designations.split_first()?;
-    if rest.is_empty() {
-        return Some(first.courses.clone());
+/// The courses that `designations` keep, or `None` without any: those
+/// with at least one of each category's designations. Designations of one
+/// category are choices of the same kind, such as Breadth: Humanities or
+/// Literature, so a course needs any of them; across categories, such as
+/// that and Level: Advanced, it needs all.
+pub fn courses_matching(designations: &[&Designation]) -> Option<DesignatedCourses> {
+    let mut categories: BTreeMap<&str, Vec<&Designation>> = BTreeMap::new();
+    for &designation in designations {
+        categories
+            .entry(designation.category.as_str())
+            .or_default()
+            .push(designation);
     }
-    Some(DesignatedCourses::of(first.course_ids.iter().filter(
-        |id| {
-            rest.iter()
-                .all(|other| other.course_ids.binary_search(id).is_ok())
-        },
-    )))
+    let mut groups = categories.into_values();
+    let first = groups.next()?;
+    let rest: Vec<Vec<&Designation>> = groups.collect();
+    if let [only] = first.as_slice()
+        && rest.is_empty()
+    {
+        return Some(only.courses.clone());
+    }
+    let has_any = |group: &[&Designation], id: &String| {
+        group
+            .iter()
+            .any(|designation| designation.course_ids.binary_search(id).is_ok())
+    };
+    let first_ids: BTreeSet<&String> = first
+        .iter()
+        .flat_map(|designation| &designation.course_ids)
+        .collect();
+    Some(DesignatedCourses::of(
+        first_ids
+            .into_iter()
+            .filter(|id| rest.iter().all(|group| has_any(group, id))),
+    ))
 }
