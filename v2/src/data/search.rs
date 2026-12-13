@@ -32,6 +32,7 @@
 
 mod designations;
 mod exact;
+mod programs;
 mod tiers;
 mod vocabulary;
 
@@ -46,6 +47,7 @@ use tokio::task::spawn_blocking;
 pub use self::{
     designations::{DesignatedCourses, Designation, Designations, courses_with_all, slug},
     exact::{ExactMatch, exact_match},
+    programs::{Found as FoundPrograms, Programs},
 };
 use self::{
     parts::{Part, matching, parts},

@@ -2,13 +2,19 @@
 //! (`tests/fixtures/search-examples.csv`, copied from the site's
 //! `search-examples.ts`), each with generated one-letter typos, and the ways
 //! students abbreviate subjects, searched on a real course-db release. Each
-//! search's course must be in its top 3. The fixture is too small for them,
-//! so it's ignored unless asked for; CI's Budget job runs it on the latest
-//! release, as it times the methods.
+//! search's course must be in its top 3. The file's searches for a program
+//! (its `program` column) must find that program first, leading the
+//! courses when its `leads` column says so. The fixture is too small for
+//! them, so it's ignored unless asked for; CI's Budget job runs it on the
+//! latest release, as it times the methods.
 
 use std::time::Instant;
 
-use crate::data::{Database, queries::courses, search::CourseSearchRequest};
+use crate::data::{
+    Database,
+    queries::courses,
+    search::{CourseSearchRequest, Query},
+};
 
 /// A search and the course it must find: its number and title as the API
 /// has them.
@@ -57,24 +63,59 @@ fn with_typo(word: &str, typo: Typo) -> String {
     letters.into_iter().collect()
 }
 
-/// The examples, as the site has them.
-fn examples() -> Vec<Case> {
+/// A search and the program it must find first, by key, and whether the
+/// programs lead.
+struct ProgramCase {
+    query: String,
+    program: String,
+    leads: bool,
+}
+
+/// The file's rows: the examples, as the site has them, which name a
+/// course, and the searches for a program.
+fn rows() -> (Vec<Case>, Vec<ProgramCase>) {
     let mut reader = csv::Reader::from_path(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/search-examples.csv"
     ))
     .unwrap();
-    reader
-        .records()
-        .map(|record| {
-            let record = record.unwrap();
-            Case {
+    let (mut examples, mut programs) = (Vec::new(), Vec::new());
+    for record in reader.records() {
+        let record = record.unwrap();
+        if record[3].is_empty() {
+            examples.push(Case {
                 query: record[0].to_owned(),
                 number: record[1].to_owned(),
                 title: record[2].to_owned(),
-            }
-        })
-        .collect()
+            });
+        } else {
+            programs.push(ProgramCase {
+                query: record[0].to_owned(),
+                program: record[3].to_owned(),
+                leads: &record[4] == "true",
+            });
+        }
+    }
+    (examples, programs)
+}
+
+/// The program searches whose program isn't first, or that lead when they
+/// shouldn't or don't when they should, each printed.
+async fn program_misses(db: &Database) -> usize {
+    let programs = db.programs().await.unwrap();
+    let mut misses = 0;
+    for case in rows().1 {
+        let found = programs.search(&Query::parse(&case.query).unwrap(), 3);
+        let first = found.programs.first().map(|p| p.key.as_str());
+        if first != Some(case.program.as_str()) || found.lead != case.leads {
+            misses += 1;
+            println!(
+                "miss  {:40} {first:?} lead {} (want {} lead {})",
+                case.query, found.lead, case.program, case.leads
+            );
+        }
+    }
+    misses
 }
 
 /// Each example with each kind of typo in each of its words of 4 or more
@@ -194,7 +235,7 @@ async fn finds_the_course_despite_a_typo() {
         .await
         .unwrap();
     let db = Database::open(&path, "typos").await.unwrap();
-    let examples = examples();
+    let (examples, _) = rows();
     let typos = typo_cases(&examples);
 
     let start = Instant::now();
@@ -219,6 +260,7 @@ async fn finds_the_course_despite_a_typo() {
     println!("top 5 of \"theatre 100\" and \"theatrre 100\" share {overlap}: {exact:?} {typo:?}");
 
     assert!(share(top3, typos.len()) >= MIN_PASS_RATE);
+    assert_eq!(program_misses(&db).await, 0, "program searches");
     for (query, number, title) in FIRST {
         let found = top(&db, query, 1).await;
         assert_eq!(

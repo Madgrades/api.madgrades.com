@@ -17,6 +17,7 @@ use super::{
     int32,
     names::{self, CourseName},
     page_filters::{self, Filters, Picked},
+    program::program as wire_program,
     respond,
     subject::subject as wire_subject,
     term::wire_term,
@@ -40,8 +41,9 @@ use crate::{
     },
     proto::madgrades::v2::{
         CourseDesignation, MatchedInstructor, OfferingPattern, SearchPageCourse,
-        SearchPageInstructor, SearchPageSort, ShowSearchPageRequest, ShowSearchPageResponse,
-        Subject, SuggestRequest, SuggestResponse, search_page_service_server,
+        SearchPageInstructor, SearchPagePrograms, SearchPageSort, ShowSearchPageRequest,
+        ShowSearchPageResponse, Subject, SuggestRequest, SuggestResponse,
+        search_page_service_server,
     },
 };
 
@@ -57,6 +59,9 @@ const SUGGEST_ENTITY_LIMIT: usize = 3;
 
 /// How many matching instructors `ShowSearchPage` returns.
 const MATCHING_INSTRUCTORS_LIMIT: usize = 5;
+
+/// How many matching programs `ShowSearchPage` returns.
+const MATCHING_PROGRAMS_LIMIT: usize = 5;
 
 /// The most courses a subject and course number query names. One is usual;
 /// a subject named by the start of several abbreviations ("bio") can name a
@@ -210,13 +215,17 @@ impl search_page_service_server::SearchPageService for SearchPageService {
 }
 
 async fn suggest(db: &Database, req: &Suggest) -> Result<SuggestResponse, Status> {
-    let (courses, subjects, instructors, designations) = tokio::try_join!(
+    let (courses, subjects, instructors, designations, programs) = tokio::try_join!(
         suggest_courses(db, &req.query, req.limit),
         suggest_subjects(db, &req.query),
         suggest_instructors(db, &req.query),
         async { Ok::<_, Status>(db.designations().await?) },
+        async { Ok::<_, Status>(db.programs().await?) },
     )?;
     Ok(SuggestResponse {
+        programs: Some(wire_programs(
+            programs.search(&req.query, SUGGEST_ENTITY_LIMIT),
+        )?),
         courses,
         subjects,
         instructors,
@@ -347,6 +356,11 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
     };
     if let Some(term_code) = page.when.term_code {
         with_term_graded(db, &mut response, term_code).await?;
+    }
+    if !page.query.is_empty() {
+        let query = search::Query::parse(&page.query)?;
+        let found = db.programs().await?.search(&query, MATCHING_PROGRAMS_LIMIT);
+        response.matching_programs = Some(wire_programs(found)?);
     }
     response.designations = designations
         .into_iter()
@@ -708,6 +722,7 @@ async fn build_response(
             .map(|c| exact_card(c, &abbreviations, &summaries))
             .collect::<Result<_, _>>()?,
         designations: Vec::new(),
+        matching_programs: None,
     })
 }
 
@@ -736,6 +751,17 @@ fn wire_designation(designation: &search::Designation) -> Result<CourseDesignati
             "course_count",
             i64::try_from(designation.course_count()).unwrap_or(i64::MAX),
         )?,
+    })
+}
+
+fn wire_programs(found: search::FoundPrograms<'_>) -> Result<SearchPagePrograms, Status> {
+    Ok(SearchPagePrograms {
+        programs: found
+            .programs
+            .into_iter()
+            .map(|program| wire_program(program.clone()))
+            .collect::<Result<_, _>>()?,
+        lead: found.lead,
     })
 }
 

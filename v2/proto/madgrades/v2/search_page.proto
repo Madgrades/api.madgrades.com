@@ -7,6 +7,7 @@ import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "madgrades/v2/explore_page.proto";
 import "madgrades/v2/grades.proto";
+import "madgrades/v2/program.proto";
 import "madgrades/v2/subject.proto";
 import "madgrades/v2/term.proto";
 
@@ -42,8 +43,8 @@ service SearchPageService {
     option (google.api.method_signature) = "query";
   }
 
-  // Returns autocomplete suggestions across courses, subjects, and
-  // instructors in a single call.
+  // Returns autocomplete suggestions across courses, subjects, instructors,
+  // designations and programs in a single call.
   //
   // Request to `madgrades.v2.SearchPageService/Suggest`:
   //
@@ -59,7 +60,7 @@ service SearchPageService {
   //
   // (-- api-linter: core::0136::verb-noun=disabled
   //     aip.dev/not-precedent: Suggest returns mixed resource kinds (courses,
-  //     subjects, and instructors) for the search box in one call. --)
+  //     subjects, instructors and programs) for the search box in one call. --)
   rpc Suggest(SuggestRequest) returns (SuggestResponse) {
     option (google.api.method_signature) = "query";
   }
@@ -162,6 +163,30 @@ message ShowSearchPageResponse {
   // The request's designations, for the page's heading and chips, each
   // once, in the request's order.
   repeated CourseDesignation designations = 10;
+
+  // Up to 5 undergraduate programs every word of the query names, as
+  // `Suggest` finds them, when a query was given.
+  SearchPagePrograms matching_programs = 11;
+}
+
+// The programs a search's words name: majors, options, certificates and
+// minors. Every word must be a word of the program's name, of its
+// subject's abbreviation or aliases (`cs`, `comp sci` and `computer
+// science` for Computer Sciences), or of its degree or kind (`bs`, `bsn`,
+// `cert`, `minor`), or the start of one, as course search matches words,
+// and at least one must name it by its name or subject.
+message SearchPagePrograms {
+  // The programs without their requirements, best match first: those whose
+  // words are all whole first, then those that leave fewer of the name's
+  // words untyped, then majors, options, certificates and minors, then by
+  // name.
+  repeated Program programs = 1;
+
+  // Whether the programs come before the courses: every word of the query
+  // is a whole word of the first program, and one is its degree or kind,
+  // as in `bs comp sci` or `nursing bsn`. A name or subject alone, such as
+  // `econ`, more likely starts a course's name.
+  bool lead = 2;
 }
 
 // A Guide course designation: a label on courses' Course Designation lines
@@ -274,7 +299,8 @@ message SuggestRequest {
   int32 limit = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
-// Suggestions matching a query across courses, subjects, and instructors.
+// Suggestions matching a query across courses, subjects, instructors,
+// designations and programs.
 message SuggestResponse {
   // Up to `limit` matching courses, best match first, with grade
   // distributions and offering cues. Courses a subject and course number
@@ -292,6 +318,9 @@ message SuggestResponse {
   // such as `social`: those whose value more of the words name first, then
   // the most courses first.
   repeated CourseDesignation designations = 4;
+
+  // Up to 3 undergraduate programs every word of the query names.
+  SearchPagePrograms programs = 5;
 }
 
 // How regularly a course was offered over the last 3 academic years.
