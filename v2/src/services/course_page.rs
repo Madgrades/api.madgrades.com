@@ -329,6 +329,7 @@ fn wire_enrollment_rank(
         academic_year: rank.source.academic_year.clone(),
         url: rank.source.url.clone(),
         archive_url: rank.source.archive_url.clone(),
+        tied: rank.tied,
     }))
 }
 

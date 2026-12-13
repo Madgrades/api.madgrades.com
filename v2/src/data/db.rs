@@ -357,6 +357,7 @@ const SCHEMA: &[(&str, &[&str])] = &[
             "entity_kind",
             "entity_id",
             "period_id",
+            "scope",
             "rank",
             "students",
             "source_file_id",

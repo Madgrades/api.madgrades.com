@@ -4360,6 +4360,8 @@ INSERT INTO source_file VALUES(36,16,'dapir/top-100/2025-26/2025-26_100_Largest_
 CREATE TABLE current_enrollment_rank (entity_kind TEXT NOT NULL, entity_id TEXT NOT NULL, period_id TEXT NOT NULL REFERENCES period, scope TEXT NOT NULL, rank INTEGER NOT NULL, students INTEGER NOT NULL, recorded_seq INTEGER NOT NULL REFERENCES source_edition(seq), source_file_id INTEGER NOT NULL REFERENCES source_file, PRIMARY KEY (entity_kind, entity_id, period_id)) STRICT;
 INSERT INTO current_enrollment_rank VALUES('course','07eabcce-fdab-3781-99ca-7dc2dc3544ae','ay:2024-25','combined',16,1507,15,35);
 INSERT INTO current_enrollment_rank VALUES('course','07eabcce-fdab-3781-99ca-7dc2dc3544ae','ay:2025-26','combined',39,1097,16,36);
+-- Not in the release: INTL BUS 365 ties CS 300 for 39th, as DAPIR numbers tied courses alike.
+INSERT INTO current_enrollment_rank VALUES('course','6e9aa1b1-8d83-3978-8f70-d990571a58c0','ay:2025-26','combined',39,1097,16,36);
 INSERT INTO current_enrollment_rank VALUES('course','2c825f2f-8ffd-32eb-b4a5-5ae0b15642db','ay:2024-25','combined',7,2259,15,35);
 INSERT INTO current_enrollment_rank VALUES('course','2c825f2f-8ffd-32eb-b4a5-5ae0b15642db','ay:2025-26','combined',11,1939,16,36);
 INSERT INTO current_enrollment_rank VALUES('course','9c6bf9c7-02b9-3540-af32-ca0fce138f07','ay:2024-25','combined',39,1129,15,35);

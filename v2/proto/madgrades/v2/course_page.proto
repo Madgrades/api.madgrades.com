@@ -209,6 +209,10 @@ message EnrollmentRank {
 
   // Madgrades' archived copy of the workbook.
   string archive_url = 5;
+
+  // Whether another course shares this rank in the same year: DAPIR gives
+  // tied courses the same number, so the next rank after a tie is skipped.
+  bool tied = 6;
 }
 
 // The labels on a course's Course Designation line in the newest Guide, as
