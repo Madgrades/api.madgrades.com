@@ -48,6 +48,10 @@ Secrets never go in the file. The server reads them from environment variables:
 - `MADGRADES_CHECK_KEY`: the key our automated checks send through the site, in `madgrades-check`, at least 32 characters, such as from `openssl rand -hex 32`. The site key's calls that carry it count against one bucket of their own rather than their address's, so a check never spends the budget of the visitors who share its network. Without it, every call through the site is a visitor's.
 - `MADGRADES_GITHUB_TOKEN`: a GitHub token the server checks course-db's releases with, which raises GitHub's rate limit of 60 calls an hour per address. It needs no scopes, since the releases are public. Without it, the server checks without one.
 
+One setting that isn't a secret comes from the environment too, since it differs per deployment while the file is shared by every deployment of its kind:
+
+- `MADGRADES_COURSE_DB_RELEASE`: the tag of the course-db release to serve, such as `db-2026-12-13-6da653d`, which Madgrades/dockerfiles pins per environment. The server then serves that release and no other, whether or not it's the latest, and downloads it if it isn't on disk. Without it, or empty, the server serves the latest release.
+
 Over plain HTTP, as on `localhost`, all of them are optional, but when `base_uri` is `https`, the server refuses to start without `github_app` and the cookie key. It also refuses to start while a variable it used to read instead of the file is set, such as `MADGRADES_BASE_URL`, and names the field that replaced it, so a deployment that hasn't moved to the file doesn't run on the defaults.
 
 ### Signing in locally

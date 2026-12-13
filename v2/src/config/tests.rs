@@ -39,6 +39,7 @@ fn defaults_without_a_file() {
                 data_dir: eq(&PathBuf::from("data")),
                 interval: some(eq(&Duration::from_secs(3600))),
                 github_token: none(),
+                pin: eq(&ReleasePin::Latest),
             }),
             api_db: eq(&PathBuf::from("api.sqlite")),
             backups: none(),
@@ -78,6 +79,7 @@ fn reads_every_field() {
             (COOKIE_KEY, &STANDARD.encode(key)),
             (GITHUB_TOKEN, "github-token"),
             (CHECK_KEY, " 0123456789abcdef0123456789abcdef \n"),
+            (COURSE_DB_RELEASE, "db-2026-12-13-6da653d\n"),
         ],
     )
     .unwrap();
@@ -89,6 +91,7 @@ fn reads_every_field() {
                 data_dir: "/var/lib/madgrades".into(),
                 interval: Some(Duration::from_secs(60)),
                 github_token: Some(Secret::new("github-token")),
+                pin: ReleasePin::Tag("db-2026-12-13-6da653d".to_owned()),
             },
             api_db: "/var/lib/madgrades/api.sqlite".into(),
             backups: Some(Backups {
@@ -174,6 +177,7 @@ fn no_updates_stops_checking() {
                 data_dir: eq(&PathBuf::from("data")),
                 interval: none(),
                 github_token: none(),
+                pin: eq(&ReleasePin::Latest),
             })
         ))
     );
@@ -291,6 +295,38 @@ fn rejects_invalid_values() {
     ];
     for (textproto, expected) in cases {
         expect_that!(error(textproto, &[]), eq(expected), "{textproto}");
+    }
+}
+
+#[gtest]
+fn serves_the_latest_release_without_a_pin() {
+    for vars in [
+        &[][..],
+        &[(COURSE_DB_RELEASE, "")],
+        &[(COURSE_DB_RELEASE, " \n")],
+    ] {
+        expect_that!(
+            config(DOCKER, vars),
+            ok(field!(
+                Config.updates,
+                field!(Updates.pin, eq(&ReleasePin::Latest))
+            )),
+            "{vars:?}"
+        );
+    }
+}
+
+#[gtest]
+fn rejects_a_pin_that_isnt_a_release_tag() {
+    for tag in ["../db-1", "db 1", ".db-1", "db-1/x"] {
+        expect_that!(
+            error(DOCKER, &[(COURSE_DB_RELEASE, tag)]),
+            eq(&format!(
+                "MADGRADES_COURSE_DB_RELEASE is {tag:?}, but should be a course-db release \
+                 tag such as db-2026-12-13-6da653d, or empty for the latest"
+            )),
+            "{tag}"
+        );
     }
 }
 

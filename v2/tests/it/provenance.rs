@@ -7,7 +7,7 @@ use std::{net::SocketAddr, time::Duration};
 use madgrades_api::{
     AppState, Config,
     accounts::site_key::{self, Origin},
-    config::Updates,
+    config::{ReleasePin, Updates},
     proto::madgrades::v2::{
         CoursePageSelection, ShowCoursePageRequest,
         course_page_service_client::CoursePageServiceClient,
@@ -63,6 +63,7 @@ impl ProvenanceServer {
                 data_dir: data_dir.path().to_owned(),
                 interval: None,
                 github_token: None,
+                pin: ReleasePin::Latest,
             },
             api_db: ":memory:".into(),
             ..Config::default()

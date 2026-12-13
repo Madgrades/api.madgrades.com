@@ -68,6 +68,14 @@ v2's image is `ghcr.io/madgrades/api-v2`, published from `main` as `latest`
 and `sha-<commit>`; the Compose stack pins it by digest. The data's version
 is course-db's release tag, returned by `VersionService.GetVersion`.
 
+Each environment pins its data too: `MADGRADES_COURSE_DB_RELEASE` in
+Madgrades/dockerfiles' `compose.<environment>.yml` names the course-db
+release v2 serves there. course-db publishes each release that passes its
+checks as a pre-release, which is never `latest`, and pins it on the beta;
+production follows once the beta has served it. Rolling data back is
+reverting that pin. Without the variable, v2 serves the latest release, as
+it did before pins.
+
 ## Monitoring and alerts
 
 Logs go to Docker's logs on the server. Monitoring and alerts are not set up yet.

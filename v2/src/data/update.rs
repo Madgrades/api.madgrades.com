@@ -1,9 +1,11 @@
 //! Keeps the server's database up to date with course-db's releases.
 //!
 //! Releases are kept in the data directory's `course-db/` folder, each as
-//! `<tag>.sqlite`. At startup the server serves the newest one there, or
-//! downloads the latest release if there's none, trying again every minute
-//! until one opens; until then it has no data to serve. Then it checks for a new
+//! `<tag>.sqlite`. The server serves the release its deployment pins (see
+//! [`ReleasePin`]), or without a pin the latest. At startup it serves the
+//! pinned release on disk, or without a pin the newest one there, or
+//! downloads the release if there's none, trying again every minute until one
+//! opens; until then it has no data to serve. Then it checks for a new
 //! release every so often, and when there is one, downloads and gunzips it to
 //! a temporary file beside the others, redacts its small grade reports (see
 //! [`redact`]), checks that it opens and has the expected tables, renames it
@@ -81,24 +83,44 @@ const MAX_DATABASE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 /// and getting one failed.
 const RETRY: Duration = Duration::from_secs(60);
 
+/// Which course-db release the server serves.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReleasePin {
+    /// The latest release on GitHub, and until a check finds it, the newest
+    /// release on disk.
+    Latest,
+    /// Only the release with this tag, a valid file name, whether or not it's
+    /// the latest. Each deployment pins the release it serves, so a release
+    /// reaches it only once it's pinned there, and rolling back is pinning the
+    /// one before.
+    Tag(String),
+}
+
 /// Finds, downloads and swaps in course-db's releases.
 #[derive(Clone, Debug)]
 pub struct Updater {
     releases: GitHubReleases,
     dir: PathBuf,
     interval: Option<Duration>,
+    pin: ReleasePin,
 }
 
 impl Updater {
-    /// Creates an updater that gets releases from `releases`, keeps them in
-    /// `data_dir`'s `course-db/` folder, and checks for a new one every
-    /// `interval`, or only until it has one for `None`.
+    /// Creates an updater that serves the release `pin` names from
+    /// `releases`, keeps them in `data_dir`'s `course-db/` folder, and checks
+    /// for a new one every `interval`, or only until it has one for `None`.
     #[must_use]
-    pub fn new(releases: GitHubReleases, data_dir: &Path, interval: Option<Duration>) -> Self {
+    pub fn new(
+        releases: GitHubReleases,
+        data_dir: &Path,
+        interval: Option<Duration>,
+        pin: ReleasePin,
+    ) -> Self {
         Self {
             releases,
             dir: data_dir.join("course-db"),
             interval,
+            pin,
         }
     }
 
@@ -108,8 +130,8 @@ impl Updater {
         &self.dir
     }
 
-    /// Unless `course_db` has a release already, swaps the newest release on
-    /// disk into it, or the latest from GitHub if there's none, trying again
+    /// Unless `course_db` has a release already, swaps the release on disk
+    /// into it, or the one from GitHub if there's none, trying again
     /// until one opens. Then, unless its interval is `None`, checks for a new
     /// release every interval, starting now, logging failures and trying again
     /// at the next check. It runs until it's aborted.
@@ -140,8 +162,9 @@ impl Updater {
         }
     }
 
-    /// Swaps the newest release on disk that opens into `course_db`, returning
-    /// whether there was one. It never downloads, so it's quick.
+    /// Swaps the pinned release on disk, or without a pin the newest that
+    /// opens, into `course_db`, returning whether there was one. It never
+    /// downloads, so it's quick.
     ///
     /// # Errors
     ///
@@ -155,8 +178,8 @@ impl Updater {
         Ok(true)
     }
 
-    /// Opens the newest release on disk, or downloads the latest if there's
-    /// none.
+    /// Opens the pinned release on disk, or without a pin the newest, or
+    /// downloads the release if there's none.
     ///
     /// # Errors
     ///
@@ -166,20 +189,34 @@ impl Updater {
         if let Some(db) = self.newest_on_disk().await? {
             return Ok(db);
         }
-        tracing::info!("no course-db release on disk; downloading the latest");
-        let release = self.releases.latest().await?;
+        tracing::info!(pin = ?self.pin, "no course-db release on disk; downloading it");
+        let release = self.wanted().await?;
         self.download(&release).await
     }
 
-    /// Swaps in the latest release if `course_db` isn't serving it already,
-    /// returning whether it did.
+    /// The release to serve: the pinned one, or without a pin the latest.
+    async fn wanted(&self) -> Result<Release, UpdateError> {
+        Ok(match &self.pin {
+            ReleasePin::Latest => self.releases.latest().await?,
+            ReleasePin::Tag(tag) => self.releases.tagged(tag).await?,
+        })
+    }
+
+    /// Swaps in the pinned release, or without a pin the latest, if
+    /// `course_db` isn't serving it already, returning whether it did.
     ///
     /// # Errors
     ///
     /// Returns an error if getting, downloading or opening the release fails,
     /// and then keeps serving the current one.
     pub async fn check(&self, course_db: &CourseDb) -> Result<bool, UpdateError> {
-        let release = self.releases.latest().await?;
+        // A pinned release never changes, so serving it needs no request.
+        if let ReleasePin::Tag(tag) = &self.pin
+            && course_db.current().is_some_and(|db| db.version() == tag)
+        {
+            return Ok(false);
+        }
+        let release = self.wanted().await?;
         let current = course_db.current();
         if current
             .as_ref()
@@ -203,10 +240,12 @@ impl Updater {
         Ok(true)
     }
 
-    /// The newest release in the folder that opens, by modification time.
-    /// Also removes temporary files a stopped download left.
+    /// The newest release in the folder that opens, by modification time,
+    /// among those the pin allows: with a tag, only that release. Also removes
+    /// temporary files a stopped download left.
     async fn newest_on_disk(&self) -> Result<Option<Database>, UpdateError> {
         let dir = self.dir.clone();
+        let pin = self.pin.clone();
         let releases = spawn_blocking(move || {
             fs::create_dir_all(&dir).map_err(io_error(format!("creating {}", dir.display())))?;
             let mut releases = Vec::new();
@@ -218,7 +257,9 @@ impl Updater {
                     .path();
                 if is_temporary(&path) {
                     remove(&path);
-                } else if let Some(tag) = release_tag(&path) {
+                } else if let Some(tag) = release_tag(&path)
+                    && pin.allows(tag)
+                {
                     let modified = fs::metadata(&path)
                         .and_then(|m| m.modified())
                         .unwrap_or(SystemTime::UNIX_EPOCH);
@@ -332,6 +373,16 @@ impl Updater {
     }
 }
 
+impl ReleasePin {
+    /// Whether the server may serve the release `tag` from disk.
+    fn allows(&self, tag: &str) -> bool {
+        match self {
+            Self::Latest => true,
+            Self::Tag(pinned) => pinned == tag,
+        }
+    }
+}
+
 /// A temporary file in `dir`, named so it's never taken for a release.
 fn temporary_file(dir: &Path) -> Result<NamedTempFile, UpdateError> {
     tempfile::Builder::new()
@@ -358,7 +409,7 @@ fn release_tag(path: &Path) -> Option<&str> {
 
 /// Whether `tag` is safe as a file name: letters, digits, `-`, `_` and `.`,
 /// not starting with `.`.
-fn is_valid_tag(tag: &str) -> bool {
+pub(crate) fn is_valid_tag(tag: &str) -> bool {
     !tag.is_empty()
         && !tag.starts_with('.')
         && tag
@@ -417,7 +468,12 @@ mod tests {
         interval: Option<Duration>,
     ) -> Updater {
         let releases = GitHubReleases::new(fake.serve().await, None).unwrap();
-        Updater::new(releases, data_dir, interval)
+        Updater::new(releases, data_dir, interval, ReleasePin::Latest)
+    }
+
+    async fn pinned(fake: &FakeGitHub, data_dir: &Path, tag: &str) -> Updater {
+        let releases = GitHubReleases::new(fake.serve().await, None).unwrap();
+        Updater::new(releases, data_dir, None, ReleasePin::Tag(tag.to_owned()))
     }
 
     fn files(dir: &Path) -> Vec<String> {
@@ -696,6 +752,90 @@ mod tests {
         let course_db = CourseDb::empty();
         updater.run(course_db.clone()).await;
         assert_eq!(course_db.current().unwrap().version(), "db-1");
+    }
+
+    #[tokio::test]
+    async fn downloads_the_pinned_release_rather_than_the_latest() {
+        let fake = FakeGitHub::default();
+        fake.release("db-2", Some(release().await));
+        fake.prerelease("db-3", Some(release().await));
+        let data = tempfile::tempdir().unwrap();
+        let updater = pinned(&fake, data.path(), "db-3").await;
+        let dir = updater.dir().to_owned();
+
+        let db = updater.open_or_download().await.unwrap();
+
+        assert_eq!(db.version(), "db-3");
+        assert_eq!(files(&dir), ["db-3.sqlite"]);
+        assert_eq!(
+            fake.paths(),
+            ["/repos/Madgrades/madgrades-course-db/releases/tags/db-3"]
+        );
+    }
+
+    #[tokio::test]
+    async fn opens_only_the_pinned_release_on_disk() {
+        let fake = FakeGitHub::default();
+        fake.fail(StatusCode::INTERNAL_SERVER_ERROR);
+        let data = tempfile::tempdir().unwrap();
+        let updater = pinned(&fake, data.path(), "db-old").await;
+        let dir = updater.dir().to_owned();
+        put_release(&dir, "db-old", Duration::from_secs(7200)).await;
+        put_release(&dir, "db-new", Duration::from_secs(3600)).await;
+
+        let db = updater.open_or_download().await.unwrap();
+
+        assert_eq!(db.version(), "db-old");
+        assert_eq!(files(&dir), ["db-new.sqlite", "db-old.sqlite"]);
+    }
+
+    #[tokio::test]
+    async fn serves_nothing_else_while_the_pinned_release_cant_be_had() {
+        let fake = FakeGitHub::default();
+        fake.release("db-new", Some(release().await));
+        let data = tempfile::tempdir().unwrap();
+        let updater = pinned(&fake, data.path(), "db-gone").await;
+        put_release(updater.dir(), "db-new", Duration::ZERO).await;
+
+        let error = updater.open_or_download().await.unwrap_err();
+
+        assert!(error.to_string().contains("404"), "{error}");
+        let course_db = CourseDb::empty();
+        assert!(!updater.open_from_disk(&course_db).await.unwrap());
+        assert!(course_db.current().is_none());
+    }
+
+    #[tokio::test]
+    async fn checks_a_served_pin_without_a_request() {
+        let fake = FakeGitHub::default();
+        let data = tempfile::tempdir().unwrap();
+        let updater = pinned(&fake, data.path(), "db-1").await;
+        put_release(updater.dir(), "db-1", Duration::ZERO).await;
+        let course_db = CourseDb::new(updater.open_or_download().await.unwrap());
+        fake.fail(StatusCode::INTERNAL_SERVER_ERROR);
+
+        assert!(!updater.check(&course_db).await.unwrap());
+
+        assert_eq!(course_db.current().unwrap().version(), "db-1");
+        assert_eq!(fake.paths(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn swaps_in_an_older_pinned_release() {
+        let fake = FakeGitHub::default();
+        fake.release("db-2", Some(release().await));
+        fake.prerelease("db-1", Some(release().await));
+        let data = tempfile::tempdir().unwrap();
+        let latest = updater(&fake, data.path()).await;
+        let dir = latest.dir().to_owned();
+        let course_db = CourseDb::new(latest.open_or_download().await.unwrap());
+        assert_eq!(course_db.current().unwrap().version(), "db-2");
+
+        let rolled_back = pinned(&fake, data.path(), "db-1").await;
+        assert!(rolled_back.check(&course_db).await.unwrap());
+
+        assert_eq!(course_db.current().unwrap().version(), "db-1");
+        assert_eq!(files(&dir), ["db-1.sqlite", "db-2.sqlite"]);
     }
 
     #[test]
