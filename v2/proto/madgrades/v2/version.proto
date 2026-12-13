@@ -37,6 +37,11 @@ message Version {
   // or `unknown` when the API hasn't loaded a release. Responses with the same
   // data version have the same data.
   string data_version = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+
+  // The full git commit SHA the server was built from, so a deploy check can
+  // tell which build is serving. Empty for a build made outside the release
+  // workflow, such as a local one.
+  string build_revision = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // The request message for `GetVersion`.

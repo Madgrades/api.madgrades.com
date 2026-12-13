@@ -118,6 +118,7 @@ mod tests {
         Version {
             name: "version".to_owned(),
             data_version: data_version.to_owned(),
+            ..Version::default()
         }
     }
 

@@ -238,6 +238,7 @@ jobs:
           context: v2
           push: ${{ github.event_name == 'push' }}
           tags: ghcr.io/madgrades/api-v2:sha-${{ github.sha }}
+          build-args: MADGRADES_BUILD_REVISION=${{ github.sha }}
       # Main's runs no longer cancel each other, so an older run can finish
       # after a newer one. `latest` moves only while this commit is still
       # main's tip, so it never goes back.
@@ -266,6 +267,9 @@ jobs:
           context: v2
           load: true
           tags: madgrades-api-v2:e2e
+          # The same build arguments as the build above, so it comes from
+          # that build's cache.
+          build-args: MADGRADES_BUILD_REVISION=${{ github.sha }}
       - name: Check out the site
         if: steps.changes.outputs.v2 == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

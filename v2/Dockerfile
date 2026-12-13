@@ -18,6 +18,10 @@ RUN set -eu; \
     install -m 0755 "/tmp/$asset" /usr/local/bin/buf
 WORKDIR /src
 COPY . .
+# The git commit GetVersion reports as `build_revision`; the v2 workflow sets
+# it, and any other build leaves it empty. The server reads it at compile
+# time, and cargo rebuilds when it changes.
+ARG MADGRADES_BUILD_REVISION=""
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked \
