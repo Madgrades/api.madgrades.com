@@ -3,13 +3,14 @@
 ## Environments
 
 - Local: `cd v2 && cargo run`.
-- Production: one VPS behind Cloudflare. It runs
-  the stack with Docker Compose from the Madgrades/dockerfiles repo: v1's
-  Rails app with MariaDB and Elasticsearch. v2 isn't deployed yet.
+- Production: the stack in Madgrades/dockerfiles, run with Docker
+  Compose: api-v2, which forwards `/v1` to v1's Rails app with MariaDB and
+  Elasticsearch.
 
-No staging. The public beta of the v2 site, beta.madgrades.com, runs its
-own api-v2 from Madgrades/dockerfiles `beta/`, pinned by digest in
-`beta/images.env`; a new api-v2 runs there before production.
+No staging. The public beta runs its own api-v2 from the same repo,
+pinned by digest in `compose.beta.yml`; a new api-v2 runs there before
+production (`compose.production.yml`). Hosting runbooks are private, and
+where the API is hosted stays out of this public repo.
 
 ## Secrets
 
@@ -39,9 +40,22 @@ image runs with `v2/config/docker.textproto`: no sign-in, backups or `/v1`.
 
 ## Deploying
 
-A GitHub Action in Madgrades/dockerfiles deploys over SSH when its main
-changes. The owner wants deploys to be pulled by the server instead, so
-GitHub has no access to it: #132. Deploying v2 is #131.
+Merging here publishes an image; it deploys nothing. Each host's deployer
+pulls Madgrades/dockerfiles' `main` and rolls out whatever it pins, so a
+deploy is a pull request there (its README, "Deploying"):
+
+1. Wait for this repo's `v2` workflow on the merge commit (not v1's "Build
+   and Publish", which finishes earlier) and take the image digest it
+   pushed. Check the image was built after the merge
+   (`docker buildx imagetools inspect <image>@<digest>`).
+2. Open a PR moving api-v2's digest in `compose.beta.yml`. Once it is live
+   and the checks below pass, open one copying the pin to
+   `compose.production.yml`.
+3. Confirm each environment serves the commit: `GetVersion`'s
+   `build_revision`, or `apiRevision` in the site's `/version.json`.
+
+API changes are additive and `/v1` keeps working, so a new api-v2 can go
+to production whenever it is ready; no batching.
 
 - Deploy the server before client code that depends on it.
 - `api.sqlite`'s migrations run when v2 starts.
@@ -69,7 +83,11 @@ not documented yet.
 
 v2's image is `ghcr.io/madgrades/api-v2`, published from `main` as `latest`
 and `sha-<commit>`; the Compose stack pins it by digest. The data's version
-is course-db's release tag, returned by `VersionService.GetVersion`.
+is course-db's release tag, returned by `VersionService.GetVersion` as
+`data_version`; the same call's `build_revision` is the commit the image
+was built from (`MADGRADES_BUILD_REVISION`, set by the `v2` workflow, and
+empty for a local build). Check both after a deploy instead of trusting
+the pin.
 
 Each environment can pin its data too: `MADGRADES_COURSE_DB_RELEASE` in
 Madgrades/dockerfiles' `compose.<environment>.yml` names the course-db
