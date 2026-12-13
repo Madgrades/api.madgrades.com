@@ -481,6 +481,11 @@ impl Plan {
         self
     }
 
+    /// Whether the plan counts with a select of its own ([`Plan::counting_from`]).
+    pub fn counts_apart(&self) -> bool {
+        self.count_select.is_some()
+    }
+
     /// Sorts by `sql`, with one `?` where `value` is bound, largest first,
     /// ahead of the plan's order: for an order that depends on the request,
     /// such as a course's grades in the term it names.

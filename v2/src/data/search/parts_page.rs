@@ -13,7 +13,9 @@ use super::{Database, Error, Paging, Plan, Result};
 /// the later parts the page reaches, which the counts of the parts before
 /// them say where to start. Reading a part needs only the counts before it,
 /// so the last part's count, the broadest and slowest, runs alongside those
-/// reads rather than ahead of them.
+/// reads rather than ahead of them, when it counts from the FTS5 table
+/// alone. A filtered count reads each match's course as a read does, so it
+/// runs with the others and saves reading a last part with no match.
 pub(super) async fn counted_page<T>(
     db: &Database,
     select: &'static str,
@@ -23,11 +25,10 @@ pub(super) async fn counted_page<T>(
 where
     T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
 {
-    let (last, before_last) = plans
-        .split_last()
-        .map_or((&[][..], &[][..]), |(last, before)| {
-            (std::slice::from_ref(last), before)
-        });
+    let (last, before_last) = match plans.split_last() {
+        Some((last, before)) if last.counts_apart() => (std::slice::from_ref(last), before),
+        _ => (&[][..], plans),
+    };
     // The page's rows and one more, to tell whether there's a next page.
     let wanted = paging.limit + 1;
     let first = plans
@@ -43,8 +44,9 @@ where
         let mut read = items.len();
         for (i, plan) in plans.iter().enumerate().skip(1) {
             let start = paging.offset.saturating_sub(total);
-            // The last part's count isn't known yet; its rows stop where it
-            // ends, and no part after it needs to know how many it gave.
+            // The last part's count may not be known yet; its rows stop
+            // where it ends, and no part after it needs to know how many it
+            // gave.
             let count = counts.get(i).copied().unwrap_or(usize::MAX);
             if read < wanted && start < count {
                 // As many as the part has from `start`, up to what the page lacks.
