@@ -8,11 +8,12 @@ use crate::data::queries::list::Plan;
 pub(super) enum Part {
     /// The courses whose number, subjects and titles match `query`, an FTS5
     /// query for a tier's words ([`Match::parts`]), which matches
-    /// `every_word` or some, and that the description tier hasn't, if it's
-    /// `after_description`.
+    /// `every_word` or some, as typed or with `typos`, and that the
+    /// description tier hasn't, if it's `after_description`.
     Words {
         query: String,
         every_word: bool,
+        typos: bool,
         after_description: bool,
     },
     /// The courses whose description matches every word and whose number,
@@ -80,9 +81,10 @@ pub(super) fn parts(
         .parts()
         .into_iter()
         .enumerate()
-        .map(|(i, query)| Part::Words {
+        .map(|(i, (query, typos))| Part::Words {
             query,
             every_word: i < every_count,
+            typos,
             after_description: every.is_some() && i >= every_count,
         })
         .collect();

@@ -71,7 +71,8 @@ was last used, which happens once a minute off the request's path.
 
 `data::search::typo_suite` searches a real release for madgrades.com's home
 search examples (`v2/tests/fixtures/search-examples.csv`, copied from the
-site's `search-examples.ts`), each with a letter missing, doubled, swapped
+site's `search-examples.ts`, plus searches that once ranked badly, such as
+"gen ed social"), each with a letter missing, doubled, swapped
 with its neighbor and changed to a neighboring key in each word of 4 or more
 letters, and the usual ways of writing subjects ("cs 300", "compsci 300",
 "psych 202"). It prints how many find their course first and in the top 3,
@@ -82,7 +83,7 @@ budget, it's ignored unless asked for, and CI's Budget job runs it:
 MADGRADES_BUDGET_DB=/path/to/course-db.sqlite cargo test --release --lib data::search::typo_suite -- --ignored --nocapture
 ```
 
-When the site's examples change, copy them into the CSV.
+When the site's examples change, copy them into the CSV, keeping the added searches.
 
 `data::search::ranking_suite` runs the same way on the same release: the
 first 10 courses of searches students make ("comp sci", "comp sci 300",
