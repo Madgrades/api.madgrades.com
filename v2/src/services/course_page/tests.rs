@@ -137,7 +137,7 @@ async fn shows_the_course_designation_line_in_printed_order() {
     );
     expect_that!(line.catalog_code, eq("COMP SCI/E C E 252"));
     expect_that!(line.academic_year, eq("2026-27"));
-    expect_that!(line.url, eq("https://guide.wisc.edu/pdf/courses.pdf"));
+    expect_that!(line.url, eq(&line.archive_url));
     expect_that!(
         line.archive_url,
         eq(

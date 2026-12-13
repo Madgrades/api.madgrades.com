@@ -19,7 +19,11 @@ pub struct CatalogSource {
     pub edition: String,
     /// The academic year it's for, such as `2026-27`.
     pub academic_year: String,
-    /// The file where its publisher published it, such as the Guide's PDF.
+    /// The file to link: the publisher's own URL for it when the edition has
+    /// one, such as DAPIR's Box link, or else Madgrades' archived copy, when
+    /// the edition's URL is only the folder its files were published in. The
+    /// Guide's is, `https://guide.wisc.edu/pdf/`, and the Guide no longer
+    /// serves `courses.pdf` or `undergrad.pdf` there at all.
     pub url: String,
     /// Madgrades' archived copy of the file: its release asset, such as a
     /// Guide PDF's, or else the file in git at the archive's commit.
@@ -46,11 +50,14 @@ pub(super) struct SourceRow {
 
 impl From<SourceRow> for CatalogSource {
     fn from(row: SourceRow) -> Self {
-        // An edition's URL is the folder its PDFs were published in, such as
-        // `https://guide.wisc.edu/pdf/`, or a single PDF's own URL.
+        let archive_url = row
+            .asset_url
+            .unwrap_or_else(|| format!("{ARCHIVE}/{}/{}", row.archive_commit, row.path));
+        // An edition's URL is either a single file's own URL, or the folder
+        // its PDFs were published in, such as the Guide's, where a file's name
+        // alone is no longer a working link: cite the archived copy instead.
         let url = if row.edition_url.ends_with('/') {
-            let file = row.path.rsplit('/').next().unwrap_or_default();
-            format!("{}{file}", row.edition_url)
+            archive_url.clone()
         } else {
             row.edition_url
         };
@@ -62,9 +69,7 @@ impl From<SourceRow> for CatalogSource {
                 .to_owned(),
             edition: row.edition_id,
             url,
-            archive_url: row
-                .asset_url
-                .unwrap_or_else(|| format!("{ARCHIVE}/{}/{}", row.archive_commit, row.path)),
+            archive_url,
             page: row.page,
             column: row.column,
         }
@@ -167,7 +172,8 @@ mod tests {
     #[gtest]
     fn links_a_guide_pdf_to_its_release_asset() {
         // The Guide's PDFs are too big for git: the archive keeps each as a
-        // release asset, so a blob URL at the commit would be a 404.
+        // release asset, so a blob URL at the commit would be a 404. The
+        // Guide's own `courses.pdf` is gone too.
         let source = CatalogSource::from(SourceRow {
             edition_id: "guide-catalog:ay:2026-27:2".to_owned(),
             edition_key: "ay:2026-27".to_owned(),
@@ -179,7 +185,7 @@ mod tests {
             column: Some(1),
         });
         expect_that!(source.academic_year, eq("2026-27"));
-        expect_that!(source.url, eq("https://guide.wisc.edu/pdf/courses.pdf"));
+        expect_that!(source.url, eq(COURSES_ASSET));
         expect_that!(source.archive_url, eq(COURSES_ASSET));
         expect_that!(source.page, some(eq(820)));
     }

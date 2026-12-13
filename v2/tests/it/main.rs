@@ -10,6 +10,7 @@ mod binary;
 mod commands;
 mod connect;
 mod docs;
+mod guide_links;
 mod health;
 mod icons;
 mod import_v1;

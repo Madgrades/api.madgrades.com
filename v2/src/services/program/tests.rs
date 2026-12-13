@@ -33,7 +33,9 @@ async fn gets_a_program_with_its_requirements() {
     expect_that!(program.cip_match(), eq(CipMatch::Linked));
     expect_that!(
         program.source.as_ref().map(|s| s.url.as_str()),
-        some(eq("https://guide.wisc.edu/pdf/undergrad.pdf"))
+        some(eq(
+            "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/05df145832c4a95322acba117d2cf755d48f1d151fa5fdf68876abeab6e627f5.pdf"
+        ))
     );
     let first = &program.requirement_groups[0];
     expect_that!(first.number, eq(1));

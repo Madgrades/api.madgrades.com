@@ -245,7 +245,8 @@ message CatalogDesignations {
   // The academic year of the Guide that prints them, such as `2026-27`.
   string academic_year = 3;
 
-  // The Guide's PDF that prints them.
+  // The PDF that prints them, to link: Madgrades' archived copy, the same
+  // as `archive_url`, since the Guide no longer serves its own.
   string url = 4;
 
   // Madgrades' archived copy of the PDF.
