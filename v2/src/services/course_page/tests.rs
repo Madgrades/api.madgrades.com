@@ -70,6 +70,7 @@ async fn shows_the_newest_enrollment_rank_with_its_workbook() {
 
     expect_that!(rank.rank, eq(30));
     expect_that!(rank.students, eq(1213));
+    expect_that!(rank.tied, eq(false));
     expect_that!(rank.academic_year, eq("2025-26"));
     expect_that!(rank.url, starts_with("https://uwmadison.box.com/"));
     expect_that!(
@@ -78,6 +79,21 @@ async fn shows_the_newest_enrollment_rank_with_its_workbook() {
             "https://github.com/Madgrades/madgrades-pdf-archive/blob/3390783ddc9a9833506f4759991a87d1deeead40/dapir/top-100/2025-26/2025-26_100_Largest_Courses.xlsx"
         )
     );
+}
+
+#[gtest]
+#[tokio::test]
+async fn says_when_another_course_shares_the_rank() {
+    let server = Server::start().await;
+    // The fixture ties CS 300 and INTL BUS 365 for 39th in 2025-26; another
+    // course was 39th in 2024-25, which isn't a tie.
+    for course in [CS_300, INTL_BUS_365] {
+        let page = show(&server, request(course, "", "")).await;
+        let rank = page.enrollment_rank.unwrap_or_default();
+
+        expect_that!(rank.rank, eq(39));
+        expect_that!(rank.tied, eq(true));
+    }
 }
 
 #[gtest]
