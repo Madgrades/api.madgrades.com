@@ -446,12 +446,7 @@ where
         let mut plan = if request.list.is_ordered() {
             Plan::new(&request.list, order, filters, "", id)?
         } else {
-            let (fields, order_by) = match &part {
-                Part::Words {
-                    query, every_word, ..
-                } => relevance(&request.query, &vocabulary, &matches, query, *every_word),
-                Part::Description => description::relevance(),
-            };
+            let (fields, order_by) = relevance(&request.query, &vocabulary, &matches, &part);
             let fields: Vec<(&str, &str)> = fields.iter().map(|(n, s)| (*n, s.as_str())).collect();
             Plan::new(&request.list, &fields, filters, &order_by, id)?
         };
@@ -533,16 +528,17 @@ where
     })
 }
 
-/// The order of a course search's matches within a tier, best first, as an
+/// The order of a course search's matches within `part`, best first, as an
 /// `order_by` of the fields it returns, each a name and its SQL, for a query
-/// that joins the course as `course` and its grade totals as `grades`.
+/// that joins the course as `course` and its grade totals as `grades`; the
+/// description tier's are its own ([`description::relevance`]).
 ///
 /// First how well a course matches the words: `exact_title`, titled as the
 /// query ([`exact_title`]); then, in a tier that matches `every_word`,
 /// `close_match`, a BM25 score at least [`CLOSE_MATCH`] of the best of
-/// `part`'s, the tier's FTS5 query, unfiltered; or in a tier that matches
-/// some words, `words_matched`, matching more of them, with typos as
-/// `matches` has them.
+/// the part's FTS5 query's, unfiltered; or in a tier that matches
+/// some words, `words_matched`, matching more of them, as typed or with
+/// `typos` as the tier matches them ([`Match::each_word`]).
 ///
 /// Then `recent_graded`, taught in the last
 /// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS), the
@@ -555,14 +551,22 @@ fn relevance(
     query: &Query,
     vocabulary: &Vocabulary,
     matches: &Match,
-    part: &str,
-    every_word: bool,
+    part: &Part,
 ) -> (Vec<(&'static str, String)>, String) {
+    let Part::Words {
+        query: part,
+        every_word,
+        typos,
+        ..
+    } = part
+    else {
+        return description::relevance();
+    };
     let table = COURSES.table;
     let bm25 = COURSES.bm25();
     // FTS5 queries are the query's letters and numbers in FTS5's quotes;
     // single quotes are doubled anyway.
-    let (name, sql, lettered) = if every_word {
+    let (name, sql, lettered) = if *every_word {
         let part = part.replace('\'', "''");
         let best = format!(
             "SELECT {bm25} AS score FROM {table} WHERE {table} MATCH '{part}' \
@@ -575,7 +579,7 @@ fn relevance(
         )
     } else {
         let each: Vec<(String, bool)> = matches
-            .each_word()
+            .each_word(*typos)
             .iter()
             .zip(&query.words)
             .map(|(word, typed)| {

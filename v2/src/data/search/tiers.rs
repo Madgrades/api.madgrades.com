@@ -15,7 +15,8 @@ pub(super) struct Match {
     every_typos: Option<String>,
     any: Option<String>,
     any_typos: Option<String>,
-    each_word: Vec<String>,
+    each_typed: Vec<String>,
+    each_with_typos: Vec<String>,
 }
 
 impl Match {
@@ -96,17 +97,26 @@ impl Match {
             any_typos: any.as_deref().and_then(|any| with_typos(any, " OR ")),
             // Counted as the tiers that match some words match them, where a
             // half-typed last word that's a number or short matches whole.
-            each_word: typo_terms(any.as_deref().unwrap_or(&every)),
+            each_typed: any.clone().unwrap_or_else(|| every.clone()),
+            each_with_typos: typo_terms(any.as_deref().unwrap_or(&every)),
             every: join(every.into_iter(), " AND "),
             any: any.map(|any| join(any.into_iter(), " OR ")),
         }
     }
 
-    /// Each word's FTS5 query, as the tier that matches some words with
-    /// typos matches it, so a match's words can be counted: a row that tier
-    /// finds matches each word it has by its query here.
-    pub(super) fn each_word(&self) -> &[String] {
-        &self.each_word
+    /// Each word's FTS5 query, as the tier that matches some words as
+    /// typed, or with `typos`, matches it, so a match's words can be counted:
+    /// a row that tier finds matches each word it has by its query here. The
+    /// tier as typed counts words as typed, so a typo match doesn't count:
+    /// for "gen ed social", RP & SE 535 has "ed" and "special", a typo of
+    /// "social", and would outrank PHYSICS 104 General Physics, which has
+    /// only "gen", though both match one word as typed.
+    pub(super) fn each_word(&self, typos: bool) -> &[String] {
+        if typos {
+            &self.each_with_typos
+        } else {
+            &self.each_typed
+        }
     }
 
     /// The queries in the order their matches rank, those that match every
@@ -124,13 +134,16 @@ impl Match {
     /// results: the tier's query `NOT` the earlier tiers', so each course is
     /// in one part, ranked by its own tier's query. `NOT` in the same query,
     /// rather than an SQL condition on another match, keeps each part one
-    /// FTS5 lookup.
-    pub(super) fn parts(&self) -> Vec<String> {
+    /// FTS5 lookup. Each comes with whether its tier matches typos.
+    pub(super) fn parts(&self) -> Vec<(String, bool)> {
         let tiers = self.tiers(true);
+        let every_count = self.every_count();
         tiers
             .iter()
             .enumerate()
             .map(|(i, tier)| {
+                // Each kind's tiers are as typed, then with typos if any.
+                let typos = self.every_typos.is_some() && (i == 1 || i == every_count + 1);
                 // A tier matches the ones before it but for some words in
                 // place of every word, so only the last of each kind before
                 // it needs leaving out: every word with typos covers every
@@ -139,10 +152,11 @@ impl Match {
                 let every_before = before.iter().take(self.every_count()).next_back();
                 let any_before = before.iter().skip(self.every_count()).next_back();
                 let left_out = every_before.into_iter().chain(any_before);
-                iter::once(format!("({tier})"))
+                let part = iter::once(format!("({tier})"))
                     .chain(left_out.map(|t| format!("({t})")))
                     .collect::<Vec<_>>()
-                    .join(" NOT ")
+                    .join(" NOT ");
+                (part, typos)
             })
             .collect()
     }

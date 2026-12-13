@@ -231,3 +231,24 @@ async fn ranks_a_half_typed_word_as_the_longer_word_it_starts() {
         expect_that!(place(ids, MATH_221), lt(place(ids, MATH_340)), "{ids:?}");
     }
 }
+
+#[gtest]
+#[tokio::test]
+async fn counts_only_the_words_a_tier_as_typed_matches_as_typed() {
+    // No course has two words of "programming calculus history", even with
+    // typos. CS 300 has "programming" and "calculi", a typo of "calculus";
+    // MATH 221 has "calculus" and more students. Both match one word as
+    // typed, so the typo doesn't put CS 300 first, as "special" put RP & SE
+    // 535 above General Physics for "gen ed social".
+    let server = Server::start_with_sql(&format!(
+        "UPDATE course_search SET titles = titles || ' calculi'
+         WHERE course_id = '{CS_300}';
+         UPDATE mv_course_terms SET a_count = a_count + 5000
+         WHERE course_id = '{MATH_221}' AND term_code = 1252;"
+    ))
+    .await;
+    let (suggested, page) = ranked(&server, "programming calculus history").await;
+    for ids in [&suggested, &page] {
+        expect_that!(ids.first(), some(eq(MATH_221)), "{ids:?}");
+    }
+}
