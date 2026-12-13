@@ -34,6 +34,7 @@ mod designations;
 mod exact;
 mod programs;
 mod tiers;
+mod titles;
 mod vocabulary;
 
 use std::{
@@ -48,9 +49,11 @@ pub use self::{
     designations::{DesignatedCourses, Designation, Designations, courses_with_all, slug},
     exact::{ExactMatch, exact_match},
     programs::{Found as FoundPrograms, Programs},
+    titles::Titles,
 };
 use self::{
     parts::{Part, matching, parts},
+    parts_page::counted_page,
     tiers::Match,
     vocabulary::Vocabulary,
 };
@@ -79,12 +82,6 @@ const POPULARITY: f64 = 0.1;
 /// with the subject's own courses, and leaves behind a match only in a long
 /// subject name, such as COUN PSY 115 for "psych".
 const CLOSE_MATCH: f64 = 0.5;
-
-/// The characters a course title's [`exact_title`] comparison ignores, with
-/// letter case: those course-db's titles have between their words.
-const TITLE_PUNCTUATION: &[char] = &[
-    ' ', '-', ':', '&', ',', '/', '(', ')', '.', '\'', '"', '?', ';', '+', '~', '@', '!', '\u{ad}',
-];
 
 /// A search table, ranked by BM25 with each indexed column's weights, and
 /// boosted by how many graded students its `grades` table counts.
@@ -442,13 +439,25 @@ where
     let matches = Match::new(&request.query, &vocabulary);
     let described = by_rowid && db.vocabularies().described();
     let (parts, every) = parts(&request.query, &matches, described);
+    // Only a search ranked by relevance sorts by its exact title.
+    let exact_title = if request.list.is_ordered() {
+        None
+    } else {
+        db.titles().await?.exact_title(
+            &request
+                .query
+                .corrected(&vocabulary)
+                .unwrap_or_else(|| request.query.words.join(" ")),
+        )
+    };
     // A part's plan: its matches, filtered, sorted as asked or else by
     // relevance, which compares each match with the part's best.
     let part_plan = |part: Part| -> Result<Plan> {
         let mut plan = if request.list.is_ordered() {
             Plan::new(&request.list, order, filters, "", id)?
         } else {
-            let (fields, order_by) = relevance(&request.query, &vocabulary, &matches, &part);
+            let (fields, order_by) =
+                relevance(&request.query, &matches, exact_title.as_deref(), &part);
             let fields: Vec<(&str, &str)> = fields.iter().map(|(n, s)| (*n, s.as_str())).collect();
             Plan::new(&request.list, &fields, filters, &order_by, id)?
         };
@@ -484,38 +493,11 @@ where
     // part is sorted, so "comp sci 5" by number lists COMP SCI 5xx before
     // courses that only match "sci". Each part is counted, and read from
     // where the page starts in it until the page is full.
-    //
-    // The statements run at once, on their own connections, so a search
-    // waits on its slowest statement rather than their sum: every part's
-    // count, with the first part's rows, which start where the page does;
-    // then the rows of the later parts the page reaches, which the counts
-    // say where to start.
     let paging = request.list.paging();
     let every_word: Vec<bool> = parts.iter().map(Part::every_word).collect();
     let plans: Vec<Plan> = parts.into_iter().map(part_plan).collect::<Result<_>>()?;
-    // The page's rows and one more, to tell whether there's a next page.
-    let wanted = paging.limit + 1;
-    let first = plans
-        .first()
-        .map(|plan| plan.clone().with_page(paging.offset, wanted - 1));
-    // Boxed, as each joins four statements' futures, too large to nest.
-    let (counts, mut items) = tokio::try_join!(
-        Box::pin(counts(db, select, &plans)),
-        Box::pin(rows::<T>(db, select, first.as_slice())),
-    )?;
-    let (mut total, mut reads) = (counts.first().copied().unwrap_or(0), Vec::new());
-    let mut read = items.len();
-    for (plan, &count) in plans.iter().zip(&counts).skip(1) {
-        let start = paging.offset.saturating_sub(total);
-        if read < wanted && start < count {
-            // As many as the part has from `start`, up to what the page lacks.
-            let take = (wanted - read).min(count - start);
-            reads.push(plan.clone().with_page(start, take - 1));
-            read += take;
-        }
-        total = total.saturating_add(count);
-    }
-    items.extend(Box::pin(rows::<T>(db, select, &reads)).await?);
+    let (counts, items) = counted_page::<T>(db, select, &plans, &paging).await?;
+    let total = counts.iter().fold(0_usize, |sum, &n| sum.saturating_add(n));
     let has_all_words_match = counts
         .iter()
         .zip(&every_word)
@@ -536,11 +518,13 @@ where
 /// description tier's are its own ([`description::relevance`]).
 ///
 /// First how well a course matches the words: `exact_title`, titled as the
-/// query ([`exact_title`]); then, in a tier that matches `every_word`,
+/// query, misspelled words as [`Query::corrected`] corrects them, when a
+/// course is so titled ([`Titles::exact_title`]); then, in a tier that matches `every_word`,
 /// `close_match`, a BM25 score at least [`CLOSE_MATCH`] of the best of
 /// the part's FTS5 query's, unfiltered; or in a tier that matches
 /// some words, `words_matched`, matching more of them, as typed or with
-/// `typos` as the tier matches them ([`Match::each_word`]).
+/// `typos` as the tier matches them, a word before only numbers
+/// ([`words_matched`]).
 ///
 /// Then `recent_graded`, taught in the last
 /// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS), the
@@ -551,8 +535,8 @@ where
 /// course gone for decades outrank one taught today, so neither leads.
 fn relevance(
     query: &Query,
-    vocabulary: &Vocabulary,
     matches: &Match,
+    exact_title: Option<&str>,
     part: &Part,
 ) -> (Vec<(&'static str, String)>, String) {
     let Part::Words {
@@ -568,7 +552,7 @@ fn relevance(
     let bm25 = COURSES.bm25();
     // FTS5 queries are the query's letters and numbers in FTS5's quotes;
     // single quotes are doubled anyway.
-    let (name, sql, lettered) = if *every_word {
+    let (name, sql) = if *every_word {
         let part = part.replace('\'', "''");
         let best = format!(
             "SELECT {bm25} AS score FROM {table} WHERE {table} MATCH '{part}' \
@@ -577,56 +561,59 @@ fn relevance(
         (
             "close_match",
             format!("({bm25} <= {CLOSE_MATCH} * ({best}))"),
-            None,
         )
     } else {
-        let each: Vec<(String, bool)> = matches
-            .each_word(*typos)
-            .iter()
-            .zip(&query.words)
-            .map(|(word, typed)| {
-                let word = word.replace('\'', "''");
-                let has_word = format!(
-                    "({table}.rowid IN (SELECT rowid FROM {table} WHERE {table} MATCH '{word}'))"
-                );
-                (has_word, !is_number(typed))
-            })
-            .collect();
-        let counted: Vec<&str> = each.iter().map(|(has_word, _)| has_word.as_str()).collect();
-        // Among rows with as many words, one with a word that's not a number
-        // first: "econ 101" ranks ECON 301, which has the subject, above
-        // BIOLOGY 101, which has only the number.
-        let lettered: Vec<&str> = each
-            .iter()
-            .filter(|(_, letters)| *letters)
-            .map(|(has_word, _)| has_word.as_str())
-            .collect();
-        let lettered = if lettered.is_empty() {
-            "0".to_owned()
-        } else {
-            format!("({})", lettered.join(" OR "))
-        };
-        (
-            "words_matched",
-            format!("({})", counted.join(" + ")),
-            Some(("lettered", lettered)),
-        )
+        ("words_matched", words_matched(query, matches, *typos))
     };
     let mut fields = vec![
-        ("exact_title", exact_title(query, vocabulary)),
         (name, sql),
         ("recent_graded", RECENT_GRADED.to_owned()),
         ("relevance", COURSES.rank()),
     ];
-    let tiebreak = match lettered {
-        Some((lettered, sql)) => {
-            fields.push((lettered, sql));
-            format!(", {lettered} desc")
-        }
-        None => String::new(),
-    };
-    let order = format!("exact_title desc, {name} desc{tiebreak}, recent_graded desc, relevance");
+    let mut order = format!("{name} desc, recent_graded desc, relevance");
+    if let Some(exact_title) = exact_title {
+        fields.push(("exact_title", exact_title.to_owned()));
+        order = format!("exact_title desc, {order}");
+    }
     (fields, order)
+}
+
+/// SQL for how many of `query`'s words a course matches, as typed or with
+/// `typos` as [`Match::each_word`] has them, times 2, plus 1 if one of them
+/// isn't a number: among rows with as many words, one with a word first, so
+/// "econ 101" ranks ECON 301, which has the subject, above BIOLOGY 101,
+/// which has only the number.
+/// Each word's match is a lookup in its own FTS5 query, read once in a
+/// subquery: written out twice, for the count and for the letters, SQLite
+/// ran each lookup twice, a fifth of a broad search's time.
+fn words_matched(query: &Query, matches: &Match, typos: bool) -> String {
+    let table = COURSES.table;
+    let (mut letters, mut numbers) = (Vec::new(), Vec::new());
+    for (word, typed) in matches.each_word(typos).iter().zip(&query.words) {
+        // FTS5 queries are the query's letters and numbers in FTS5's
+        // quotes; single quotes are doubled anyway.
+        let word = word.replace('\'', "''");
+        let has_word =
+            format!("({table}.rowid IN (SELECT rowid FROM {table} WHERE {table} MATCH '{word}'))");
+        if is_number(typed) {
+            numbers.push(has_word);
+        } else {
+            letters.push(has_word);
+        }
+    }
+    let sum = |words: &[String]| {
+        if words.is_empty() {
+            "0".to_owned()
+        } else {
+            words.join(" + ")
+        }
+    };
+    format!(
+        "(SELECT 2 * (matched.letters + matched.numbers) + MIN(matched.letters, 1) \
+         FROM (SELECT {} AS letters, {} AS numbers) AS matched)",
+        sum(&letters),
+        sum(&numbers)
+    )
 }
 
 /// A course's A to F grades in the last
@@ -635,43 +622,6 @@ fn relevance(
 /// as `course`.
 const RECENT_GRADED: &str = "(SELECT recent.graded FROM temp.course_recent_graded AS recent \
      WHERE recent.course_id = course.course_id)";
-
-/// SQL that is 1 when a course's title, the full title if it has one, is
-/// `query`'s words, misspelled ones as [`Query::corrected`] corrects them,
-/// and 0 otherwise, for a query that joins the course as `course`. Case,
-/// spaces and [`TITLE_PUNCTUATION`] don't count, so "gender women bodies and
-/// health" is GEN&WS 103's title, Gender, Women, Bodies, and Health. BM25
-/// counts a row's length across every column, so without it a cross-listed
-/// course's long subjects column pulls its title match down, and "machine
-/// learning" ranks PHYSICS 361 Machine Learning in Physics above COMP SCI
-/// 760 Machine Learning. It counts whenever the course was taught, so a
-/// title names its course as a subject and number does.
-fn exact_title(query: &Query, vocabulary: &Vocabulary) -> String {
-    let words = query
-        .corrected(vocabulary)
-        .unwrap_or_else(|| query.words.join(" "));
-    // Query words are only letters and numbers, so they're safe in an SQL
-    // string, and LIKE patterns have no wildcards; quotes are doubled anyway.
-    let first = words
-        .split(' ')
-        .next()
-        .unwrap_or_default()
-        .replace('\'', "''");
-    let key: String = words
-        .chars()
-        .filter(|c| !TITLE_PUNCTUATION.contains(c))
-        .collect::<String>()
-        .replace('\'', "''");
-    let title = "COALESCE(course.full_title, course.title, '')";
-    let mut bare = format!("LOWER({title})");
-    for c in TITLE_PUNCTUATION {
-        let c = c.to_string().replace('\'', "''");
-        bare = format!("REPLACE({bare}, '{c}', '')");
-    }
-    // A title starting with the first word, which LIKE finds cheaply and
-    // case-insensitively, is the only kind worth stripping and comparing.
-    format!("(CASE WHEN {title} LIKE '{first}%' AND {bare} = '{key}' THEN 1 ELSE 0 END)")
-}
 
 /// The course search `request`'s query with its typos corrected, as
 /// [`Query::corrected`] corrects them, or `None` when it has none.
@@ -885,55 +835,6 @@ async fn run(pool: &SqlitePool, index: &Index, query: &str, limit: usize) -> Res
     Ok(ids)
 }
 
-/// How many rows each of `plans` matches, counted at once. A search has at
-/// most four parts (`tiers::Match`), so a statement for each runs at once.
-async fn counts(db: &Database, select: &'static str, plans: &[Plan]) -> Result<Vec<usize>> {
-    async fn count(db: &Database, select: &'static str, plan: Option<&Plan>) -> Result<usize> {
-        match plan {
-            Some(plan) => Ok(usize::try_from(plan.count(db, select).await?).unwrap_or(usize::MAX)),
-            None => Ok(0),
-        }
-    }
-    let mut counts = Vec::with_capacity(plans.len());
-    for chunk in plans.chunks(4) {
-        let (a, b, c, d) = tokio::try_join!(
-            count(db, select, chunk.first()),
-            count(db, select, chunk.get(1)),
-            count(db, select, chunk.get(2)),
-            count(db, select, chunk.get(3)),
-        )?;
-        counts.extend([a, b, c, d].into_iter().take(chunk.len()));
-    }
-    Ok(counts)
-}
-
-/// Each of `plans`' rows, read at once, in order, as [`counts`] counts them.
-async fn rows<T>(db: &Database, select: &'static str, plans: &[Plan]) -> Result<Vec<T>>
-where
-    T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
-{
-    async fn read<T>(db: &Database, select: &'static str, plan: Option<&Plan>) -> Result<Vec<T>>
-    where
-        T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
-    {
-        match plan {
-            Some(plan) => plan.rows(db, select).await,
-            None => Ok(Vec::new()),
-        }
-    }
-    let mut rows = Vec::new();
-    for chunk in plans.chunks(4) {
-        let (a, b, c, d) = tokio::try_join!(
-            read(db, select, chunk.first()),
-            read(db, select, chunk.get(1)),
-            read(db, select, chunk.get(2)),
-            read(db, select, chunk.get(3)),
-        )?;
-        rows.extend([a, b, c, d].into_iter().flatten());
-    }
-    Ok(rows)
-}
-
 fn join(parts: impl Iterator<Item = String>, separator: &str) -> String {
     parts.collect::<Vec<_>>().join(separator)
 }
@@ -998,6 +899,7 @@ fn class(c: char) -> Option<Class> {
 
 pub(crate) mod description;
 mod parts;
+mod parts_page;
 #[cfg(test)]
 mod ranking_suite;
 #[cfg(test)]
