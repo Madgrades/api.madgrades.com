@@ -438,6 +438,8 @@ pub struct Database {
     designations: OnceCell<search::Designations>,
     /// The Guide's programs, read when the release opens.
     programs: OnceCell<search::Programs>,
+    /// The course titles, read once, when it opens.
+    titles: OnceCell<search::Titles>,
     /// Where the raw CSVs' rows start, read the first time a page asks.
     raw_csv_rows: OnceCell<RawCsvRows>,
 }
@@ -520,9 +522,9 @@ impl Database {
             vocabularies: checked.vocabularies,
             ..Self::with_pool(path.clone(), version, pool)
         };
-        // Search reads the vocabularies, the designations, the programs and
-        // how to join its matches on every query, so they're read before the
-        // first.
+        // Search reads the vocabularies, the designations, the programs, the
+        // course titles and how to join its matches on every query, so
+        // they're read before the first.
         // Where the raw CSV rows start takes seconds to read on a slow
         // server, so it's read here too, rather than on the first course
         // page.
@@ -531,6 +533,7 @@ impl Database {
             db.search_rowids(),
             async { db.designations().await.map(drop) },
             async { db.programs().await.map(drop) },
+            async { db.titles().await.map(drop) },
             async { db.raw_csv_rows().await.map(drop) },
         );
         loaded.map_err(|error| OpenError::Invalid {
@@ -556,6 +559,7 @@ impl Database {
             requisite_graph: OnceCell::new(),
             designations: OnceCell::new(),
             programs: OnceCell::new(),
+            titles: OnceCell::new(),
             raw_csv_rows: OnceCell::new(),
         }
     }
@@ -639,6 +643,14 @@ impl Database {
     pub async fn programs(&self) -> Result<&search::Programs, super::Error> {
         self.programs
             .get_or_try_init(|| search::Programs::load(self))
+            .await
+    }
+
+    /// The release's course titles, for exact titles in search, read once,
+    /// when it opens.
+    pub async fn titles(&self) -> Result<&search::Titles, super::Error> {
+        self.titles
+            .get_or_try_init(|| search::Titles::load(self))
             .await
     }
 

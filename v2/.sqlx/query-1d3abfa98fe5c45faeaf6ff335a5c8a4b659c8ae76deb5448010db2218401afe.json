@@ -1,0 +1,33 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Every course's title, the full title if it has one, for exact titles.\nSELECT\n  course.course_id AS \"course_id!: String\",\n  COALESCE(course.full_title, course.title, '') AS \"title!: String\"\nFROM courses AS course\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "courses",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true,
+      false
+    ]
+  },
+  "hash": "1d3abfa98fe5c45faeaf6ff335a5c8a4b659c8ae76deb5448010db2218401afe"
+}
