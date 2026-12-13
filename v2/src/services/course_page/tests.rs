@@ -8,8 +8,9 @@ use super::{Report, gpa_series, wire_term_source};
 use crate::{
     data::queries::course_page::{GpaCounts, TermCounts, TermSource},
     proto::madgrades::v2::{
-        CoursePageCourse, CoursePageSelection, ShowCoursePageRequest, TermSource as WireTermSource,
-        catalog_designations::Designation, course_page_service_client::CoursePageServiceClient,
+        CoursePageCourse, CoursePageSelection, CourseReference, CourseRequisites,
+        ShowCoursePageRequest, TermSource as WireTermSource, catalog_designations::Designation,
+        course_page_service_client::CoursePageServiceClient, course_requisites::ParseCoverage,
     },
     services::testing::Server,
 };
@@ -351,6 +352,43 @@ async fn shows_a_course_by_a_legacy_id_with_its_current_one() {
     expect_that!(
         page.course.map(|c| c.name),
         some(eq(&format!("courses/{MATH_221}")))
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_the_requisites_of_the_course_and_the_compared_one() {
+    let server = Server::start().await;
+    let mut client = CoursePageServiceClient::new(server.channel().await);
+    let request = ShowCoursePageRequest {
+        compare_course: format!("courses/{CS_300}"),
+        ..request(CS_252, "", "")
+    };
+    let page = client
+        .show_course_page(server.site_request(request))
+        .await
+        .unwrap()
+        .into_inner();
+    let cs_300 = page.compared.unwrap().requisites.unwrap();
+    expect_that!(cs_300.name, eq(&format!("courses/{CS_300}/requisites")));
+    expect_that!(cs_300.text, starts_with("Satisfied QR-A and (COMP SCI 200"));
+    expect_that!(cs_300.parse_coverage(), eq(ParseCoverage::Full));
+    // Each course a requisite names comes with its code, which the site
+    // keys a student's checked courses by.
+    expect_that!(
+        cs_300.courses,
+        contains(matches_pattern!(CourseReference {
+            listing: eq("COMP SCI/E C E 252"),
+            course: eq(&format!("courses/{CS_252}")),
+            code: eq("ixjw"),
+        }))
+    );
+    expect_that!(
+        page.course.unwrap().requisites,
+        some(field!(
+            CourseRequisites.name,
+            eq(&format!("courses/{CS_252}/requisites"))
+        ))
     );
 }
 

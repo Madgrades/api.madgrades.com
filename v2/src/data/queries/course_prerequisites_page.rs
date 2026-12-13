@@ -105,7 +105,7 @@ pub async fn read(
     let listings: Vec<(String, Option<String>)> = names
         .into_iter()
         .map(|listing| {
-            let id = found.get(&listing).cloned();
+            let id = found.get(&listing).map(|course| course.id.clone());
             (listing, id)
         })
         .collect();

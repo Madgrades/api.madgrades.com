@@ -10,7 +10,7 @@ use std::{cmp::Reverse, collections::HashMap};
 use tonic::{Request, Response, Status};
 
 use super::{
-    course::course as wire_course,
+    course::{course as wire_course, course_requisites},
     int32,
     names::{self, CourseName, InstructorName, TermName},
     respond,
@@ -25,6 +25,8 @@ use crate::{
                 self, CoursePageRows, Designations, EnrollmentRank, GpaCounts, TermCounts,
                 TermSource,
             },
+            courses,
+            requisites as data_requisites,
             terms::{Season, Term},
         },
         requisite_graph::RequisiteGraph,
@@ -32,8 +34,8 @@ use crate::{
     },
     proto::madgrades::v2::{
         CatalogDesignations, CoursePageCourse, CoursePageInstructor, CoursePageSelection,
-        CoursePageTerm, EnrollmentRank as WireEnrollmentRank, GpaGradeCounts, GpaPoint,
-        ShowCoursePageRequest, ShowCoursePageResponse, TermSource as WireTermSource,
+        CoursePageTerm, CourseRequisites, EnrollmentRank as WireEnrollmentRank, GpaGradeCounts,
+        GpaPoint, ShowCoursePageRequest, ShowCoursePageResponse, TermSource as WireTermSource,
         catalog_designations::Designation as WireDesignation, course_page_service_server,
     },
 };
@@ -86,18 +88,29 @@ impl course_page_service_server::CoursePageService for CoursePageService {
             "madgrades.v2.CoursePageService/ShowCoursePage",
             &request,
             async |db| {
-                // Boxed: two courses' reads at once make a large future.
-                let (rows, compared_rows, graph) = tokio::try_join!(
+                // Boxed: two courses' reads at once make a large future. The
+                // requisites are read beside the rest, not after, since a
+                // long tree's courses take as long to look up as the page.
+                let (rows, compared_rows, graph, requisites, compared_requisites) = tokio::try_join!(
                     Box::pin(read(db, &name.course, &selection)),
                     Box::pin(read_compared(db, compared.as_ref(), &compare_selection)),
                     async { db.requisite_graph().await.map_err(Status::from) },
+                    Box::pin(read_requisites(db, Some(&name.course))),
+                    Box::pin(read_requisites(db, compared.as_ref().map(|c| c.course.as_str()))),
                 )?;
                 let compared_rows = compared_rows.filter(|c| c.course.id != rows.course.id);
+                let mut course = page_course(&rows, &selection, graph)?;
+                course.requisites = requisites;
+                let compared = compared_rows
+                    .map(|rows| page_course(&rows, &compare_selection, graph))
+                    .transpose()?
+                    .map(|compared| CoursePageCourse {
+                        requisites: compared_requisites,
+                        ..compared
+                    });
                 Ok(ShowCoursePageResponse {
-                    course: Some(page_course(&rows, &selection, graph)?),
-                    compared: compared_rows
-                        .map(|rows| page_course(&rows, &compare_selection, graph))
-                        .transpose()?,
+                    course: Some(course),
+                    compared,
                 })
             },
         )
@@ -113,6 +126,24 @@ async fn read(
     course_page::read(db, course, selection.instructor.as_deref(), selection.term)
         .await
         .map_err(Status::from)
+}
+
+/// The requisites of the course with `id`, which may be a legacy ID or a
+/// code, or `None` when there's no `id` or no such course: the page's own
+/// read reports a missing course.
+async fn read_requisites(
+    db: &Database,
+    id: Option<&str>,
+) -> Result<Option<CourseRequisites>, Status> {
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    let current = match courses::resolve(db, id).await {
+        Ok(current) => current,
+        Err(Error::NotFound(_)) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    course_requisites(&current, data_requisites::get(db, &current).await?).map(Some)
 }
 
 /// The compared course's rows, or `None` when there's no such course: the
@@ -248,6 +279,8 @@ fn page_course(
         enrollment_sources: wire_term_sources(&rows.enrollment_sources, Report::Dir)?,
         enrollment_rank: wire_enrollment_rank(rows.enrollment_rank.as_ref())?,
         designations: wire_designations(rows.designations.as_ref())?,
+        // Read on its own (`read_requisites`).
+        requisites: None,
     })
 }
 

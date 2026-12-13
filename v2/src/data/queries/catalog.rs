@@ -71,6 +71,15 @@ impl From<SourceRow> for CatalogSource {
     }
 }
 
+/// A course a catalog listing names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedCourse {
+    /// Its current ID.
+    pub id: String,
+    /// Its short code, which its URL uses.
+    pub code: String,
+}
+
 /// The courses `listings` name, by listing: for a listing such as `MATH 222`
 /// or `COMP SCI/E C E 252`, the course most recently taught under the first
 /// of its subjects that has one with its number. A listing that names no
@@ -82,7 +91,7 @@ impl From<SourceRow> for CatalogSource {
 pub async fn courses(
     db: &Database,
     listings: impl IntoIterator<Item = &str>,
-) -> Result<HashMap<String, String>> {
+) -> Result<HashMap<String, ListedCourse>> {
     let mut candidates = Vec::new();
     let mut owners = Vec::new();
     for listing in listings {
@@ -102,11 +111,14 @@ pub async fn courses(
     // Candidates come in order, so the first of a listing's subjects with a
     // course wins.
     for row in rows {
-        let (Ok(position), Some(course)) = (usize::try_from(row.position), row.course_id) else {
+        let Ok(position) = usize::try_from(row.position) else {
             continue;
         };
         if let Some(listing) = owners.get(position) {
-            found.entry((*listing).to_owned()).or_insert(course);
+            found.entry((*listing).to_owned()).or_insert(ListedCourse {
+                id: row.course_id,
+                code: row.code,
+            });
         }
     }
     Ok(found)
@@ -134,11 +146,17 @@ mod tests {
             unordered_elements_are![
                 (
                     eq("COMP SCI 300"),
-                    eq("07eabcce-fdab-3781-99ca-7dc2dc3544ae")
+                    eq(&ListedCourse {
+                        id: "07eabcce-fdab-3781-99ca-7dc2dc3544ae".to_owned(),
+                        code: "mgeo".to_owned(),
+                    })
                 ),
                 (
                     eq("E C E/COMP SCI 252"),
-                    eq("cac576c6-784e-3f56-8a53-6000c77c9a70")
+                    eq(&ListedCourse {
+                        id: "cac576c6-784e-3f56-8a53-6000c77c9a70".to_owned(),
+                        code: "ixjw".to_owned(),
+                    })
                 ),
             ]
         );

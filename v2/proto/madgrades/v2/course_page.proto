@@ -6,6 +6,7 @@ import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "madgrades/v2/course.proto";
+import "madgrades/v2/requisites.proto";
 import "madgrades/v2/term.proto";
 
 option java_multiple_files = true;
@@ -174,6 +175,13 @@ message CoursePageCourse {
   // newest catalog resolves to it or from it
   // (`CoursePrerequisitesPageService`).
   bool has_prerequisites_page = 20;
+
+  // The course's requisites as the newest Guide prints them, as
+  // `CourseService.GetCourseRequisites` gives them, so a page that lists
+  // several courses, such as the site's shortlist, needs one call per
+  // course. Its parse coverage is `PARSE_COVERAGE_NOT_IN_CATALOG` when the
+  // Guide doesn't print the course.
+  CourseRequisites requisites = 22;
 }
 
 // A course's place on DAPIR's yearly list of UW's 100 largest courses: its

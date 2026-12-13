@@ -105,6 +105,10 @@ message CourseReference {
     (google.api.field_behavior) = OUTPUT_ONLY,
     (google.api.resource_reference) = {type: "api.madgrades.com/Course"}
   ];
+
+  // That course's short code, such as `mgeo`, which its URL uses, or empty
+  // when `course` is.
+  string code = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // Where an edition of the Guide printed something: the PDF, its page and

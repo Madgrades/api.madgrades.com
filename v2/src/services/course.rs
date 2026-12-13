@@ -305,7 +305,7 @@ pub(super) fn course_requisites(
         courses: requisites
             .courses
             .into_iter()
-            .map(|(listing, course)| catalog::course_reference(listing, course.as_deref()))
+            .map(|(listing, course)| catalog::course_reference(listing, course.as_ref()))
             .collect(),
         source: Some(catalog::source(requisites.source)?),
         requirement_edition: requisites.since_edition.unwrap_or_default(),

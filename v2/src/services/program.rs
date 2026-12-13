@@ -128,7 +128,7 @@ pub(super) fn program(program: programs::Program) -> Result<Program, Status> {
 /// name from `courses`.
 pub(super) fn group(
     group: Group,
-    courses: &std::collections::HashMap<String, String>,
+    courses: &std::collections::HashMap<String, data_catalog::ListedCourse>,
 ) -> Result<RequirementGroup, Status> {
     let optional = |what: &str, n: Option<i64>| n.map(|n| int32(what, n)).transpose();
     Ok(RequirementGroup {
@@ -163,7 +163,7 @@ pub(super) fn group(
                                     .into_iter()
                                     .map(|l| {
                                         let course = courses.get(&l).cloned();
-                                        catalog::course_reference(l, course.as_deref())
+                                        catalog::course_reference(l, course.as_ref())
                                     })
                                     .collect(),
                                 title: a.title.unwrap_or_default(),
