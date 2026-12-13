@@ -63,6 +63,10 @@ on the production server. The calls over it today have their own budgets in
 `services::budget`, about 1.5 times what they take on a runner, each with the
 issue that would bring it down; lower one when its issue is fixed.
 
+A budget is a target to meet, never a number to raise so CI passes. A call
+near or over its budget is a call to speed up (an index, less work per row,
+a cache), since every page on madgrades.com waits on it.
+
 It times the gRPC call on localhost, so it doesn't include the network
 between madgrades.com and the API, or the token check's write of when a token
 was last used, which happens once a minute off the request's path.

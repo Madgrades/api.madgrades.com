@@ -31,9 +31,11 @@ There are two: local and production. No staging.
 - Local: `cd v2 && cargo run` (v2/CONTRIBUTING.md has the configuration). Tests
   run on the same hermetic stack (docs/TESTING.md). Nothing local reaches
   production.
-- Production: one VPS behind Cloudflare, running the stack with Docker
-  Compose from the Madgrades/dockerfiles repo. Deploy steps:
-  [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md). Only the coordinator deploys.
+- Production: the stack in Madgrades/dockerfiles, run with Docker
+  Compose. The public beta runs its own api-v2 from the same repo. Deploy
+  steps: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+- Where the API is hosted (server addresses and names, providers,
+  locations) stays out of this public repo, its issues and its PRs.
 - No destructive SQL against production: it holds real users' data. Never
   delete users' data to simplify a change; propose a non-destructive way.
 - Each worktree uses its own build output for test runs you report on.
@@ -164,7 +166,13 @@ fix forward if it goes red. How to run each kind of test is in
   then merges when Build Docker image and publish, Rust, Budget, Protos
   and Docker image are green, so a branch need not be up to date first.
   The squash commit takes the PR's title and body, so write them as the
-  commit message. Never merge around the queue or with a red check.
+  commit message. Never merge around the queue or with a red check. If
+  `gh pr merge --auto` can't queue it, the GraphQL `enqueuePullRequest`
+  mutation does.
+- The Budget check is a target to meet, not a number to raise. When a
+  call goes over its time budget, make the call faster; a budget is only
+  lowered, when the issue it names is fixed (docs/TESTING.md, "Time
+  budget").
 - Never force-push. To catch up or fix a conflict, merge `origin/main` into
   the branch, fix it, rerun the checks. Never push to main directly.
 - Dependabot PRs are merged once CI is green (owner, 2026-12-07). Other
@@ -174,12 +182,14 @@ fix forward if it goes red. How to run each kind of test is in
   worktree when its PR merges.
 
 ## Deploying
-- Only the coordinator deploys, in batches (every few hours or when the
-  owner asks), not on every push.
-- Deploy the server before client code that depends on it, in the same run.
-- After each deploy: check main's latest completed CI run, run the e2e
-  suite, and verify reported fixes on the live system yourself before
-  telling the owner.
+- Merging does not deploy. A deploy is a PR in Madgrades/dockerfiles that
+  moves the api-v2 image pin, beta first, then production
+  ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#deploying)). API changes are
+  additive, so a new api-v2 can go to production as soon as it is ready.
+- Deploy the server before client code that depends on it.
+- After each deploy, confirm the live build with `GetVersion`'s
+  `build_revision` (or the site's `/version.json`, `apiRevision`), then
+  verify reported fixes on the live system yourself.
 
 ## CI
 - The repo is public, so GitHub-hosted runners are free. Every PR runs CI.
