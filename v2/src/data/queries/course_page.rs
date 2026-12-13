@@ -105,6 +105,9 @@ pub struct EnrollmentRank {
     pub rank: i64,
     /// Students enrolled on the 10th day of class, fall and spring together.
     pub students: i64,
+    /// Whether another course shares the rank that year, as DAPIR numbers
+    /// tied courses alike.
+    pub tied: bool,
     /// The workbook DAPIR published the list in, and its academic year.
     pub source: CatalogSource,
 }
@@ -426,6 +429,7 @@ async fn enrollment_rank(db: &Database, course: &str) -> Result<Option<Enrollmen
     Ok(row.map(|row| EnrollmentRank {
         rank: row.rank,
         students: row.students,
+        tied: row.tied,
         source: CatalogSource::from(SourceRow {
             edition_id: row.edition_id,
             edition_key: row.edition_key,

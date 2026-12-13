@@ -94,7 +94,12 @@ impl AppState {
         let releases = GitHubReleases::new(github::API, token)?;
         Ok(Self {
             course_db: CourseDb::empty(),
-            updater: Updater::new(releases, &updates.data_dir, updates.interval),
+            updater: Updater::new(
+                releases,
+                &updates.data_dir,
+                updates.interval,
+                updates.pin.clone(),
+            ),
             accounts,
             limits: Arc::new(Limits::new(config.trusted_proxy, config.check_key.as_ref())),
             cache: ResponseCache::default(),

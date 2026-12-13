@@ -631,6 +631,7 @@ async fn gets_a_course_s_requisites_by_any_of_its_ids() {
         contains(matches_pattern!(CourseReference {
             listing: eq("COMP SCI/E C E 252"),
             course: eq(&format!("courses/{CS_252}")),
+            code: eq("ixjw"),
         }))
     );
     expect_that!(cs_300.exclusions, elements_are![eq("COMP SCI 367")]);

@@ -17,6 +17,7 @@ use super::{
     int32,
     names::{self, CourseName},
     page_filters::{self, Filters, Picked},
+    program::program as wire_program,
     respond,
     subject::subject as wire_subject,
     term::wire_term,
@@ -40,8 +41,9 @@ use crate::{
     },
     proto::madgrades::v2::{
         CourseDesignation, MatchedInstructor, OfferingPattern, SearchPageCourse,
-        SearchPageInstructor, SearchPageSort, ShowSearchPageRequest, ShowSearchPageResponse,
-        Subject, SuggestRequest, SuggestResponse, search_page_service_server,
+        SearchPageInstructor, SearchPagePrograms, SearchPageSort, ShowSearchPageRequest,
+        ShowSearchPageResponse, Subject, SuggestRequest, SuggestResponse,
+        search_page_service_server,
     },
 };
 
@@ -58,6 +60,9 @@ const SUGGEST_ENTITY_LIMIT: usize = 3;
 /// How many matching instructors `ShowSearchPage` returns.
 const MATCHING_INSTRUCTORS_LIMIT: usize = 5;
 
+/// How many matching programs `ShowSearchPage` returns.
+const MATCHING_PROGRAMS_LIMIT: usize = 5;
+
 /// The most courses a subject and course number query names. One is usual;
 /// a subject named by the start of several abbreviations ("bio") can name a
 /// course in each.
@@ -73,6 +78,8 @@ pub(super) struct SearchPageService {
 struct Page {
     /// The words, trimmed; empty lists every course.
     query: String,
+    /// `query` parsed, or `None` when it's empty.
+    words: Option<search::Query>,
     sort: SearchPageSort,
     filters: Filters,
     offset: usize,
@@ -111,8 +118,12 @@ impl Page {
                 ));
             }
         }
+        let query = request.query.trim().to_owned();
         Ok(Self {
-            query: request.query.trim().to_owned(),
+            words: (!query.is_empty())
+                .then(|| search::Query::parse(&query))
+                .transpose()?,
+            query,
             sort: SearchPageSort::try_from(request.sort)
                 .map_err(|_| Status::invalid_argument("sort isn't a sort."))?,
             filters: Filters::parse(&request.subjects, &request.instructors)?,
@@ -210,13 +221,17 @@ impl search_page_service_server::SearchPageService for SearchPageService {
 }
 
 async fn suggest(db: &Database, req: &Suggest) -> Result<SuggestResponse, Status> {
-    let (courses, subjects, instructors, designations) = tokio::try_join!(
+    let (courses, subjects, instructors, designations, programs) = tokio::try_join!(
         suggest_courses(db, &req.query, req.limit),
         suggest_subjects(db, &req.query),
         suggest_instructors(db, &req.query),
         async { Ok::<_, Status>(db.designations().await?) },
+        async { Ok::<_, Status>(db.programs().await?) },
     )?;
     Ok(SuggestResponse {
+        programs: Some(wire_programs(
+            programs.search(&req.query, SUGGEST_ENTITY_LIMIT),
+        )?),
         courses,
         subjects,
         instructors,
@@ -340,13 +355,17 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
         page.filters.read(db),
         compared(db, page.compare_course.as_ref())
     )?;
-    let mut response = if page.query.is_empty() {
-        Box::pin(show_unfiltered(db, page, picked, compared)).await?
-    } else {
-        Box::pin(show_query(db, page, picked, compared)).await?
+    let mut response = match &page.words {
+        None => Box::pin(show_unfiltered(db, page, picked, compared)).await?,
+        Some(words) => Box::pin(show_query(db, page, words, picked, compared)).await?,
     };
     if let Some(term_code) = page.when.term_code {
         with_term_graded(db, &mut response, term_code).await?;
+    }
+    // On the first page, as the exact matches are.
+    if let Some(words) = page.words.as_ref().filter(|_| page.offset == 0) {
+        let found = db.programs().await?.search(words, MATCHING_PROGRAMS_LIMIT);
+        response.matching_programs = Some(wire_programs(found)?);
     }
     response.designations = designations
         .into_iter()
@@ -425,17 +444,17 @@ async fn show_unfiltered(
 async fn show_query(
     db: &Database,
     page: &Page,
+    parsed_query: &search::Query,
     picked: Picked,
     compared: Option<Course>,
 ) -> Result<ShowSearchPageResponse, Status> {
-    let parsed_query = search::Query::parse(&page.query)?;
     let list = ListRequest::built(page.offset, COURSES_PER_PAGE, page.order_by())?
         .any_of("subjects", &picked.subject_names)
         .any_of("instructors", &picked.instructor_names());
     let search_req = CourseSearchRequest::from_query(parsed_query.clone(), list);
     // The courses a subject and number name are found first, so the other
     // matches leave them out on every page; they're shown on the first.
-    let exact = search::exact_match(db, &parsed_query).await?;
+    let exact = search::exact_match(db, parsed_query).await?;
     let exact_ids = exact
         .as_ref()
         .map_or_else(Vec::new, |e| e.course_ids.clone());
@@ -444,7 +463,7 @@ async fn show_query(
         exact_courses(db, shown, &picked, &page.when),
         async { Ok(courses::search_when(db, &search_req, &page.when, &exact_ids).await?) },
         async { Ok(search::corrected_course_query(db, &search_req).await?) },
-        async { Ok(search::instructors(db, &parsed_query, MATCHING_INSTRUCTORS_LIMIT).await?) },
+        async { Ok(search::instructors(db, parsed_query, MATCHING_INSTRUCTORS_LIMIT).await?) },
     )?;
 
     // A subject and number names its course, not an instructor's.
@@ -493,7 +512,7 @@ async fn show_query(
         db,
         page,
         &picked,
-        &parsed_query,
+        parsed_query,
         text_result,
         &taught,
         &taught_map,
@@ -708,6 +727,7 @@ async fn build_response(
             .map(|c| exact_card(c, &abbreviations, &summaries))
             .collect::<Result<_, _>>()?,
         designations: Vec::new(),
+        matching_programs: None,
     })
 }
 
@@ -736,6 +756,17 @@ fn wire_designation(designation: &search::Designation) -> Result<CourseDesignati
             "course_count",
             i64::try_from(designation.course_count()).unwrap_or(i64::MAX),
         )?,
+    })
+}
+
+fn wire_programs(found: search::FoundPrograms<'_>) -> Result<SearchPagePrograms, Status> {
+    Ok(SearchPagePrograms {
+        programs: found
+            .programs
+            .into_iter()
+            .map(|program| wire_program(program.clone()))
+            .collect::<Result<_, _>>()?,
+        lead: found.lead,
     })
 }
 

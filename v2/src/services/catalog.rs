@@ -5,7 +5,7 @@ use prost_types::{ListValue, Struct, Value, value::Kind};
 
 use super::{int32, names};
 use crate::{
-    data::queries::catalog::CatalogSource as DataSource,
+    data::queries::catalog::{CatalogSource as DataSource, ListedCourse},
     proto::madgrades::v2::{CatalogSource, CourseReference},
 };
 
@@ -22,10 +22,11 @@ pub(super) fn source(source: DataSource) -> Result<CatalogSource, tonic::Status>
 }
 
 /// A listing and the ID of the course it names, if any, as its wire message.
-pub(super) fn course_reference(listing: String, course: Option<&str>) -> CourseReference {
+pub(super) fn course_reference(listing: String, course: Option<&ListedCourse>) -> CourseReference {
     CourseReference {
         listing,
-        course: course.map_or_default(names::course),
+        course: course.map_or_default(|course| names::course(&course.id)),
+        code: course.map_or_default(|course| course.code.clone()),
     }
 }
 

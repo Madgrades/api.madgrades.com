@@ -4,7 +4,10 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use madgrades_api::{AppState, Config, config::Updates};
+use madgrades_api::{
+    AppState, Config,
+    config::{ReleasePin, Updates},
+};
 use tempfile::TempDir;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -43,6 +46,7 @@ async fn is_ok_from_the_first_request_after_a_restart() {
             data_dir: dir.path().to_owned(),
             interval: None,
             github_token: None,
+            pin: ReleasePin::Latest,
         },
         api_db: dir.path().join("api.sqlite"),
         ..Config::default()

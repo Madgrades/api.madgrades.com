@@ -14,10 +14,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use oauth2::url::Url;
 use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, text_format};
 
-use crate::proto::{
-    FULL_DESCRIPTOR_SET,
-    madgrades::config::v1::{
-        self as file, SiteLinks as FileSiteLinks, course_data::Updates as FileUpdates,
+pub use crate::data::update::ReleasePin;
+use crate::{
+    data::github::ReleaseTag,
+    proto::{
+        FULL_DESCRIPTOR_SET,
+        madgrades::config::v1::{
+            self as file, SiteLinks as FileSiteLinks, course_data::Updates as FileUpdates,
+        },
     },
 };
 
@@ -29,6 +33,14 @@ pub const CONFIG: &str = "MADGRADES_CONFIG";
 /// with, which raises GitHub's rate limit. Without it, the server checks
 /// without one.
 pub const GITHUB_TOKEN: &str = "MADGRADES_GITHUB_TOKEN";
+
+/// The variable with the tag of the course-db release the server serves, such
+/// as `db-2026-12-13-6da653d`. Without it, or empty, the server serves the
+/// latest release. It isn't a secret, but unlike the file, which is shared by
+/// every deployment of the same kind, it's set per deployment: Compose pins it
+/// next to the image in each environment's file, so promoting a release or
+/// rolling one back is a change to that pin.
+pub const COURSE_DB_RELEASE: &str = "MADGRADES_COURSE_DB_RELEASE";
 
 /// The variable with the GitHub OAuth app's client secret, required when the
 /// file has `github_app`.
@@ -163,6 +175,8 @@ pub struct Updates {
     pub interval: Option<Duration>,
     /// A GitHub token to check releases with, if one is set.
     pub github_token: Option<Secret>,
+    /// The release to serve.
+    pub pin: ReleasePin,
 }
 
 /// Where to back `api.sqlite` up to, and how many backups to keep.
@@ -246,6 +260,7 @@ impl Default for Config {
                 data_dir: "data".into(),
                 interval: Some(DEFAULT_UPDATE_INTERVAL),
                 github_token: None,
+                pin: ReleasePin::Latest,
             },
             api_db: "api.sqlite".into(),
             backups: None,
@@ -516,12 +531,27 @@ fn updates(
         Some(FileUpdates::NoUpdates(())) => None,
         None => defaults.interval,
     };
+    // Empty is unset, as Compose passes a variable left empty.
+    let pin = match var(COURSE_DB_RELEASE).filter(|tag| !tag.trim().is_empty()) {
+        Some(tag) => match ReleaseTag::parse(tag.trim()) {
+            Some(tag) => ReleasePin::Tag(tag),
+            None => {
+                return Err(ConfigError::Invalid {
+                    name: COURSE_DB_RELEASE,
+                    value: Value::Shown(tag),
+                    expected: "a course-db release tag such as db-2026-12-13-6da653d, or empty for the latest",
+                });
+            }
+        },
+        None => ReleasePin::Latest,
+    };
     Ok(Updates {
         data_dir,
         interval,
         github_token: var(GITHUB_TOKEN)
             .filter(|token| !token.is_empty())
             .map(Secret::new),
+        pin,
     })
 }
 

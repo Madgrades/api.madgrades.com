@@ -17,7 +17,10 @@ use super::{
 };
 use crate::{
     AppState,
-    data::queries::program_page::{self, ProgramPageRows},
+    data::queries::{
+        catalog::ListedCourse,
+        program_page::{self, ProgramPageRows},
+    },
     proto::madgrades::v2::{
         CourseLink, PrerequisiteCourse, ShowProgramPageRequest, ShowProgramPageResponse,
         program_page_service_server,
@@ -57,24 +60,24 @@ fn page(
     rows: ProgramPageRows,
     has_page: impl Fn(&str) -> bool,
 ) -> Result<ShowProgramPageResponse, Status> {
-    let found: std::collections::HashMap<String, String> = rows
+    let found: std::collections::HashMap<String, ListedCourse> = rows
         .listings
         .iter()
-        .filter_map(|(listing, id)| Some((listing.clone(), id.clone()?)))
+        .filter_map(|(listing, course)| Some((listing.clone(), course.clone()?)))
         .collect();
     let courses = rows
         .listings
         .iter()
-        .map(|(listing, id)| {
-            let course = id.as_deref().and_then(|id| rows.courses.get(id));
+        .map(|(listing, listed)| {
+            let id = listed.as_ref().map(|listed| listed.id.as_str());
+            let course = id.and_then(|id| rows.courses.get(id));
             Ok(PrerequisiteCourse {
                 listing: listing.clone(),
                 course: course.cloned().map(wire_course).transpose()?,
                 grades: id
-                    .as_deref()
                     .and_then(|id| rows.grades.get(id).copied())
                     .and_then(wire_counts),
-                has_page: id.as_deref().is_some_and(&has_page),
+                has_page: id.is_some_and(&has_page),
             })
         })
         .collect::<Result<_, Status>>()?;

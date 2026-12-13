@@ -189,7 +189,7 @@ service CourseService {
   //   fields { key: "type" value { string_value: "and" } }
   //   fields { key: "args" value { list_value { values { struct_value { fields { key: "type" value { string_value: "course" } } fields { key: "code" value { string_value: "COMP SCI 240" } } } } } } }
   // }
-  // courses { listing: "COMP SCI 240" course: "courses/5d1b6d3e-1d40-3b5c-8f0a-4c4b0e0f5f10" }
+  // courses { listing: "COMP SCI 240" course: "courses/5d1b6d3e-1d40-3b5c-8f0a-4c4b0e0f5f10" code: "qrnc" }
   // source {
   //   edition: "guide-catalog:ay:2026-27:2"
   //   academic_year: "2026-27"

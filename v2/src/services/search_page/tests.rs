@@ -884,3 +884,4 @@ async fn filters_by_course_level_bands_with_and_without_query() {
 }
 
 mod designations;
+mod programs;

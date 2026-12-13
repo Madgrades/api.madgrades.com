@@ -8,8 +8,9 @@ use super::{Report, gpa_series, wire_term_source};
 use crate::{
     data::queries::course_page::{GpaCounts, TermCounts, TermSource},
     proto::madgrades::v2::{
-        CoursePageCourse, CoursePageSelection, ShowCoursePageRequest, TermSource as WireTermSource,
-        catalog_designations::Designation, course_page_service_client::CoursePageServiceClient,
+        CoursePageCourse, CoursePageSelection, CourseReference, CourseRequisites,
+        ShowCoursePageRequest, TermSource as WireTermSource, catalog_designations::Designation,
+        course_page_service_client::CoursePageServiceClient, course_requisites::ParseCoverage,
     },
     services::testing::Server,
 };
@@ -70,6 +71,7 @@ async fn shows_the_newest_enrollment_rank_with_its_workbook() {
 
     expect_that!(rank.rank, eq(30));
     expect_that!(rank.students, eq(1213));
+    expect_that!(rank.tied, eq(false));
     expect_that!(rank.academic_year, eq("2025-26"));
     expect_that!(rank.url, starts_with("https://uwmadison.box.com/"));
     expect_that!(
@@ -78,6 +80,21 @@ async fn shows_the_newest_enrollment_rank_with_its_workbook() {
             "https://github.com/Madgrades/madgrades-pdf-archive/blob/3390783ddc9a9833506f4759991a87d1deeead40/dapir/top-100/2025-26/2025-26_100_Largest_Courses.xlsx"
         )
     );
+}
+
+#[gtest]
+#[tokio::test]
+async fn says_when_another_course_shares_the_rank() {
+    let server = Server::start().await;
+    // The fixture ties CS 300 and INTL BUS 365 for 39th in 2025-26; another
+    // course was 39th in 2024-25, which isn't a tie.
+    for course in [CS_300, INTL_BUS_365] {
+        let page = show(&server, request(course, "", "")).await;
+        let rank = page.enrollment_rank.unwrap_or_default();
+
+        expect_that!(rank.rank, eq(39));
+        expect_that!(rank.tied, eq(true));
+    }
 }
 
 #[gtest]
@@ -351,6 +368,66 @@ async fn shows_a_course_by_a_legacy_id_with_its_current_one() {
     expect_that!(
         page.course.map(|c| c.name),
         some(eq(&format!("courses/{MATH_221}")))
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_the_requisites_of_the_course_and_the_compared_one() {
+    let server = Server::start().await;
+    let mut client = CoursePageServiceClient::new(server.channel().await);
+    let request = ShowCoursePageRequest {
+        compare_course: format!("courses/{CS_300}"),
+        ..request(CS_252, "", "")
+    };
+    let page = client
+        .show_course_page(server.site_request(request))
+        .await
+        .unwrap()
+        .into_inner();
+    let cs_300 = page.compared.unwrap().requisites.unwrap();
+    expect_that!(cs_300.name, eq(&format!("courses/{CS_300}/requisites")));
+    expect_that!(cs_300.text, starts_with("Satisfied QR-A and (COMP SCI 200"));
+    expect_that!(cs_300.parse_coverage(), eq(ParseCoverage::Full));
+    // Each course a requisite names comes with its code, which the site
+    // keys a student's checked courses by.
+    expect_that!(
+        cs_300.courses,
+        contains(matches_pattern!(CourseReference {
+            listing: eq("COMP SCI/E C E 252"),
+            course: eq(&format!("courses/{CS_252}")),
+            code: eq("ixjw"),
+        }))
+    );
+    // A listing no course has been taught under has neither.
+    expect_that!(
+        cs_300.courses,
+        contains(matches_pattern!(CourseReference {
+            listing: eq("COMP SCI 200"),
+            course: eq(""),
+            code: eq(""),
+        }))
+    );
+    expect_that!(
+        page.course.unwrap().requisites,
+        some(field!(
+            CourseRequisites.name,
+            eq(&format!("courses/{CS_252}/requisites"))
+        ))
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn names_the_requisites_by_the_course_s_current_id() {
+    let server = Server::start().await;
+    let page = show(&server, request(MATH_221_LEGACY, "", "")).await;
+    expect_that!(
+        page.requisites,
+        some(field!(
+            CourseRequisites.name,
+            eq(&format!("courses/{MATH_221}/requisites"))
+        ))
     );
 }
 
