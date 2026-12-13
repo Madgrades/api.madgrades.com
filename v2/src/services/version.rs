@@ -11,6 +11,13 @@ use crate::{
 /// The resource name of the `Version` singleton.
 const NAME: &str = "version";
 
+/// The git commit this server was built from, which the v2 workflow's image
+/// build sets, or empty for any other build.
+const BUILD_REVISION: &str = match option_env!("MADGRADES_BUILD_REVISION") {
+    Some(revision) => revision,
+    None => "",
+};
+
 /// `VersionService`, which anyone can call without a token.
 pub(super) struct VersionService {
     pub(super) state: AppState,
@@ -38,6 +45,7 @@ impl version_service_server::VersionService for VersionService {
                 Ok(Version {
                     name: NAME.to_owned(),
                     data_version: db.version().to_owned(),
+                    build_revision: BUILD_REVISION.to_owned(),
                 })
             },
         )
@@ -79,6 +87,22 @@ mod tests {
         let next = Fixture::with_version("db-next").await;
         state.course_db().swap(next.database().await);
         expect_that!(data_version(&service).await, ok(eq("db-next")));
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn reports_the_revision_it_was_built_from() {
+        let (state, _fixture) = testing::state().await;
+        let service = VersionService { state };
+        let version = service
+            .get_version(Request::new(GetVersionRequest::default()))
+            .await
+            .unwrap()
+            .into_inner();
+        expect_that!(
+            version.build_revision,
+            eq(option_env!("MADGRADES_BUILD_REVISION").unwrap_or_default())
+        );
     }
 
     #[gtest]
