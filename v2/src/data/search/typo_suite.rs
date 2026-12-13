@@ -1,6 +1,6 @@
 //! The typo suite: madgrades.com's home search examples
 //! (`tests/fixtures/search-examples.csv`, copied from the site's
-//! `search-examples.ts`), each with generated one-letter typos, and the ways
+//! `search-examples.ts`, plus searches that once ranked badly), each with generated one-letter typos, and the ways
 //! students abbreviate subjects, searched on a real course-db release. Each
 //! search's course must be in its top 3. The fixture is too small for them,
 //! so it's ignored unless asked for; CI's Budget job runs it on the latest

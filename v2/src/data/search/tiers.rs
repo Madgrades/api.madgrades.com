@@ -123,11 +123,25 @@ impl Match {
     /// word first, or only those if not `or_any`. Each matches all the
     /// ones before it but for some words in place of every word.
     pub(super) fn tiers(&self, or_any: bool) -> Vec<&str> {
-        let mut tiers = vec![Some(&self.every), self.every_typos.as_ref()];
+        self.tagged(or_any)
+            .into_iter()
+            .map(|(tier, _)| tier)
+            .collect()
+    }
+
+    /// [`Self::tiers`], each with whether it matches typos.
+    fn tagged(&self, or_any: bool) -> Vec<(&str, bool)> {
+        let mut tiers = vec![
+            (Some(&self.every), false),
+            (self.every_typos.as_ref(), true),
+        ];
         if or_any {
-            tiers.extend([self.any.as_ref(), self.any_typos.as_ref()]);
+            tiers.extend([(self.any.as_ref(), false), (self.any_typos.as_ref(), true)]);
         }
-        tiers.into_iter().flatten().map(String::as_str).collect()
+        tiers
+            .into_iter()
+            .filter_map(|(tier, typos)| tier.map(|tier| (tier.as_str(), typos)))
+            .collect()
     }
 
     /// Each tier of a course search as one FTS5 query for a part of its
@@ -136,14 +150,12 @@ impl Match {
     /// rather than an SQL condition on another match, keeps each part one
     /// FTS5 lookup. Each comes with whether its tier matches typos.
     pub(super) fn parts(&self) -> Vec<(String, bool)> {
-        let tiers = self.tiers(true);
-        let every_count = self.every_count();
-        tiers
+        let tagged = self.tagged(true);
+        let tiers: Vec<&str> = tagged.iter().map(|(tier, _)| *tier).collect();
+        tagged
             .iter()
             .enumerate()
-            .map(|(i, tier)| {
-                // Each kind's tiers are as typed, then with typos if any.
-                let typos = self.every_typos.is_some() && (i == 1 || i == every_count + 1);
+            .map(|(i, (tier, typos))| {
                 // A tier matches the ones before it but for some words in
                 // place of every word, so only the last of each kind before
                 // it needs leaving out: every word with typos covers every
@@ -156,7 +168,7 @@ impl Match {
                     .chain(left_out.map(|t| format!("({t})")))
                     .collect::<Vec<_>>()
                     .join(" NOT ");
-                (part, typos)
+                (part, *typos)
             })
             .collect()
     }
