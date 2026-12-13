@@ -965,15 +965,20 @@ mod tests {
         let db = database().await;
         // Each matches some words as typed in some courses and only with a
         // typo in others ("histroy", "programing"), so its pages cross from
-        // one tier into the last, which is read before it's counted.
-        for query in [
+        // one tier into the last, which is read before it's counted, or,
+        // filtered, after.
+        let queries = [
             "calculus histroy",
             "math programing",
             "intro cs",
             "comp sci 300",
-        ] {
+        ];
+        for (query, filter) in queries
+            .iter()
+            .flat_map(|query| [(*query, ""), (*query, "graded >= 0")])
+        {
             let request = |size: i32, token: &str, skip: i32| {
-                CourseSearchRequest::parse(query, size, token, skip, "", "").unwrap()
+                CourseSearchRequest::parse(query, size, token, skip, "", filter).unwrap()
             };
             let all = search(&db, &request(100, "", 0)).await.unwrap();
             let all_ids: Vec<&str> = all.items.iter().map(|c| c.id.as_str()).collect();
@@ -981,26 +986,30 @@ mod tests {
             expect_that!(
                 Some(i64::try_from(all_ids.len()).unwrap()),
                 eq(all.total_size),
-                "{query}"
+                "{query} [{filter}]"
             );
             for size in 1..=3 {
                 let (mut ids, mut token) = (Vec::new(), String::new());
                 loop {
                     let page = search(&db, &request(size, &token, 0)).await.unwrap();
-                    expect_that!(page.total_size, eq(all.total_size), "{query} by {size}");
+                    expect_that!(
+                        page.total_size,
+                        eq(all.total_size),
+                        "{query} [{filter}] by {size}"
+                    );
                     ids.extend(page.items.into_iter().map(|c| c.id));
                     match page.next_page_token {
                         Some(next) => token = next,
                         None => break,
                     }
                 }
-                expect_that!(ids, eq(&all_ids), "{query} by {size}");
+                expect_that!(ids, eq(&all_ids), "{query} [{filter}] by {size}");
             }
             // Past the last match, the page is empty and the total the same.
             let past = i32::try_from(all_ids.len()).unwrap();
             let page = search(&db, &request(2, "", past)).await.unwrap();
-            expect_that!(page.items.len(), eq(0), "{query}");
-            expect_that!(page.total_size, eq(all.total_size), "{query}");
+            expect_that!(page.items.len(), eq(0), "{query} [{filter}]");
+            expect_that!(page.total_size, eq(all.total_size), "{query} [{filter}]");
         }
     }
 

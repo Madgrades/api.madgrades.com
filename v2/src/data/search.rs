@@ -579,9 +579,10 @@ fn relevance(
 }
 
 /// SQL for how many of `query`'s words a course matches, as typed or with
-/// `typos` as [`Match::each_word`] has them, times 2, plus 1 if one of them isn't a number: among
-/// rows with as many words, one with a word first, so "econ 101" ranks ECON
-/// 301, which has the subject, above BIOLOGY 101, which has only the number.
+/// `typos` as [`Match::each_word`] has them, times 2, plus 1 if one of them
+/// isn't a number: among rows with as many words, one with a word first, so
+/// "econ 101" ranks ECON 301, which has the subject, above BIOLOGY 101,
+/// which has only the number.
 /// Each word's match is a lookup in its own FTS5 query, read once in a
 /// subquery: written out twice, for the count and for the letters, SQLite
 /// ran each lookup twice, a fifth of a broad search's time.
