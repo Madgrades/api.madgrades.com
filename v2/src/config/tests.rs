@@ -91,7 +91,7 @@ fn reads_every_field() {
                 data_dir: "/var/lib/madgrades".into(),
                 interval: Some(Duration::from_secs(60)),
                 github_token: Some(Secret::new("github-token")),
-                pin: ReleasePin::Tag("db-2026-12-13-6da653d".to_owned()),
+                pin: ReleasePin::Tag(ReleaseTag::parse("db-2026-12-13-6da653d").unwrap()),
             },
             api_db: "/var/lib/madgrades/api.sqlite".into(),
             backups: Some(Backups {

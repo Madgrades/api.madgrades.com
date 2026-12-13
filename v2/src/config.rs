@@ -16,7 +16,7 @@ use prost_reflect::{DescriptorPool, DynamicMessage, MessageDescriptor, text_form
 
 pub use crate::data::update::ReleasePin;
 use crate::{
-    data::update::is_valid_tag,
+    data::github::ReleaseTag,
     proto::{
         FULL_DESCRIPTOR_SET,
         madgrades::config::v1::{
@@ -533,14 +533,16 @@ fn updates(
     };
     // Empty is unset, as Compose passes a variable left empty.
     let pin = match var(COURSE_DB_RELEASE).filter(|tag| !tag.trim().is_empty()) {
-        Some(tag) if is_valid_tag(tag.trim()) => ReleasePin::Tag(tag.trim().to_owned()),
-        Some(tag) => {
-            return Err(ConfigError::Invalid {
-                name: COURSE_DB_RELEASE,
-                value: Value::Shown(tag),
-                expected: "a course-db release tag such as db-2026-12-13-6da653d, or empty for the latest",
-            });
-        }
+        Some(tag) => match ReleaseTag::parse(tag.trim()) {
+            Some(tag) => ReleasePin::Tag(tag),
+            None => {
+                return Err(ConfigError::Invalid {
+                    name: COURSE_DB_RELEASE,
+                    value: Value::Shown(tag),
+                    expected: "a course-db release tag such as db-2026-12-13-6da653d, or empty for the latest",
+                });
+            }
+        },
         None => ReleasePin::Latest,
     };
     Ok(Updates {

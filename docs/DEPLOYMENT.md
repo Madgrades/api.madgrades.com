@@ -54,7 +54,10 @@ GitHub has no access to it: #132. Deploying v2 is #131.
 
 ## Rolling back
 
-Point the Compose file back at the previous image and `docker compose up -d`.
+Revert the pin on Madgrades/dockerfiles' main: the image's for code,
+`MADGRADES_COURSE_DB_RELEASE` for data. The deployer rolls it out without
+dropping a request. A plain `docker compose up -d` stops the old container
+first, so v2 serves nothing until the new one has its release open.
 
 ## Database backups
 
@@ -68,13 +71,15 @@ v2's image is `ghcr.io/madgrades/api-v2`, published from `main` as `latest`
 and `sha-<commit>`; the Compose stack pins it by digest. The data's version
 is course-db's release tag, returned by `VersionService.GetVersion`.
 
-Each environment pins its data too: `MADGRADES_COURSE_DB_RELEASE` in
+Each environment can pin its data too: `MADGRADES_COURSE_DB_RELEASE` in
 Madgrades/dockerfiles' `compose.<environment>.yml` names the course-db
-release v2 serves there. course-db publishes each release that passes its
-checks as a pre-release, which is never `latest`, and pins it on the beta;
-production follows once the beta has served it. Rolling data back is
-reverting that pin. Without the variable, v2 serves the latest release, as
-it did before pins.
+release v2 serves there, and v2 serves no other. Changing the pin is a
+deploy: the deployer starts a new v2 beside the old one, which keeps
+serving until the new one has the pinned release open and is healthy.
+Rolling data back is reverting that pin. Without the variable, v2 serves
+the release GitHub marks as course-db's latest. A pre-release is never the
+latest, so once course-db publishes pre-releases, every environment needs a
+pin: unsetting it goes back to the last full release.
 
 ## Monitoring and alerts
 

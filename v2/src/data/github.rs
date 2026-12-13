@@ -42,6 +42,30 @@ pub enum Error {
     TooLarge,
 }
 
+/// A release's tag that is safe as a file name and in a URL's path: letters,
+/// digits, `-`, `_` and `.`, not starting with `.`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseTag(String);
+
+impl ReleaseTag {
+    /// `tag` as a release tag, or `None` if it isn't safe as one.
+    #[must_use]
+    pub fn parse(tag: &str) -> Option<Self> {
+        let valid = !tag.is_empty()
+            && !tag.starts_with('.')
+            && tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        valid.then(|| Self(tag.to_owned()))
+    }
+
+    /// The tag.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A release of course-db's database.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
@@ -120,10 +144,11 @@ impl GitHubReleases {
     ///
     /// Returns an error if the request fails, there's no such release, or it
     /// has no database.
-    pub async fn tagged(&self, tag: &str) -> Result<Release, Error> {
+    pub async fn tagged(&self, tag: &ReleaseTag) -> Result<Release, Error> {
         self.release(&format!(
-            "{}/repos/{REPOSITORY}/releases/tags/{tag}",
-            self.api
+            "{}/repos/{REPOSITORY}/releases/tags/{}",
+            self.api,
+            tag.as_str()
         ))
         .await
     }
@@ -387,6 +412,21 @@ pub(crate) mod tests {
         assert!(error.to_string().contains("403"), "{error}");
     }
 
+    fn tag(tag: &str) -> ReleaseTag {
+        ReleaseTag::parse(tag).unwrap()
+    }
+
+    #[test]
+    fn takes_only_tags_safe_as_file_names() {
+        assert_eq!(
+            tag("db-2026-12-13-6da653d").as_str(),
+            "db-2026-12-13-6da653d"
+        );
+        for bad in ["", ".db", "../db", "db/1", "db 1", "db?x"] {
+            assert_eq!(ReleaseTag::parse(bad), None, "{bad}");
+        }
+    }
+
     #[tokio::test]
     async fn gets_a_release_by_its_tag() {
         let fake = FakeGitHub::default();
@@ -394,7 +434,7 @@ pub(crate) mod tests {
         fake.prerelease("db-3", Some(b"pinned".to_vec()));
         let releases = GitHubReleases::new(fake.serve().await, None).unwrap();
 
-        let release = releases.tagged("db-3").await.unwrap();
+        let release = releases.tagged(&tag("db-3")).await.unwrap();
         assert_eq!(release.tag, "db-3");
         let mut out = Vec::new();
         releases.download(&release, &mut out).await.unwrap();
@@ -410,7 +450,7 @@ pub(crate) mod tests {
         let fake = FakeGitHub::default();
         fake.release("db-2", Some(Vec::new()));
         let releases = GitHubReleases::new(fake.serve().await, None).unwrap();
-        let error = releases.tagged("db-9").await.unwrap_err();
+        let error = releases.tagged(&tag("db-9")).await.unwrap_err();
         assert!(error.to_string().contains("404"), "{error}");
     }
 }
