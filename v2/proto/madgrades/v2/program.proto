@@ -37,8 +37,8 @@ service ProgramService {
   // source {
   //   edition: "guide-catalog:ay:2026-27:1"
   //   academic_year: "2026-27"
-  //   url: "https://guide.wisc.edu/pdf/undergrad.pdf"
-  //   archive_url: "https://github.com/Madgrades/madgrades-pdf-archive/blob/3390783ddc9a9833506f4759991a87d1deeead40/catalog/2026-27-fall/undergrad.pdf"
+  //   url: "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/673c79b6338eb8abc9673c10af8773828fac1e155f7352e2764d5383b54ae472.pdf"
+  //   archive_url: "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/673c79b6338eb8abc9673c10af8773828fac1e155f7352e2764d5383b54ae472.pdf"
   //   page: 757
   // }
   // requirement_groups {

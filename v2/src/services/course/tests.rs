@@ -618,7 +618,11 @@ async fn gets_a_course_s_requisites_by_any_of_its_ids() {
     expect_that!(requisites.tree, some(anything()));
     let source = requisites.source.unwrap();
     expect_that!(source.edition, starts_with("guide-catalog:ay:2026-27:"));
-    expect_that!(source.url, eq("https://guide.wisc.edu/pdf/courses.pdf"));
+    expect_that!(source.url, eq(&source.archive_url));
+    expect_that!(
+        source.url,
+        starts_with("https://github.com/Madgrades/madgrades-pdf-archive/releases/download/")
+    );
     expect_that!(source.page, gt(0));
 
     let cs_300 = client

@@ -19,7 +19,11 @@ pub struct CatalogSource {
     pub edition: String,
     /// The academic year it's for, such as `2026-27`.
     pub academic_year: String,
-    /// The file where its publisher published it, such as the Guide's PDF.
+    /// The file to link: where its publisher keeps it, such as DAPIR's
+    /// workbook, or Madgrades' archived copy for a file the archive keeps as a
+    /// release asset. The Guide's PDFs are those, since the Guide replaces its
+    /// `courses.pdf` and `undergrad.pdf` with each edition and no longer
+    /// serves them at all.
     pub url: String,
     /// Madgrades' archived copy of the file: its release asset, such as a
     /// Guide PDF's, or else the file in git at the archive's commit.
@@ -46,11 +50,14 @@ pub(super) struct SourceRow {
 
 impl From<SourceRow> for CatalogSource {
     fn from(row: SourceRow) -> Self {
-        // An edition's URL is the folder its PDFs were published in, such as
-        // `https://guide.wisc.edu/pdf/`, or a single PDF's own URL.
+        let archive_url = row
+            .asset_url
+            .unwrap_or_else(|| format!("{ARCHIVE}/{}/{}", row.archive_commit, row.path));
+        // An edition's URL is either a single file's own URL, or the folder
+        // its PDFs were published in, such as the Guide's, where a file's name
+        // alone is no longer a working link: cite the archived copy instead.
         let url = if row.edition_url.ends_with('/') {
-            let file = row.path.rsplit('/').next().unwrap_or_default();
-            format!("{}{file}", row.edition_url)
+            archive_url.clone()
         } else {
             row.edition_url
         };
@@ -62,9 +69,7 @@ impl From<SourceRow> for CatalogSource {
                 .to_owned(),
             edition: row.edition_id,
             url,
-            archive_url: row
-                .asset_url
-                .unwrap_or_else(|| format!("{ARCHIVE}/{}/{}", row.archive_commit, row.path)),
+            archive_url,
             page: row.page,
             column: row.column,
         }
@@ -149,7 +154,8 @@ mod tests {
     #[gtest]
     fn links_a_guide_pdf_to_its_release_asset() {
         // The Guide's PDFs are too big for git: the archive keeps each as a
-        // release asset, so a blob URL at the commit would be a 404.
+        // release asset, so a blob URL at the commit would be a 404. The
+        // Guide's own `courses.pdf` is gone too.
         let source = CatalogSource::from(SourceRow {
             edition_id: "guide-catalog:ay:2026-27:2".to_owned(),
             edition_key: "ay:2026-27".to_owned(),
@@ -161,9 +167,49 @@ mod tests {
             column: Some(1),
         });
         expect_that!(source.academic_year, eq("2026-27"));
-        expect_that!(source.url, eq("https://guide.wisc.edu/pdf/courses.pdf"));
+        expect_that!(source.url, eq(COURSES_ASSET));
         expect_that!(source.archive_url, eq(COURSES_ASSET));
         expect_that!(source.page, some(eq(820)));
+    }
+
+    /// Every `guide.wisc.edu/pdf/<file>` URL under `dir`, as `path: url`.
+    fn guide_pdf_urls(dir: &std::path::Path, found: &mut Vec<String>) {
+        const PREFIX: &str = "guide.wisc.edu/pdf/";
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                guide_pdf_urls(&path, found);
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for (at, _) in text.match_indices(PREFIX) {
+                let file: String = text[at + PREFIX.len()..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || "-_.#=".contains(*c))
+                    .collect();
+                if !file.is_empty() {
+                    found.push(format!("{}: {PREFIX}{file}", path.display()));
+                }
+            }
+        }
+    }
+
+    #[gtest]
+    fn links_no_guide_pdf_by_its_own_url() {
+        // The Guide's `courses.pdf` and `undergrad.pdf` are gone, and the
+        // archive's manifest records only the folder they were published in,
+        // `https://guide.wisc.edu/pdf/`. A PDF is cited by its archived copy.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut found = Vec::new();
+        for dir in ["src", "proto", "docs", "templates", "static", "config"] {
+            let dir = root.join(dir);
+            if dir.is_dir() {
+                guide_pdf_urls(&dir, &mut found);
+            }
+        }
+        expect_that!(found, is_empty());
     }
 
     #[gtest]
