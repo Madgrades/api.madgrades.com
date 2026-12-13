@@ -165,7 +165,7 @@ message ShowSearchPageResponse {
   repeated CourseDesignation designations = 10;
 
   // Up to 5 undergraduate programs every word of the query names, as
-  // `Suggest` finds them, when a query was given.
+  // `Suggest` finds them, on the first page when a query was given.
   SearchPagePrograms matching_programs = 11;
 }
 
@@ -178,13 +178,14 @@ message ShowSearchPageResponse {
 message SearchPagePrograms {
   // The programs without their requirements, best match first: those whose
   // words are all whole first, then those that leave fewer of the name's
-  // words untyped, then majors, options, certificates and minors, then by
-  // name.
+  // words untyped, then those whose subject has given the most grades, then
+  // majors, options, certificates and minors, then by name.
   repeated Program programs = 1;
 
   // Whether the programs come before the courses: every word of the query
-  // is a whole word of the first program, and one is its degree or kind,
-  // as in `bs comp sci` or `nursing bsn`. A name or subject alone, such as
+  // is a whole word of the first program's name or degree, or of a whole
+  // abbreviation or alias of its subject, and one is its degree or kind, as
+  // in `bs comp sci` or `nursing bsn`. A name or subject alone, such as
   // `econ`, more likely starts a course's name.
   bool lead = 2;
 }

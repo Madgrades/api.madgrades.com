@@ -115,3 +115,9 @@ accounting bba,,,business-accounting-bba,true
 music bm,,,music-education-bm-bm,true
 mechanical engineering,,,mechanical-engineering-bs,false
 data science bs,,,data-science-bs,true
+art,,,art-bfa,false
+art bs,,,art-bs,true
+biology,,,biology-ba-l-s,false
+ece bs,,,computer-engineering-bs,true
+econ b,,,economics-ba,false
+journalism,,,journalism-jba,false

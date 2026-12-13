@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "-- Each subject's names as course search indexes them: its name, its\n-- abbreviation (also written without spaces) and the aliases students type\n-- for it, such as `cs` for COMP SCI; with how many grades it has given, which\n-- ranks its programs as subject search ranks it.\nSELECT\n  subject_search.name AS \"name!: String\",\n  subject_search.abbreviation AS \"abbreviation!: String\",\n  subject_search.aliases AS \"aliases?: String\",\n  COALESCE(grades.graded, 0) AS \"graded!: i64\"\nFROM subject_search\nLEFT JOIN subject_grades AS grades USING (subject_code)\n",
+  "query": "-- Each subject's names: its name as course search indexes it, its\n-- abbreviation and the aliases students type for it, such as `cs` for\n-- COMP SCI; with how many grades it has given, which ranks its programs as\n-- subject search ranks it.\nSELECT\n  subject_search.name AS \"name!: String\",\n  subject.abbreviation AS \"abbreviation!: String\",\n  subject_search.aliases AS \"aliases?: String\",\n  COALESCE(grades.graded, 0) AS \"graded!: i64\"\nFROM subject_search\nINNER JOIN subjects AS subject USING (subject_code)\nLEFT JOIN subject_grades AS grades USING (subject_code)\nORDER BY subject_search.subject_code\n",
   "describe": {
     "columns": [
       {
@@ -20,7 +20,7 @@
         "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "subject_search",
+            "table": "subjects",
             "name": "abbreviation"
           }
         }
@@ -53,5 +53,5 @@
       null
     ]
   },
-  "hash": "a47ef86dbac22906896e36c7eade5c1952d9488637c87f8947ef907f4b7159dd"
+  "hash": "dc34db9e641a10ef4b45a822ee77d1a1aed308568d72a69950d013d4ae3e2d79"
 }

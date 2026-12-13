@@ -15,7 +15,34 @@ const RELEASE: &[(&str, &str, Kind, &str)] = &[
         Kind::Major,
         "BS",
     ),
+    ("art-bs", "Art, BS", Kind::Major, "BS"),
     ("biology-bs-cals", "Biology, BS (CALS)", Kind::Major, "BS"),
+    ("biology-minor", "Biology, Minor", Kind::Minor, "Minor"),
+    (
+        "business-fundamentals-summer-certificate",
+        "Business Fundamentals, Summer Certificate",
+        Kind::Certificate,
+        "Summer Certificate",
+    ),
+    (
+        "communication-arts-bs",
+        "Communication Arts, BS",
+        Kind::Major,
+        "BS",
+    ),
+    ("english-ba", "English, BA", Kind::Major, "BA"),
+    (
+        "mechanical-engineering-bs",
+        "Mechanical Engineering, BS",
+        Kind::Major,
+        "BS",
+    ),
+    (
+        "political-science-bs",
+        "Political Science, BS",
+        Kind::Major,
+        "BS",
+    ),
     (
         "computer-engineering-bs",
         "Computer Engineering, BS",
@@ -77,25 +104,39 @@ const RELEASE: &[(&str, &str, Kind, &str)] = &[
     ("psychology-bs", "Psychology, BS", Kind::Major, "BS"),
 ];
 
-/// Subjects as the release's `subject_search` has them: name, then
-/// abbreviation and aliases, with the grades `subject_grades` counts.
-const SUBJECTS: &[(&str, &str, i64)] = &[
+/// Subjects as the release has them: name, abbreviation, aliases and
+/// grades.
+const SUBJECTS: &[(&str, &str, &str, i64)] = &[
     (
         "agricultural and applied economics",
-        "A A E AAE appl econ economy aae",
-        57_000,
+        "A A E",
+        "appl econ economy aae",
+        28_910,
     ),
-    ("communication sciences and disorders", "CS&D CSD", 33_000),
-    ("biological systems engineering", "BSE  bs", 40_000),
-    ("computer sciences", "COMP SCI COMPSCI  cs", 1_100_000),
-    ("economics", "ECON  econ economy e", 590_000),
-    ("nursing", "NURSING  n", 150_000),
-    ("psychology", "PSYCH  p", 640_000),
+    ("art", "ART", "", 60_000),
+    ("biological systems engineering", "BSE", "bs", 40_000),
+    ("communication arts", "COM ARTS", "ca", 200_000),
+    ("communication sciences and disorders", "CS&D", "", 33_000),
+    ("computer sciences", "COMP SCI", " cs", 244_889),
+    ("consumer science", "CNSR SCI", "sci cs", 77_438),
+    ("economics", "ECON", "econ economy e", 261_986),
+    ("english", "ENGLISH", "eng", 161_658),
+    ("english", "ENGL", "", 94_107),
+    ("nursing", "NURSING", " n", 150_000),
+    (
+        "political science",
+        "POLI SCI",
+        "pol poli politics sci ps",
+        186_120,
+    ),
+    ("psychology", "PSYCH", " p", 640_000),
     (
         "electrical and computer engineering",
-        "E C E ECE engr ece",
-        320_000,
+        "E C E",
+        "engr ece",
+        146_823,
     ),
+    ("mechanical engineering", "M E", "engr me", 143_508),
 ];
 
 fn release() -> Programs {
@@ -106,7 +147,8 @@ fn release() -> Programs {
             display_name: name.to_owned(),
             kind,
             degree: Some(degree.to_owned()),
-            qualifier: None,
+            // The Guide's qualifier, such as (CALS), ends the name.
+            qualifier: name.rfind(" (").map(|at| name[at + 1..].to_owned()),
             parent: None,
             option_title: None,
             found: true,
@@ -127,7 +169,14 @@ fn release() -> Programs {
         programs,
         SUBJECTS
             .iter()
-            .map(|&(name, others, graded)| (name.to_owned(), others.to_owned(), graded)),
+            .map(|&(name, abbreviation, aliases, graded)| {
+                (
+                    name.to_owned(),
+                    abbreviation.to_owned(),
+                    aliases.to_owned(),
+                    graded,
+                )
+            }),
     )
 }
 
@@ -226,6 +275,79 @@ fn ranks_programs_named_alike_by_their_subject_s_grades() {
         found("econ bs").0.first().map(String::as_str),
         some(eq("economics-bs"))
     );
+}
+
+#[gtest]
+fn ranks_a_name_typed_whole_above_a_subject_s_name_typed_in_part() {
+    // "art" is a word of COM ARTS, a subject with more grades, but names
+    // only Art.
+    expect_that!(
+        found("art").0.first().map(String::as_str),
+        some(eq("art-bs"))
+    );
+    expect_that!(
+        found("art bs"),
+        (
+            elements_are![eq("art-bs"), eq("communication-arts-bs")],
+            eq(&true)
+        )
+    );
+}
+
+#[gtest]
+fn does_not_lead_on_part_of_a_subject_s_name() {
+    for query in ["comp bs", "econ b", "comp sci b"] {
+        expect_that!(found(query).1, eq(false), "{query}");
+    }
+    // `sci` alone is POLI SCI's alias, the subject with the most grades
+    // that has it, so it names Political Science whole, not COMP SCI.
+    expect_that!(
+        found("sci bs").0.first().map(String::as_str),
+        some(eq("political-science-bs"))
+    );
+    expect_that!(found("sci bs").1, eq(true));
+}
+
+#[gtest]
+fn leaves_out_a_qualifier_and_a_shared_alias_s_other_subjects() {
+    expect_that!(
+        found("biology").0,
+        elements_are![eq("biology-bs-cals"), eq("biology-minor")]
+    );
+    // `engr` is E C E's, which has more grades than M E.
+    expect_that!(
+        found("engr bs").0.first().map(String::as_str),
+        some(eq("computer-engineering-bs"))
+    );
+    // `econ` is ECON's abbreviation, though A A E lists it as an alias.
+    expect_that!(
+        found("econ bs").0.first().map(String::as_str),
+        some(eq("economics-bs"))
+    );
+}
+
+#[gtest]
+fn finds_a_program_by_a_long_degree_word_and_merges_subjects_named_alike() {
+    expect_that!(
+        found("business fundamentals summer certificate").0,
+        elements_are![eq("business-fundamentals-summer-certificate")]
+    );
+    for query in ["engl ba", "english ba", "eng ba"] {
+        expect_that!(
+            found(query),
+            (elements_are![eq("english-ba")], eq(&true)),
+            "{query}"
+        );
+    }
+}
+
+#[gtest]
+fn finds_a_program_by_the_only_subject_whose_name_has_its_words() {
+    expect_that!(
+        found("ece bs").0.first().map(String::as_str),
+        some(eq("computer-engineering-bs"))
+    );
+    expect_that!(found("ece bs").1, eq(true));
 }
 
 #[gtest]
