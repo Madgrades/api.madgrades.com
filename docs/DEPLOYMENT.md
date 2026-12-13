@@ -77,9 +77,10 @@ release v2 serves there, and v2 serves no other. Changing the pin is a
 deploy: the deployer starts a new v2 beside the old one, which keeps
 serving until the new one has the pinned release open and is healthy.
 Rolling data back is reverting that pin. Without the variable, v2 serves
-the release GitHub marks as course-db's latest. A pre-release is never the
-latest, so once course-db publishes pre-releases, every environment needs a
-pin: unsetting it goes back to the last full release.
+the release GitHub marks as course-db's latest. course-db publishes each
+release as not the latest and marks it the latest once production pins it,
+so unsetting the pin serves what production serves, not the newest
+release.
 
 ## Monitoring and alerts
 
