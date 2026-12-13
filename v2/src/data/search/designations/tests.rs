@@ -197,30 +197,71 @@ fn names_each_slug_once_in_order() {
     );
 }
 
-#[gtest]
-fn courses_with_all_intersects() {
-    let designations = Designations::new(
+/// Made-up designations: Level: Advanced on a, b and c, Level: Elementary
+/// on e, Breadth: Humanities on b, c and d, and Breadth: Literature on e.
+fn matching_release() -> Designations {
+    Designations::new(
         [
             ("Level", "Advanced", "a"),
             ("Level", "Advanced", "b"),
             ("Level", "Advanced", "c"),
+            ("Level", "Elementary", "e"),
             ("Breadth", "Humanities", "b"),
             ("Breadth", "Humanities", "c"),
             ("Breadth", "Humanities", "d"),
+            ("Breadth", "Literature", "e"),
         ]
         .map(|(c, v, id)| (c.to_owned(), v.to_owned(), id.to_owned())),
-    );
-    let named = designations
-        .named(&["level/advanced".to_owned(), "breadth/humanities".to_owned()])
-        .unwrap();
+    )
+}
 
+/// The IDs of the courses `slugs` keep, as the JSON array the queries bind.
+fn matching(slugs: &[&str]) -> Option<String> {
+    let designations = matching_release();
+    let slugs: Vec<String> = slugs.iter().map(|&slug| slug.to_owned()).collect();
+    let named = designations.named(&slugs).unwrap();
+    courses_matching(&named).map(|courses| courses.ids_json().to_owned())
+}
+
+#[gtest]
+fn courses_matching_one_designation_has_its_courses() {
+    expect_that!(matching(&["level/advanced"]), some(eq(r#"["a","b","c"]"#)));
+    expect_that!(courses_matching(&[]), none());
+}
+
+#[gtest]
+fn courses_matching_intersects_categories() {
     expect_that!(
-        courses_with_all(&named)
-            .as_ref()
-            .map(DesignatedCourses::ids_json),
+        matching(&["level/advanced", "breadth/humanities"]),
         some(eq(r#"["b","c"]"#))
     );
-    expect_that!(courses_with_all(&[]), none());
+}
+
+#[gtest]
+fn courses_matching_joins_one_category_s_designations() {
+    expect_that!(
+        matching(&["breadth/humanities", "breadth/literature"]),
+        some(eq(r#"["b","c","d","e"]"#))
+    );
+}
+
+#[gtest]
+fn courses_matching_joins_within_and_intersects_across() {
+    // (Advanced or Elementary) and (Humanities or Literature).
+    expect_that!(
+        matching(&[
+            "level/advanced",
+            "breadth/literature",
+            "level/elementary",
+            "breadth/humanities",
+        ]),
+        some(eq(r#"["b","c","e"]"#))
+    );
+    // Advanced and (Humanities or Literature): e is Elementary.
+    expect_that!(
+        matching(&["level/advanced", "breadth/literature", "breadth/humanities"]),
+        some(eq(r#"["b","c"]"#))
+    );
 }
 
 #[gtest]
