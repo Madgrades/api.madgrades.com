@@ -57,7 +57,7 @@ async fn lists_the_courses_with_a_designation() {
 
 #[gtest]
 #[tokio::test]
-async fn keeps_the_courses_with_every_designation() {
+async fn keeps_the_courses_with_each_category_s_designation() {
     let server = Server::start().await;
     let page = show(&server, designated(&[MATH_QR, ADVANCED])).await;
 
@@ -77,6 +77,7 @@ async fn keeps_the_courses_with_every_designation() {
 async fn keeps_the_courses_with_any_of_a_category_s_designations() {
     let server = Server::start().await;
     let page = show(&server, designated(&[ELEMENTARY, ADVANCED])).await;
+    // A course has one Level, so the two lists don't overlap.
     let elementary = show(&server, designated(&[ELEMENTARY])).await;
     let advanced = show(&server, designated(&[ADVANCED])).await;
 

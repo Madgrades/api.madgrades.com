@@ -322,11 +322,13 @@ impl DesignatedCourses {
 /// that and Level: Advanced, it needs all.
 pub fn courses_matching(designations: &[&Designation]) -> Option<DesignatedCourses> {
     let mut categories: BTreeMap<&str, Vec<&Designation>> = BTreeMap::new();
+    // By the slug's category, as `new` merges labels that slug alike.
     for &designation in designations {
-        categories
-            .entry(designation.category.as_str())
-            .or_default()
-            .push(designation);
+        let category = designation
+            .slug
+            .split_once('/')
+            .map_or(designation.slug.as_str(), |(category, _)| category);
+        categories.entry(category).or_default().push(designation);
     }
     let mut groups = categories.into_values();
     let first = groups.next()?;
