@@ -7,10 +7,10 @@ mod tests;
 
 use std::{cmp::Reverse, collections::HashMap};
 
-use tonic::{Request, Response, Status};
+use tonic::{Code, Request, Response, Status};
 
 use super::{
-    course::{course as wire_course, course_requisites},
+    course::{self, course as wire_course},
     int32,
     names::{self, CourseName, InstructorName, TermName},
     respond,
@@ -25,8 +25,6 @@ use crate::{
                 self, CoursePageRows, Designations, EnrollmentRank, GpaCounts, TermCounts,
                 TermSource,
             },
-            courses,
-            requisites as data_requisites,
             terms::{Season, Term},
         },
         requisite_graph::RequisiteGraph,
@@ -128,9 +126,8 @@ async fn read(
         .map_err(Status::from)
 }
 
-/// The requisites of the course with `id`, which may be a legacy ID or a
-/// code, or `None` when there's no `id` or no such course: the page's own
-/// read reports a missing course.
+/// The requisites of the course with `id`, or `None` when there's no `id`
+/// or no such course: the page's own read reports a missing course.
 async fn read_requisites(
     db: &Database,
     id: Option<&str>,
@@ -138,12 +135,11 @@ async fn read_requisites(
     let Some(id) = id else {
         return Ok(None);
     };
-    let current = match courses::resolve(db, id).await {
-        Ok(current) => current,
-        Err(Error::NotFound(_)) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    course_requisites(&current, data_requisites::get(db, &current).await?).map(Some)
+    match course::read_requisites(db, id).await {
+        Ok(requisites) => Ok(Some(requisites)),
+        Err(status) if status.code() == Code::NotFound => Ok(None),
+        Err(status) => Err(status),
+    }
 }
 
 /// The compared course's rows, or `None` when there's no such course: the

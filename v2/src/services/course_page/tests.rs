@@ -383,11 +383,34 @@ async fn shows_the_requisites_of_the_course_and_the_compared_one() {
             code: eq("ixjw"),
         }))
     );
+    // A listing no course has been taught under has neither.
+    expect_that!(
+        cs_300.courses,
+        contains(matches_pattern!(CourseReference {
+            listing: eq("COMP SCI 200"),
+            course: eq(""),
+            code: eq(""),
+        }))
+    );
     expect_that!(
         page.course.unwrap().requisites,
         some(field!(
             CourseRequisites.name,
             eq(&format!("courses/{CS_252}/requisites"))
+        ))
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn names_the_requisites_by_the_course_s_current_id() {
+    let server = Server::start().await;
+    let page = show(&server, request(MATH_221_LEGACY, "", "")).await;
+    expect_that!(
+        page.requisites,
+        some(field!(
+            CourseRequisites.name,
+            eq(&format!("courses/{MATH_221}/requisites"))
         ))
     );
 }

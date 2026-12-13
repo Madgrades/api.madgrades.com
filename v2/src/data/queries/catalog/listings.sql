@@ -30,7 +30,7 @@ found AS (
 
 SELECT
   found.position AS "position!: i64",
-  found.course_id AS "course_id!: String",
+  course.course_id AS "course_id!: String",
   course.code AS "code!: String"
 FROM found
 INNER JOIN courses AS course USING (course_id)

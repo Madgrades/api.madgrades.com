@@ -10,6 +10,7 @@ use super::{
 use crate::{
     AppState,
     data::{
+        Database,
         queries::{
             ListRequest,
             courses::{self, ListingKey},
@@ -181,12 +182,7 @@ impl course_service_server::CourseService for CourseService {
             &self.state,
             "madgrades.v2.CourseService/GetCourseRequisites",
             &request,
-            async |db| {
-                // The name has the course's current ID, which may not be the
-                // one asked for.
-                let current = courses::resolve(db, &name.course).await?;
-                course_requisites(&current, data_requisites::get(db, &current).await?)
-            },
+            async |db| read_requisites(db, &name.course).await,
         )
         .await
     }
@@ -281,7 +277,18 @@ pub(super) fn course(course: courses::Course) -> Result<Course, Status> {
     })
 }
 
-/// A course offering as its wire message.
+/// The requisites of the course with `id`, which may be a legacy ID or a
+/// code, as their wire message. Their name has the course's current ID,
+/// which may not be the one asked for.
+///
+/// # Errors
+///
+/// Returns `NOT_FOUND` if there's no such course.
+pub(super) async fn read_requisites(db: &Database, id: &str) -> Result<CourseRequisites, Status> {
+    let current = courses::resolve(db, id).await?;
+    course_requisites(&current, data_requisites::get(db, &current).await?)
+}
+
 /// The requisites of the course with ID `course` as their wire message.
 pub(super) fn course_requisites(
     course: &str,
