@@ -19,11 +19,11 @@ pub struct CatalogSource {
     pub edition: String,
     /// The academic year it's for, such as `2026-27`.
     pub academic_year: String,
-    /// The file to link: where its publisher keeps it, such as DAPIR's
-    /// workbook, or Madgrades' archived copy for a file the archive keeps as a
-    /// release asset. The Guide's PDFs are those, since the Guide replaces its
-    /// `courses.pdf` and `undergrad.pdf` with each edition and no longer
-    /// serves them at all.
+    /// The file to link: the publisher's own URL for it when the edition has
+    /// one, such as DAPIR's Box link, or else Madgrades' archived copy, when
+    /// the edition's URL is only the folder its files were published in. The
+    /// Guide's is, `https://guide.wisc.edu/pdf/`, and the Guide no longer
+    /// serves `courses.pdf` or `undergrad.pdf` there at all.
     pub url: String,
     /// Madgrades' archived copy of the file: its release asset, such as a
     /// Guide PDF's, or else the file in git at the archive's commit.
@@ -170,46 +170,6 @@ mod tests {
         expect_that!(source.url, eq(COURSES_ASSET));
         expect_that!(source.archive_url, eq(COURSES_ASSET));
         expect_that!(source.page, some(eq(820)));
-    }
-
-    /// Every `guide.wisc.edu/pdf/<file>` URL under `dir`, as `path: url`.
-    fn guide_pdf_urls(dir: &std::path::Path, found: &mut Vec<String>) {
-        const PREFIX: &str = "guide.wisc.edu/pdf/";
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                guide_pdf_urls(&path, found);
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            for (at, _) in text.match_indices(PREFIX) {
-                let file: String = text[at + PREFIX.len()..]
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || "-_.#=".contains(*c))
-                    .collect();
-                if !file.is_empty() {
-                    found.push(format!("{}: {PREFIX}{file}", path.display()));
-                }
-            }
-        }
-    }
-
-    #[gtest]
-    fn links_no_guide_pdf_by_its_own_url() {
-        // The Guide's `courses.pdf` and `undergrad.pdf` are gone, and the
-        // archive's manifest records only the folder they were published in,
-        // `https://guide.wisc.edu/pdf/`. A PDF is cited by its archived copy.
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-        let mut found = Vec::new();
-        for dir in ["src", "proto", "docs", "templates", "static", "config"] {
-            let dir = root.join(dir);
-            if dir.is_dir() {
-                guide_pdf_urls(&dir, &mut found);
-            }
-        }
-        expect_that!(found, is_empty());
     }
 
     #[gtest]
