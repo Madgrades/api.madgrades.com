@@ -42,6 +42,7 @@ async fn gets_a_program_with_its_requirements() {
         elements_are![matches_pattern!(CourseReference {
             listing: eq("MATH 221"),
             course: eq(&format!("courses/{MATH_221}")),
+            code: eq("eyxc"),
         })]
     );
 }

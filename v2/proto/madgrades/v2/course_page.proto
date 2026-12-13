@@ -6,6 +6,7 @@ import "google/api/client.proto";
 import "google/api/field_behavior.proto";
 import "google/api/resource.proto";
 import "madgrades/v2/course.proto";
+import "madgrades/v2/requisites.proto";
 import "madgrades/v2/term.proto";
 
 option java_multiple_files = true;
@@ -43,6 +44,12 @@ service CoursePageService {
   //   instructors { instructor: "instructors/0006043085" display_name: "MARC RENAULT" gpa: 2.9333 first_year: 2008 last_year: 2025 }
   //   terms { term { name: "terms/1252" display_name: "Fall 2024" season: SEASON_FALL year: 2024 } gpa: 2.8203 }
   //   gpa_series { term { name: "terms/1252" display_name: "Fall 2024" season: SEASON_FALL year: 2024 } grades { a: 127 ab: 76 b: 108 bc: 63 c: 103 d: 53 f: 7 } }
+  //   requisites {
+  //     name: "courses/641b1ff9-9047-3bfe-ada1-1cb95eb9c07a/requisites"
+  //     text: "COMP SCI/MATH 240 and (COMP SCI 400 or 367)"
+  //     parse_coverage: PARSE_COVERAGE_FULL
+  //     courses { listing: "COMP SCI 240" course: "courses/5d1b6d3e-1d40-3b5c-8f0a-4c4b0e0f5f10" code: "qrnc" }
+  //   }
   // }
   // ```
   rpc ShowCoursePage(ShowCoursePageRequest) returns (ShowCoursePageResponse) {
@@ -174,6 +181,13 @@ message CoursePageCourse {
   // newest catalog resolves to it or from it
   // (`CoursePrerequisitesPageService`).
   bool has_prerequisites_page = 20;
+
+  // The course's requisites as the newest Guide prints them, as
+  // `CourseService.GetCourseRequisites` gives them, so a page that lists
+  // several courses, such as the site's shortlist, needs one call per
+  // course. Its parse coverage is `PARSE_COVERAGE_NOT_IN_CATALOG` when the
+  // Guide doesn't print the course.
+  CourseRequisites requisites = 22;
 }
 
 // A course's place on DAPIR's yearly list of UW's 100 largest courses: its

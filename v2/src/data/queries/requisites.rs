@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::catalog::{self, CatalogSource, SourceRow};
+use super::catalog::{self, CatalogSource, ListedCourse, SourceRow};
 use crate::data::{Database, Error, Result};
 
 /// How much of the requisites' text course-db read into a tree.
@@ -55,7 +55,7 @@ pub struct CatalogRequisites {
     pub exclusions: Vec<String>,
     /// Each listing in `tree` and `exclusions`, once, in order, with the ID
     /// of the course it names, if any.
-    pub courses: Vec<(String, Option<String>)>,
+    pub courses: Vec<(String, Option<ListedCourse>)>,
     /// Where the catalog printed them.
     pub source: CatalogSource,
     /// The edition since which the tree has been the same, if there are
@@ -214,7 +214,10 @@ mod tests {
         expect_that!(requisites.exclusions, elements_are![eq("COMP SCI 367")]);
         expect_that!(
             requisites.courses,
-            contains((eq("COMP SCI/E C E 252"), some(eq(CS_252))))
+            contains((
+                eq("COMP SCI/E C E 252"),
+                some(field!(ListedCourse.id, eq(CS_252)))
+            ))
         );
         expect_that!(
             requisites.courses.last(),
