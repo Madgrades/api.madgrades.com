@@ -80,8 +80,8 @@ impl Titles {
     }
 }
 
-/// `title` as the comparison sees it: lower case, as SQLite's `LOWER`
-/// makes it, only ASCII letters, without [`TITLE_PUNCTUATION`].
+/// `title` as the comparison sees it: lower case in ASCII letters only, as
+/// SQLite's `LOWER` makes it, without [`TITLE_PUNCTUATION`].
 fn bare(title: &str) -> String {
     title
         .to_ascii_lowercase()

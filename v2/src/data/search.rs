@@ -53,6 +53,7 @@ pub use self::{
 };
 use self::{
     parts::{Part, matching, parts},
+    parts_page::counted_page,
     tiers::Match,
     vocabulary::Vocabulary,
 };
@@ -438,30 +439,25 @@ where
     let matches = Match::new(&request.query, &vocabulary);
     let described = by_rowid && db.vocabularies().described();
     let (parts, every) = parts(&request.query, &matches, described);
-    let exact_title = db.titles().await?.exact_title(
-        &request
-            .query
-            .corrected(&vocabulary)
-            .unwrap_or_else(|| request.query.words.join(" ")),
-    );
+    // Only a search ranked by relevance sorts by its exact title.
+    let exact_title = if request.list.is_ordered() {
+        None
+    } else {
+        db.titles().await?.exact_title(
+            &request
+                .query
+                .corrected(&vocabulary)
+                .unwrap_or_else(|| request.query.words.join(" ")),
+        )
+    };
     // A part's plan: its matches, filtered, sorted as asked or else by
     // relevance, which compares each match with the part's best.
     let part_plan = |part: Part| -> Result<Plan> {
         let mut plan = if request.list.is_ordered() {
             Plan::new(&request.list, order, filters, "", id)?
         } else {
-            let (fields, order_by) = match &part {
-                Part::Words {
-                    query, every_word, ..
-                } => relevance(
-                    &request.query,
-                    &matches,
-                    exact_title.as_deref(),
-                    query,
-                    *every_word,
-                ),
-                Part::Description => description::relevance(),
-            };
+            let (fields, order_by) =
+                relevance(&request.query, &matches, exact_title.as_deref(), &part);
             let fields: Vec<(&str, &str)> = fields.iter().map(|(n, s)| (*n, s.as_str())).collect();
             Plan::new(&request.list, &fields, filters, &order_by, id)?
         };
@@ -516,76 +512,19 @@ where
     })
 }
 
-/// Each of `plans`' counts, and `paging`'s page of their rows, the parts'
-/// in order.
-///
-/// The statements run at once, on their own connections, so a search waits
-/// on its slowest statement rather than their sum: every part's count, with
-/// the first part's rows, which start where the page does; then the rows of
-/// the later parts the page reaches, which the counts of the parts before
-/// them say where to start. Reading a part needs only the counts before it,
-/// so the last part's count, the broadest and slowest, runs alongside those
-/// reads rather than ahead of them.
-async fn counted_page<T>(
-    db: &Database,
-    select: &'static str,
-    plans: &[Plan],
-    paging: &Paging,
-) -> Result<(Vec<usize>, Vec<T>)>
-where
-    T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
-{
-    let (last, before_last) = plans
-        .split_last()
-        .map_or((&[][..], &[][..]), |(last, before)| {
-            (std::slice::from_ref(last), before)
-        });
-    // The page's rows and one more, to tell whether there's a next page.
-    let wanted = paging.limit + 1;
-    let first = plans
-        .first()
-        .map(|plan| plan.clone().with_page(paging.offset, wanted - 1));
-    let page = async {
-        // Boxed, as each joins four statements' futures, too large to nest.
-        let (counts, mut items) = tokio::try_join!(
-            Box::pin(counts(db, select, before_last)),
-            Box::pin(rows::<T>(db, select, first.as_slice())),
-        )?;
-        let (mut total, mut reads) = (counts.first().copied().unwrap_or(0), Vec::new());
-        let mut read = items.len();
-        for (i, plan) in plans.iter().enumerate().skip(1) {
-            let start = paging.offset.saturating_sub(total);
-            // The last part's count isn't known yet; its rows stop where it
-            // ends, and no part after it needs to know how many it gave.
-            let count = counts.get(i).copied().unwrap_or(usize::MAX);
-            if read < wanted && start < count {
-                // As many as the part has from `start`, up to what the page lacks.
-                let take = (wanted - read).min(count - start);
-                reads.push(plan.clone().with_page(start, take - 1));
-                read += take;
-            }
-            total = total.saturating_add(counts.get(i).copied().unwrap_or(0));
-        }
-        items.extend(Box::pin(rows::<T>(db, select, &reads)).await?);
-        Ok::<_, Error>((counts, items))
-    };
-    let ((mut counts, items), last_count) =
-        tokio::try_join!(Box::pin(page), Box::pin(counts(db, select, last)))?;
-    counts.extend(last_count);
-    Ok((counts, items))
-}
-
-/// The order of a course search's matches within a tier, best first, as an
+/// The order of a course search's matches within `part`, best first, as an
 /// `order_by` of the fields it returns, each a name and its SQL, for a query
-/// that joins the course as `course` and its grade totals as `grades`.
+/// that joins the course as `course` and its grade totals as `grades`; the
+/// description tier's are its own ([`description::relevance`]).
 ///
 /// First how well a course matches the words: `exact_title`, titled as the
 /// query, misspelled words as [`Query::corrected`] corrects them, when a
-/// course is ([`Titles::exact_title`]); then, in a tier that matches `every_word`,
+/// course is so titled ([`Titles::exact_title`]); then, in a tier that matches `every_word`,
 /// `close_match`, a BM25 score at least [`CLOSE_MATCH`] of the best of
-/// `part`'s, the tier's FTS5 query, unfiltered; or in a tier that matches
-/// some words, `words_matched`, matching more of them, a word before only
-/// numbers ([`words_matched`]).
+/// the part's FTS5 query's, unfiltered; or in a tier that matches
+/// some words, `words_matched`, matching more of them, as typed or with
+/// `typos` as the tier matches them, a word before only numbers
+/// ([`words_matched`]).
 ///
 /// Then `recent_graded`, taught in the last
 /// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS), the
@@ -598,14 +537,22 @@ fn relevance(
     query: &Query,
     matches: &Match,
     exact_title: Option<&str>,
-    part: &str,
-    every_word: bool,
+    part: &Part,
 ) -> (Vec<(&'static str, String)>, String) {
+    let Part::Words {
+        query: part,
+        every_word,
+        typos,
+        ..
+    } = part
+    else {
+        return description::relevance();
+    };
     let table = COURSES.table;
     let bm25 = COURSES.bm25();
     // FTS5 queries are the query's letters and numbers in FTS5's quotes;
     // single quotes are doubled anyway.
-    let (name, sql) = if every_word {
+    let (name, sql) = if *every_word {
         let part = part.replace('\'', "''");
         let best = format!(
             "SELECT {bm25} AS score FROM {table} WHERE {table} MATCH '{part}' \
@@ -616,7 +563,7 @@ fn relevance(
             format!("({bm25} <= {CLOSE_MATCH} * ({best}))"),
         )
     } else {
-        ("words_matched", words_matched(query, matches))
+        ("words_matched", words_matched(query, matches, *typos))
     };
     let mut fields = vec![
         (name, sql),
@@ -631,17 +578,17 @@ fn relevance(
     (fields, order)
 }
 
-/// SQL for how many of `query`'s words a course matches, with typos as
-/// `matches` has them, times 2, plus 1 if one of them isn't a number: among
+/// SQL for how many of `query`'s words a course matches, as typed or with
+/// `typos` as [`Match::each_word`] has them, times 2, plus 1 if one of them isn't a number: among
 /// rows with as many words, one with a word first, so "econ 101" ranks ECON
 /// 301, which has the subject, above BIOLOGY 101, which has only the number.
 /// Each word's match is a lookup in its own FTS5 query, read once in a
 /// subquery: written out twice, for the count and for the letters, SQLite
 /// ran each lookup twice, a fifth of a broad search's time.
-fn words_matched(query: &Query, matches: &Match) -> String {
+fn words_matched(query: &Query, matches: &Match, typos: bool) -> String {
     let table = COURSES.table;
     let (mut letters, mut numbers) = (Vec::new(), Vec::new());
-    for (word, typed) in matches.each_word().iter().zip(&query.words) {
+    for (word, typed) in matches.each_word(typos).iter().zip(&query.words) {
         // FTS5 queries are the query's letters and numbers in FTS5's
         // quotes; single quotes are doubled anyway.
         let word = word.replace('\'', "''");
@@ -887,55 +834,6 @@ async fn run(pool: &SqlitePool, index: &Index, query: &str, limit: usize) -> Res
     Ok(ids)
 }
 
-/// How many rows each of `plans` matches, counted at once. A search has at
-/// most four parts (`tiers::Match`), so a statement for each runs at once.
-async fn counts(db: &Database, select: &'static str, plans: &[Plan]) -> Result<Vec<usize>> {
-    async fn count(db: &Database, select: &'static str, plan: Option<&Plan>) -> Result<usize> {
-        match plan {
-            Some(plan) => Ok(usize::try_from(plan.count(db, select).await?).unwrap_or(usize::MAX)),
-            None => Ok(0),
-        }
-    }
-    let mut counts = Vec::with_capacity(plans.len());
-    for chunk in plans.chunks(4) {
-        let (a, b, c, d) = tokio::try_join!(
-            count(db, select, chunk.first()),
-            count(db, select, chunk.get(1)),
-            count(db, select, chunk.get(2)),
-            count(db, select, chunk.get(3)),
-        )?;
-        counts.extend([a, b, c, d].into_iter().take(chunk.len()));
-    }
-    Ok(counts)
-}
-
-/// Each of `plans`' rows, read at once, in order, as [`counts`] counts them.
-async fn rows<T>(db: &Database, select: &'static str, plans: &[Plan]) -> Result<Vec<T>>
-where
-    T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
-{
-    async fn read<T>(db: &Database, select: &'static str, plan: Option<&Plan>) -> Result<Vec<T>>
-    where
-        T: for<'r> FromRow<'r, SqliteRow> + Send + Unpin,
-    {
-        match plan {
-            Some(plan) => plan.rows(db, select).await,
-            None => Ok(Vec::new()),
-        }
-    }
-    let mut rows = Vec::new();
-    for chunk in plans.chunks(4) {
-        let (a, b, c, d) = tokio::try_join!(
-            read(db, select, chunk.first()),
-            read(db, select, chunk.get(1)),
-            read(db, select, chunk.get(2)),
-            read(db, select, chunk.get(3)),
-        )?;
-        rows.extend([a, b, c, d].into_iter().flatten());
-    }
-    Ok(rows)
-}
-
 fn join(parts: impl Iterator<Item = String>, separator: &str) -> String {
     parts.collect::<Vec<_>>().join(separator)
 }
@@ -1000,6 +898,7 @@ fn class(c: char) -> Option<Class> {
 
 pub(crate) mod description;
 mod parts;
+mod parts_page;
 #[cfg(test)]
 mod ranking_suite;
 #[cfg(test)]

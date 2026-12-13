@@ -43,3 +43,31 @@ fn needs_the_title_to_start_with_the_first_word_as_like_does() {
 fn folds_only_ascii_letters_as_sqlite_does() {
     assert_eq!(titles().exact_title("écrire"), None);
 }
+
+#[test]
+fn finds_every_course_with_the_title() {
+    let titles = Titles::new([
+        ("a".to_owned(), "Independent Study".to_owned()),
+        ("b".to_owned(), "Independent study".to_owned()),
+        ("c".to_owned(), "Independent Studies".to_owned()),
+    ]);
+    assert_eq!(
+        titles.exact_title("independent study"),
+        Some("(course.course_id IN ('a', 'b'))".to_owned())
+    );
+}
+
+#[test]
+fn matches_letters_beyond_ascii_as_typed() {
+    let titles = Titles::new([("fr".to_owned(), "écrire".to_owned())]);
+    assert_eq!(
+        titles.exact_title("écrire"),
+        Some("(course.course_id IN ('fr'))".to_owned())
+    );
+}
+
+#[test]
+fn needs_a_title_at_least_as_long_as_the_first_word() {
+    assert!(!starts_with("Art", "artist"));
+    assert!(starts_with("ART history", "art"));
+}
