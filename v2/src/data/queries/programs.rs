@@ -274,6 +274,20 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Program>>
     })
 }
 
+/// Every program, by key, without its requirements.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails or a row isn't a valid program.
+pub async fn all(db: &Database) -> Result<Vec<Program>> {
+    sqlx::query_file_as!(Row, "src/data/queries/programs/all.sql")
+        .fetch_all(db.pool())
+        .await?
+        .into_iter()
+        .map(Program::try_from)
+        .collect()
+}
+
 /// Gets the program with `key` and its requirement groups, in order.
 ///
 /// # Errors
