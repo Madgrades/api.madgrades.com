@@ -27,6 +27,19 @@ a new entry, not an edit.
 
 ## Engineering
 
+- **Each deployment pins its course-db release** (2026-12-13). v2 used to
+  swap in whatever course-db marked latest, so every release reached the
+  beta and production at once with structural checks only.
+  `MADGRADES_COURSE_DB_RELEASE` names the release instead, set per
+  environment in Madgrades/dockerfiles next to the image pins, so data goes
+  to the beta first and rolling back is reverting a pin. It is an
+  environment variable rather than a field of the textproto file, because
+  the file is per kind of deployment (`public`, `internal`) and the pin is
+  per environment. A pinned server serves that release or nothing: falling
+  back to another release on disk could serve the very release a rollback
+  pinned away from, and the rolling deploy keeps the old container serving
+  until the new one is healthy.
+
 - **Configuration from environment variables, for now** (2026-12-07). The
   owner's rule is textproto for configuration; v2 reads a handful of
   variables today; moving to a textproto file is #126.

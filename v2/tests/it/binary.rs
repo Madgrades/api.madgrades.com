@@ -47,7 +47,7 @@ fn connect(server: &mut Child, addr: SocketAddr) -> TcpStream {
 }
 
 /// The binary, configured with a file in `dir` with `textproto`, without the
-/// secrets' variables.
+/// secrets' variables or a pinned release.
 fn binary(dir: &TempDir, textproto: &str) -> Command {
     let config = dir.path().join("config.textproto");
     fs::write(&config, textproto).unwrap();
@@ -55,8 +55,26 @@ fn binary(dir: &TempDir, textproto: &str) -> Command {
     command
         .env("MADGRADES_CONFIG", config)
         .env_remove("MADGRADES_GITHUB_CLIENT_SECRET")
-        .env_remove("MADGRADES_COOKIE_KEY");
+        .env_remove("MADGRADES_COOKIE_KEY")
+        .env_remove("MADGRADES_COURSE_DB_RELEASE");
     command
+}
+
+/// `GetVersion`'s answer from the server at `addr` once it has a release
+/// open.
+fn version_response(server: &mut Child, addr: SocketAddr) -> String {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let mut stream = connect(server, addr);
+        stream.write_all(GET_VERSION).unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).unwrap();
+        let response = String::from_utf8_lossy(&response).into_owned();
+        if !response.contains("grpc-status: 14") || Instant::now() > deadline {
+            return response;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -76,18 +94,7 @@ fn serves_until_sigterm() {
     let mut server = binary(&dir, &config).stderr(Stdio::null()).spawn().unwrap();
 
     // It serves the release in its data directory once it's open.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let response = loop {
-        let mut stream = connect(&mut server, addr);
-        stream.write_all(GET_VERSION).unwrap();
-        let mut response = Vec::new();
-        stream.read_to_end(&mut response).unwrap();
-        let response = String::from_utf8_lossy(&response).into_owned();
-        if !response.contains("grpc-status: 14") || Instant::now() > deadline {
-            break response;
-        }
-        thread::sleep(Duration::from_millis(20));
-    };
+    let response = version_response(&mut server, addr);
     assert!(response.contains(version), "{response}");
 
     let killed = Command::new("kill")
@@ -96,6 +103,41 @@ fn serves_until_sigterm() {
         .unwrap();
     assert!(killed.success());
     assert!(server.wait().unwrap().success());
+}
+
+#[test]
+fn serves_the_pinned_release_rather_than_the_newest() {
+    let addr = unused_addr();
+    let dir = TempDir::new().unwrap();
+    let pinned = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(crate::support::write_release(dir.path()));
+    let releases = dir.path().join("course-db");
+    // A newer release on disk, which the server would serve without the pin.
+    thread::sleep(Duration::from_millis(20));
+    fs::copy(
+        releases.join(format!("{pinned}.sqlite")),
+        releases.join("db-newer.sqlite"),
+    )
+    .unwrap();
+    let config = format!(
+        "listen_address: \"{addr}\"\n\
+         api_db_path: {:?}\n\
+         course_data {{ dir: {:?} no_updates {{}} }}\n",
+        dir.path().join("api.sqlite"),
+        dir.path(),
+    );
+    let mut server = binary(&dir, &config)
+        .env("MADGRADES_COURSE_DB_RELEASE", pinned)
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let response = version_response(&mut server, addr);
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert!(response.contains(pinned), "{response}");
+    assert!(!response.contains("db-newer"), "{response}");
 }
 
 #[test]

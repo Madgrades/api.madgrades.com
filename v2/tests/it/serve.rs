@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use madgrades_api::{
     AppState, Config,
-    config::{Backups, Updates},
+    config::{Backups, ReleasePin, Updates},
 };
 use tempfile::TempDir;
 use tokio::{
@@ -35,6 +35,7 @@ async fn serves_until_shutdown() {
             data_dir: dir.path().to_owned(),
             interval: None,
             github_token: None,
+            pin: ReleasePin::Latest,
         },
         api_db: dir.path().join("api.sqlite"),
         backups: Some(Backups {

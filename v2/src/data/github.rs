@@ -34,12 +34,36 @@ pub enum Error {
     /// Writing the download failed.
     #[error("writing the download failed: {0}")]
     Io(#[from] std::io::Error),
-    /// The latest release has no database.
+    /// The release has no database.
     #[error("release {0} has no {ASSET}")]
     NoAsset(String),
     /// The download is larger than [`MAX_DOWNLOAD_BYTES`].
     #[error("{ASSET} is larger than {MAX_DOWNLOAD_BYTES} bytes")]
     TooLarge,
+}
+
+/// A release's tag that is safe as a file name and in a URL's path: letters,
+/// digits, `-`, `_` and `.`, not starting with `.`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseTag(String);
+
+impl ReleaseTag {
+    /// `tag` as a release tag, or `None` if it isn't safe as one.
+    #[must_use]
+    pub fn parse(tag: &str) -> Option<Self> {
+        let valid = !tag.is_empty()
+            && !tag.starts_with('.')
+            && tag
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        valid.then(|| Self(tag.to_owned()))
+    }
+
+    /// The tag.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 /// A release of course-db's database.
@@ -109,9 +133,30 @@ impl GitHubReleases {
     ///
     /// Returns an error if the request fails or the release has no database.
     pub async fn latest(&self) -> Result<Release, Error> {
-        let url = format!("{}/repos/{REPOSITORY}/releases/latest", self.api);
+        self.release(&format!("{}/repos/{REPOSITORY}/releases/latest", self.api))
+            .await
+    }
+
+    /// The release tagged `tag`, whether or not it's the latest, as a
+    /// pre-release never is.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the request fails, there's no such release, or it
+    /// has no database.
+    pub async fn tagged(&self, tag: &ReleaseTag) -> Result<Release, Error> {
+        self.release(&format!(
+            "{}/repos/{REPOSITORY}/releases/tags/{}",
+            self.api,
+            tag.as_str()
+        ))
+        .await
+    }
+
+    /// The release at the API URL `url`.
+    async fn release(&self, url: &str) -> Result<Release, Error> {
         let release: ReleaseJson = self
-            .get(&url, "application/vnd.github+json")
+            .get(url, "application/vnd.github+json")
             .timeout(Duration::from_secs(60))
             .send()
             .await?
@@ -172,14 +217,15 @@ impl GitHubReleases {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::{
+        collections::HashMap,
         net::SocketAddr,
         sync::{Arc, Mutex},
     };
 
     use axum::{
         Json, Router,
-        extract::State,
-        http::{HeaderMap, StatusCode},
+        extract::{Path, State},
+        http::{HeaderMap, StatusCode, Uri},
         response::{IntoResponse, Redirect, Response},
         routing::get,
     };
@@ -187,7 +233,8 @@ pub(crate) mod tests {
 
     use super::*;
 
-    /// A fake GitHub API serving one release, which tests change.
+    /// A fake GitHub API serving releases, one of them the latest, which
+    /// tests change.
     #[derive(Clone, Default)]
     pub(crate) struct FakeGitHub {
         state: Arc<Mutex<FakeState>>,
@@ -195,10 +242,14 @@ pub(crate) mod tests {
 
     #[derive(Default)]
     struct FakeState {
-        tag: String,
-        asset: Option<Vec<u8>>,
+        /// The latest release's tag.
+        latest: String,
+        /// Every release's gzipped database, or none, by tag.
+        assets: HashMap<String, Option<Vec<u8>>>,
         status: Option<StatusCode>,
         authorization: Vec<Option<String>>,
+        /// The API paths requested, in order.
+        paths: Vec<String>,
     }
 
     impl FakeGitHub {
@@ -209,8 +260,17 @@ pub(crate) mod tests {
                     "/repos/Madgrades/madgrades-course-db/releases/latest",
                     get(latest),
                 )
-                .route("/asset", get(|| async { Redirect::temporary("/file") }))
-                .route("/file", get(file))
+                .route(
+                    "/repos/Madgrades/madgrades-course-db/releases/tags/{tag}",
+                    get(tagged),
+                )
+                .route(
+                    "/asset/{tag}",
+                    get(|Path(tag): Path<String>| async move {
+                        Redirect::temporary(&format!("/file/{tag}"))
+                    }),
+                )
+                .route("/file/{tag}", get(file))
                 .with_state(self.clone());
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let addr: SocketAddr = listener.local_addr().unwrap();
@@ -222,8 +282,23 @@ pub(crate) mod tests {
         /// database, or none.
         pub(crate) fn release(&self, tag: &str, asset: Option<Vec<u8>>) {
             let mut state = self.state.lock().unwrap();
-            state.tag = tag.to_owned();
-            state.asset = asset;
+            state.latest = tag.to_owned();
+            state.assets.insert(tag.to_owned(), asset);
+        }
+
+        /// Adds the pre-release `tag`, with `asset` as its gzipped database,
+        /// which never becomes the latest.
+        pub(crate) fn prerelease(&self, tag: &str, asset: Option<Vec<u8>>) {
+            self.state
+                .lock()
+                .unwrap()
+                .assets
+                .insert(tag.to_owned(), asset);
+        }
+
+        /// The API paths requested so far, in order.
+        pub(crate) fn paths(&self) -> Vec<String> {
+            self.state.lock().unwrap().paths.clone()
         }
 
         /// Fails every request with `status`.
@@ -241,8 +316,24 @@ pub(crate) mod tests {
         }
     }
 
-    async fn latest(State(fake): State<FakeGitHub>, headers: HeaderMap) -> Response {
+    async fn latest(State(fake): State<FakeGitHub>, uri: Uri, headers: HeaderMap) -> Response {
+        let tag = fake.state.lock().unwrap().latest.clone();
+        answer(&fake, &uri, &headers, &tag)
+    }
+
+    async fn tagged(
+        State(fake): State<FakeGitHub>,
+        Path(tag): Path<String>,
+        uri: Uri,
+        headers: HeaderMap,
+    ) -> Response {
+        answer(&fake, &uri, &headers, &tag)
+    }
+
+    /// The release `tag` as GitHub's API answers it, or 404 if there's none.
+    fn answer(fake: &FakeGitHub, uri: &Uri, headers: &HeaderMap, tag: &str) -> Response {
         let mut state = fake.state.lock().unwrap();
+        state.paths.push(uri.path().to_owned());
         state.authorization.push(
             headers
                 .get(header::AUTHORIZATION)
@@ -251,18 +342,31 @@ pub(crate) mod tests {
         if let Some(status) = state.status {
             return status.into_response();
         }
+        let Some(asset) = state.assets.get(tag) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
         let host = headers[header::HOST].to_str().unwrap();
         let mut assets = vec![json!({"name": "other.txt", "url": format!("http://{host}/other")})];
-        if state.asset.is_some() {
-            assets.push(json!({"name": ASSET, "url": format!("http://{host}/asset")}));
+        if asset.is_some() {
+            assets.push(json!({"name": ASSET, "url": format!("http://{host}/asset/{tag}")}));
         }
-        Json(json!({"tag_name": state.tag, "assets": assets})).into_response()
+        Json(json!({"tag_name": tag, "assets": assets})).into_response()
     }
 
-    async fn file(State(fake): State<FakeGitHub>, headers: HeaderMap) -> Response {
+    async fn file(
+        State(fake): State<FakeGitHub>,
+        Path(tag): Path<String>,
+        headers: HeaderMap,
+    ) -> Response {
         assert_eq!(headers[header::ACCEPT], "application/octet-stream");
         let state = fake.state.lock().unwrap();
-        state.asset.clone().unwrap_or_default().into_response()
+        state
+            .assets
+            .get(&tag)
+            .cloned()
+            .flatten()
+            .unwrap_or_default()
+            .into_response()
     }
 
     #[tokio::test]
@@ -306,5 +410,47 @@ pub(crate) mod tests {
         let error = releases.latest().await.unwrap_err();
         assert!(matches!(error, Error::Http(_)), "{error}");
         assert!(error.to_string().contains("403"), "{error}");
+    }
+
+    fn tag(tag: &str) -> ReleaseTag {
+        ReleaseTag::parse(tag).unwrap()
+    }
+
+    #[test]
+    fn takes_only_tags_safe_as_file_names() {
+        assert_eq!(
+            tag("db-2026-12-13-6da653d").as_str(),
+            "db-2026-12-13-6da653d"
+        );
+        for bad in ["", ".db", "../db", "db/1", "db 1", "db?x"] {
+            assert_eq!(ReleaseTag::parse(bad), None, "{bad}");
+        }
+    }
+
+    #[tokio::test]
+    async fn gets_a_release_by_its_tag() {
+        let fake = FakeGitHub::default();
+        fake.release("db-2", Some(b"latest".to_vec()));
+        fake.prerelease("db-3", Some(b"pinned".to_vec()));
+        let releases = GitHubReleases::new(fake.serve().await, None).unwrap();
+
+        let release = releases.tagged(&tag("db-3")).await.unwrap();
+        assert_eq!(release.tag, "db-3");
+        let mut out = Vec::new();
+        releases.download(&release, &mut out).await.unwrap();
+        assert_eq!(out, b"pinned");
+        assert_eq!(
+            fake.paths(),
+            ["/repos/Madgrades/madgrades-course-db/releases/tags/db-3"]
+        );
+    }
+
+    #[tokio::test]
+    async fn reports_a_missing_tag() {
+        let fake = FakeGitHub::default();
+        fake.release("db-2", Some(Vec::new()));
+        let releases = GitHubReleases::new(fake.serve().await, None).unwrap();
+        let error = releases.tagged(&tag("db-9")).await.unwrap_err();
+        assert!(error.to_string().contains("404"), "{error}");
     }
 }

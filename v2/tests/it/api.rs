@@ -5,7 +5,7 @@ use std::{net::SocketAddr, time::Duration};
 
 use madgrades_api::{
     AppState, Config,
-    config::Updates,
+    config::{ReleasePin, Updates},
     proto::madgrades::v2::{
         GetCourseRequest, GetVersionRequest, Version, course_service_client::CourseServiceClient,
         version_service_client::VersionServiceClient,
@@ -62,6 +62,7 @@ impl Server {
                 data_dir: data_dir.path().to_owned(),
                 interval: None,
                 github_token: None,
+                pin: ReleasePin::Latest,
             },
             api_db: ":memory:".into(),
             ..Config::default()
