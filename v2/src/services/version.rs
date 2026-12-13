@@ -103,6 +103,16 @@ mod tests {
             version.build_revision,
             eq(option_env!("MADGRADES_BUILD_REVISION").unwrap_or_default())
         );
+        // A full commit SHA, so a tag or short SHA from the workflow fails.
+        let revision = version.build_revision;
+        expect_that!(
+            revision.is_empty()
+                || (revision.len() == 40
+                    && revision
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))),
+            eq(true)
+        );
     }
 
     #[gtest]

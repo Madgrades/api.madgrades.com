@@ -78,6 +78,7 @@ course data, owned by course-db and replaced by new releases, and
 | Resource name | none | `services::names` (`CourseName`, `CourseOfferingName`, `CourseParent`, ...) | the requests' `name`, `parent` and `names` strings |
 | List and search request | none | `data::queries::ListRequest`, `data::search::SearchRequest` | `page_size`, `page_token`, `skip`, `order_by`, `filter`, `query` |
 | Course data's version | `course-db/<tag>.sqlite` | `data::Database::version` | `Version.data_version` |
+| Build revision | none | `services::version::BUILD_REVISION`, `MADGRADES_BUILD_REVISION` at compile time | `Version.build_revision` |
 
 ## Shared mechanisms
 

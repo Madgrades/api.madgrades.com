@@ -129,6 +129,9 @@ async fn gets_the_version_over_grpc() {
         Version {
             name: "version".to_owned(),
             data_version: VERSION.to_owned(),
+            build_revision: option_env!("MADGRADES_BUILD_REVISION")
+                .unwrap_or_default()
+                .to_owned(),
         }
     );
 
@@ -273,6 +276,9 @@ async fn gets_the_version_over_grpc_web() {
         Version {
             name: "version".to_owned(),
             data_version: VERSION.to_owned(),
+            build_revision: option_env!("MADGRADES_BUILD_REVISION")
+                .unwrap_or_default()
+                .to_owned(),
         }
     );
     assert!(trailers.contains("grpc-status:0"), "{trailers}");
