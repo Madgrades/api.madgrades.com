@@ -208,10 +208,12 @@ jobs:
   docker:
     name: Docker image
     runs-on: ubuntu-latest
-    # Main publishes the image the Compose stack pins by digest.
+    # Main publishes the image that chicago deploys via SSH.
     permissions:
       contents: read
       packages: write
+    outputs:
+      pushed: ${{ steps.latest.outputs.pushed }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -243,6 +245,7 @@ jobs:
       # after a newer one. `latest` moves only while this commit is still
       # main's tip, so it never goes back.
       - name: Point latest at this image while it is main's tip
+        id: latest
         if: steps.changes.outputs.v2 == 'true' && github.event_name == 'push'
         env:
           SHA: ${{ github.sha }}
@@ -250,6 +253,7 @@ jobs:
           tip=$(git ls-remote origin refs/heads/main | cut -f1)
           if [ "$tip" = "$SHA" ]; then
             docker buildx imagetools create -t ghcr.io/madgrades/api-v2:latest "ghcr.io/madgrades/api-v2:sha-$SHA"
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
           else
             echo "main moved on to $tip; leaving latest to its run"
           fi
@@ -315,3 +319,31 @@ jobs:
             site/v2/playwright-report/
             site/v2/test-results/
           retention-days: 14
+
+  deploy:
+    name: Deploy to chicago
+    needs: [rust, budget, proto, docker]
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      needs.docker.outputs.pushed == 'true' &&
+      !contains(needs.*.result, 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: deploy-api-chicago
+      cancel-in-progress: false
+    steps:
+      - name: Deploy api container on chicago
+        env:
+          SSH_KEY: ${{ secrets.CHICAGO_SSH_KEY }}
+          HOST_KEY: ${{ secrets.CHICAGO_SSH_KNOWN_HOSTS }}
+          HOST: ${{ vars.CHICAGO_HOST || '108.61.202.55' }}
+          USER: ${{ vars.CHICAGO_USER || 'madgrades' }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          ssh "$USER@$HOST" "~/madgrades/deploy.sh api"
