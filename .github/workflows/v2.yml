@@ -319,31 +319,3 @@ jobs:
             site/v2/playwright-report/
             site/v2/test-results/
           retention-days: 14
-
-  deploy:
-    name: Deploy to chicago
-    needs: [rust, budget, proto, docker]
-    if: >-
-      !cancelled() && github.event_name == 'push' &&
-      needs.docker.outputs.pushed == 'true' &&
-      !contains(needs.*.result, 'failure')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    concurrency:
-      group: deploy-api-chicago
-      cancel-in-progress: false
-    steps:
-      - name: Deploy api container on chicago
-        env:
-          SSH_KEY: ${{ secrets.CHICAGO_SSH_KEY }}
-          HOST_KEY: ${{ secrets.CHICAGO_SSH_KNOWN_HOSTS }}
-          HOST: ${{ vars.CHICAGO_HOST || '108.61.202.55' }}
-          USER: ${{ vars.CHICAGO_USER || 'madgrades' }}
-        run: |
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
-          chmod 644 ~/.ssh/known_hosts
-          ssh "$USER@$HOST" "~/madgrades/deploy.sh api"
