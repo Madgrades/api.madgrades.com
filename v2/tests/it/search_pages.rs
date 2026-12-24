@@ -86,6 +86,7 @@ async fn suggest_and_unified_search_work_over_grpc_and_connect() {
     let mut token_req = Request::new(SuggestRequest {
         query: "comp sci".to_owned(),
         limit: 5,
+        ..SuggestRequest::default()
     });
     token_req.metadata_mut().insert(
         "authorization",
@@ -100,6 +101,7 @@ async fn suggest_and_unified_search_work_over_grpc_and_connect() {
             SuggestRequest {
                 query: "comp sci".to_owned(),
                 limit: 3,
+                ..SuggestRequest::default()
             },
             key.as_str(),
         ))

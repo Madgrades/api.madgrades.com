@@ -692,6 +692,20 @@ fn limits_queries() {
 }
 
 #[gtest]
+fn keeps_a_search_box_s_first_ten_words() {
+    let ten = "one two three four five six seven eight nine ten";
+    expect_that!(
+        Query::parse_start(&format!("{ten} two eleven one")).unwrap(),
+        eq(&Query::parse(ten).unwrap())
+    );
+    expect_that!(
+        Query::parse_start("calc 2").unwrap(),
+        eq(&Query::parse("calc 2").unwrap())
+    );
+    expect_that!(Query::parse_start(" "), err(anything()));
+}
+
+#[gtest]
 fn merges_repeated_words() {
     let repeated = Query::parse("Calc calc CALC 2 calc2").unwrap();
     expect_that!(

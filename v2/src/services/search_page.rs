@@ -34,6 +34,7 @@ use crate::{
                 OfferingPattern as DataOfferingPattern, TaughtSort, WhenOffered,
             },
             instructors::{self, SearchInstructor},
+            programs::Kind,
             subjects,
             terms::Term as DataTerm,
         },
@@ -43,7 +44,7 @@ use crate::{
         CourseDesignation, MatchedInstructor, OfferingPattern, SearchPageCourse,
         SearchPageInstructor, SearchPagePrograms, SearchPageSort, ShowSearchPageRequest,
         ShowSearchPageResponse, Subject, SuggestRequest, SuggestResponse,
-        search_page_service_server,
+        program::Kind as WireKind, search_page_service_server,
     },
 };
 
@@ -54,13 +55,16 @@ const COURSES_PER_PAGE: usize = 25;
 const DEFAULT_SUGGEST_COURSES: usize = 5;
 const MAX_SUGGEST_COURSES: usize = 10;
 
-/// How many subjects and instructors `Suggest` returns.
+/// How many subjects and instructors `Suggest` returns, and programs of any
+/// kind.
 const SUGGEST_ENTITY_LIMIT: usize = 3;
 
 /// How many matching instructors `ShowSearchPage` returns.
 const MATCHING_INSTRUCTORS_LIMIT: usize = 5;
 
-/// How many matching programs `ShowSearchPage` returns.
+/// How many matching programs `ShowSearchPage` returns, and `Suggest` when
+/// asked for some kinds: the site then moves majors that take no new students
+/// after the others, so the 3 it shows need spares.
 const MATCHING_PROGRAMS_LIMIT: usize = 5;
 
 /// The most courses a subject and course number query names. One is usual;
@@ -91,6 +95,8 @@ struct Page {
     designations: Vec<String>,
     /// Whether to return every designation.
     list_designations: bool,
+    /// The kinds of programs to match, or empty for any.
+    program_kinds: Vec<Kind>,
 }
 
 impl Page {
@@ -141,6 +147,7 @@ impl Page {
             },
             designations: request.designations.clone(),
             list_designations: request.list_designations,
+            program_kinds: program_kinds(&request.program_kinds)?,
         })
     }
 
@@ -164,17 +171,35 @@ impl Page {
     }
 }
 
+/// A request's `program_kinds`.
+fn program_kinds(kinds: &[i32]) -> Result<Vec<Kind>, Status> {
+    kinds
+        .iter()
+        .map(|&kind| match WireKind::try_from(kind) {
+            Ok(WireKind::Major) => Ok(Kind::Major),
+            Ok(WireKind::Option) => Ok(Kind::Option),
+            Ok(WireKind::Certificate) => Ok(Kind::Certificate),
+            Ok(WireKind::Minor) => Ok(Kind::Minor),
+            Ok(WireKind::Unspecified) | Err(_) => Err(Status::invalid_argument(
+                "program_kinds has one that isn't a kind of program.",
+            )),
+        })
+        .collect()
+}
+
 /// A parsed `Suggest` request.
 struct Suggest {
     query: search::Query,
     /// The query as typed, for the designations it names.
     text: String,
     limit: usize,
+    /// The kinds of programs to match, or empty for any.
+    program_kinds: Vec<Kind>,
 }
 
 impl Suggest {
     fn parse(request: &SuggestRequest) -> Result<Self, Status> {
-        let query = search::Query::parse(&request.query)?;
+        let query = search::Query::parse_start(&request.query)?;
         let limit = match request.limit {
             0 => DEFAULT_SUGGEST_COURSES,
             n if n > 0 => usize::try_from(n)
@@ -186,6 +211,7 @@ impl Suggest {
             query,
             text: request.query.clone(),
             limit,
+            program_kinds: program_kinds(&request.program_kinds)?,
         })
     }
 }
@@ -231,18 +257,24 @@ async fn suggest(db: &Database, req: &Suggest) -> Result<SuggestResponse, Status
         async { Ok::<_, Status>(db.designations().await?) },
         async { Ok::<_, Status>(db.programs().await?) },
     )?;
+    let named = designations.suggest(&req.text);
+    // Any kind keeps 3, since a site that names none shows all it gets.
+    let programs_limit = if req.program_kinds.is_empty() {
+        SUGGEST_ENTITY_LIMIT
+    } else {
+        MATCHING_PROGRAMS_LIMIT
+    };
     Ok(SuggestResponse {
-        programs: Some(wire_programs(
-            programs.search(&req.query, SUGGEST_ENTITY_LIMIT),
-        )?),
+        designations_lead: named.lead,
+        designations: wire_designations(&named)?,
+        programs: Some(wire_programs(programs.search(
+            &req.query,
+            &req.program_kinds,
+            programs_limit,
+        ))?),
         courses,
         subjects,
         instructors,
-        designations: designations
-            .suggest(&req.text, SUGGEST_ENTITY_LIMIT)
-            .into_iter()
-            .map(wire_designation)
-            .collect::<Result<_, _>>()?,
     })
 }
 
@@ -368,7 +400,13 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
     }
     // On the first page, as the exact matches are.
     if let Some(words) = page.words.as_ref().filter(|_| page.offset == 0) {
-        let found = db.programs().await?.search(words, MATCHING_PROGRAMS_LIMIT);
+        let named = release.suggest(&page.query);
+        response.matching_designations_lead = named.lead;
+        response.matching_designations = wire_designations(&named)?;
+        let found =
+            db.programs()
+                .await?
+                .search(words, &page.program_kinds, MATCHING_PROGRAMS_LIMIT);
         response.matching_programs = Some(wire_programs(found)?);
     }
     response.designations = designations
@@ -739,6 +777,8 @@ async fn build_response(
             .collect::<Result<_, _>>()?,
         designations: Vec::new(),
         all_designations: Vec::new(),
+        matching_designations: Vec::new(),
+        matching_designations_lead: false,
         matching_programs: None,
     })
 }
@@ -769,6 +809,14 @@ fn wire_designation(designation: &search::Designation) -> Result<CourseDesignati
             i64::try_from(designation.course_count()).unwrap_or(i64::MAX),
         )?,
     })
+}
+
+fn wire_designations(named: &search::Suggested<'_>) -> Result<Vec<CourseDesignation>, Status> {
+    named
+        .designations
+        .iter()
+        .map(|designation| wire_designation(designation))
+        .collect()
 }
 
 fn wire_programs(found: search::FoundPrograms<'_>) -> Result<SearchPagePrograms, Status> {
