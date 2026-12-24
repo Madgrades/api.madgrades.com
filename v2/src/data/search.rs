@@ -46,7 +46,7 @@ use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteR
 use tokio::task::spawn_blocking;
 
 pub use self::{
-    designations::{DesignatedCourses, Designation, Designations, courses_with_all, slug},
+    designations::{DesignatedCourses, Designation, Designations, courses_matching, slug},
     exact::{ExactMatch, exact_match},
     programs::{Found as FoundPrograms, Programs},
     titles::Titles,

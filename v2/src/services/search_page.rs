@@ -89,6 +89,8 @@ struct Page {
     /// The Guide course designations' slugs, which the release's
     /// designations resolve.
     designations: Vec<String>,
+    /// Whether to return every designation.
+    list_designations: bool,
 }
 
 impl Page {
@@ -138,6 +140,7 @@ impl Page {
                 ..WhenOffered::default()
             },
             designations: request.designations.clone(),
+            list_designations: request.list_designations,
         })
     }
 
@@ -341,10 +344,11 @@ async fn read_search_instructors(
 }
 
 async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Status> {
-    let designations = db.designations().await?.named(&page.designations)?;
+    let release = db.designations().await?;
+    let designations = release.named(&page.designations)?;
     let page = &Page {
         when: WhenOffered {
-            designated: search::courses_with_all(&designations),
+            designated: search::courses_matching(&designations),
             ..page.when.clone()
         },
         ..page.clone()
@@ -371,6 +375,13 @@ async fn show(db: &Database, page: &Page) -> Result<ShowSearchPageResponse, Stat
         .into_iter()
         .map(wire_designation)
         .collect::<Result<_, _>>()?;
+    if page.list_designations {
+        response.all_designations = release
+            .all()
+            .iter()
+            .map(wire_designation)
+            .collect::<Result<_, _>>()?;
+    }
     Ok(response)
 }
 
@@ -727,6 +738,7 @@ async fn build_response(
             .map(|c| exact_card(c, &abbreviations, &summaries))
             .collect::<Result<_, _>>()?,
         designations: Vec::new(),
+        all_designations: Vec::new(),
         matching_programs: None,
     })
 }
