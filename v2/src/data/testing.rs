@@ -68,7 +68,15 @@ impl Deref for TestDatabase {
 
 /// The fixture's database, opened.
 pub(crate) async fn database() -> TestDatabase {
-    let fixture = Fixture::new().await;
+    opened(Fixture::new().await).await
+}
+
+/// The fixture's database after `sql` changed it, opened.
+pub(crate) async fn database_with_sql(sql: &str) -> TestDatabase {
+    opened(Fixture::with_sql(sql).await).await
+}
+
+async fn opened(fixture: Fixture) -> TestDatabase {
     TestDatabase {
         db: Arc::new(fixture.database().await),
         _fixture: fixture,
@@ -98,21 +106,33 @@ impl Fixture {
         }
     }
 
+    /// The fixture after `sql` changed it.
+    pub(crate) async fn with_sql(sql: &str) -> Self {
+        let fixture = Self::new().await;
+        let mut connection = fixture.connect().await;
+        sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
+            .execute(&mut connection)
+            .await
+            .unwrap();
+        connection.close().await.unwrap();
+        fixture
+    }
+
+    async fn connect(&self) -> SqliteConnection {
+        SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&self.path))
+            .await
+            .unwrap()
+    }
+
     /// The fixture with [`LEAKY_SECTION`] made a section of 3 students
     /// whose counts aren't redacted, in its grade row and every total, as a
     /// release course-db failed to redact would have it.
     pub(crate) async fn leaky() -> Self {
-        let fixture = Self::new().await;
-        let mut connection =
-            SqliteConnection::connect_with(&SqliteConnectOptions::new().filename(&fixture.path))
-                .await
-                .unwrap();
-        sqlx::raw_sql(AssertSqlSafe(format!(
+        let fixture = Self::with_sql(&format!(
             "UPDATE grades SET {SMALL_COUNTS} WHERE rowid = ({LEAKY_SECTION})"
-        )))
-        .execute(&mut connection)
-        .await
-        .unwrap();
+        ))
+        .await;
+        let mut connection = fixture.connect().await;
         super::redact::recompute_totals(&mut connection)
             .await
             .unwrap();

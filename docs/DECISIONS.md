@@ -358,6 +358,22 @@ a new entry, not an edit.
   a course-db `mv_` table (it would need a course-db release for a number
   only these pages use). Counts include only courses offered in the last 5
   academic years, and ranking never uses grades. #277.
+- **First courses are chosen by what the catalog lets a new student into,
+  not by whether requisites name a course** (2026-12-24). `starting_courses`
+  took "names no course" for "needs nothing", so of the 168 courses the site
+  showed from it, 33 had no way in without a consent, a declared program or
+  a junior or higher standing. It also put CHEM 103, which a math placement
+  opens, with the follow-on courses, and an unread text counted as needing
+  nothing. `first_courses` and `first_courses_after_another` read the
+  requisites' tree instead, print the catalog's own words on every course,
+  and list all that qualify by course number, since a cut at 4 dropped
+  courses before the site could filter.
+  In the 2026-27 Guide they give 337 cards in 101 subjects. They are new
+  fields rather than a new meaning for the old ones because the live site's
+  tests, which run against every new server, expect the old lists; those
+  still work, less courses whose requisites weren't fully read, and can go
+  once no site reads them. The rule is in
+  [v2/docs/design.md](../v2/docs/design.md#requisite-graph).
 
 ## Product
 

@@ -149,19 +149,18 @@ message ShowSubjectPageResponse {
   repeated TermSource enrollment_sources = 24;
 
   // When the request sets `include_starting_courses`, the subject's first
-  // courses that a student with no university credit can take without a
-  // placement score or a specific course: numbered under 700, offered in
-  // the last 3 academic years, named directly or through others by the
-  // requisites of at least 3 courses offered in the last 5, and with
-  // requisites that course-db read. Left out when every way in needs a
-  // consent, a program or junior or higher standing. All of them, by course
-  // number. Never ranked by grades.
+  // courses that need no placement score and no specific course: numbered
+  // under 700, offered in the last 3 academic years, named directly or
+  // through others by the requisites of at least 3 courses offered in the
+  // last 5, and with requisites that course-db read. A course is left out
+  // when every way into it needs a consent, a program or a junior or higher
+  // standing; one that needs a general education requirement or sophomore
+  // standing isn't. All of them, by course number, never ranked by grades.
   repeated StartingCourse first_courses = 25;
 
   // When the request sets `include_starting_courses`, the subject's other
-  // first courses, held to the same rules: those a placement score lets such
-  // a student into, and those numbered under 400 that need only courses of
-  // other subjects. All of them, by course number.
+  // first courses, held to the same rules: those a placement score opens, and
+  // those numbered under 400 that need only courses of other subjects. All of them, by course number.
   repeated StartingCourse first_courses_after_another = 26;
 }
 

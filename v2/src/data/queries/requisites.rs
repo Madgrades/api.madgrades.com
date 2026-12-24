@@ -1,9 +1,14 @@
 //! `courses/{course}/requisites`: a course's requisites as the newest course
 //! catalog prints them, from course-db's `current_course_requisite`.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
-use super::catalog::{self, CatalogSource, ListedCourse, SourceRow};
+use super::{
+    catalog::{self, CatalogSource, ListedCourse, SourceRow},
+    ids_json,
+};
 use crate::data::{Database, Error, Result};
 
 /// How much of the requisites' text course-db read into a tree.
@@ -22,7 +27,7 @@ pub enum Coverage {
 impl Coverage {
     /// The coverage of course-db's `status`, `None` meaning the catalog
     /// prints no requisites; `None` for a status it doesn't have.
-    pub(super) fn parse(status: Option<&str>) -> Option<Self> {
+    pub(in crate::data) fn parse(status: Option<&str>) -> Option<Self> {
         match status {
             Some("full") => Some(Self::Full),
             Some("partial") => Some(Self::Partial),
@@ -82,12 +87,7 @@ pub async fn get(db: &Database, course: &str) -> Result<Requisites> {
         .map(|tree| serde_json::from_str::<Value>(&tree))
         .transpose()
         .map_err(|e| invalid_row(course, &e.to_string()))?;
-    let exclusions: Vec<String> = row
-        .exclusions
-        .map(|json| serde_json::from_str(&json))
-        .transpose()
-        .map_err(|e| invalid_row(course, &e.to_string()))?
-        .unwrap_or_default();
+    let exclusions = exclusions(course, row.exclusions.as_deref())?;
     let mut listings = Vec::new();
     if let Some(tree) = &tree {
         tree_listings(tree, &mut listings);
@@ -149,6 +149,26 @@ pub async fn edition(db: &Database) -> Result<Option<CatalogSource>> {
     }))
 }
 
+/// The text of `courses`' requisites, by course ID, for those the newest
+/// catalog prints, read at once for all of them.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn texts(
+    db: &Database,
+    courses: impl IntoIterator<Item = &str>,
+) -> Result<HashMap<String, String>> {
+    let ids = ids_json(courses);
+    let rows = sqlx::query_file!("src/data/queries/requisites/texts.sql", ids)
+        .fetch_all(db.pool())
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.course_id, row.text))
+        .collect())
+}
+
 /// Adds the listings `node` and its descendants name, in order, each once:
 /// the `code` of a `course` node and the `targets` of a `placement` one.
 pub(super) fn tree_listings(node: &Value, listings: &mut Vec<String>) {
@@ -181,6 +201,12 @@ pub(super) fn tree_listings(node: &Value, listings: &mut Vec<String>) {
     {
         tree_listings(arg, listings);
     }
+}
+
+/// The listings in `json`, a `course`'s `exclusions` column.
+pub(super) fn exclusions(course: &str, json: Option<&str>) -> Result<Vec<String>> {
+    json.map_or_else(|| Ok(Vec::new()), serde_json::from_str)
+        .map_err(|e| invalid_row(course, &e.to_string()))
 }
 
 pub(super) fn invalid_row(course: &str, what: &str) -> Error {

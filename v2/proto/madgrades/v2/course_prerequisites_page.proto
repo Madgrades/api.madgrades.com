@@ -102,7 +102,7 @@ message PrerequisiteCourse {
   // For a listing in the page's own `requisites`, the requisites of the
   // course it names, exactly as the newest catalog prints them, such as
   // `MATH 222`. Empty when there's no course, the catalog doesn't print it,
-  // or only a later course names the listing.
+  // or only a later course names the listing, and on a program's page.
   string requisites_text = 5;
 }
 
