@@ -186,10 +186,11 @@ fix forward if it goes red. How to run each kind of test is in
   worktree when its PR merges.
 
 ## Deploying
-- Merging does not deploy. A deploy is a PR in Madgrades/dockerfiles that
-  moves the api-v2 image pin, beta first, then production
+- Merging to main is shipping: production picks up the new image by itself
   ([docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#deploying)). API changes are
-  additive, so a new api-v2 can go to production as soon as it is ready.
+  additive, so a change can merge as soon as it is ready.
+- A release must be undoable: each migration says the oldest server that can
+  run after it (v2/CONTRIBUTING.md).
 - Deploy the server before client code that depends on it.
 - After each deploy, confirm the live build with `GetVersion`'s
   `build_revision` (or the site's `/version.json`, `apiRevision`), then

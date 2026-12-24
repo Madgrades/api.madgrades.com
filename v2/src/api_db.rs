@@ -3,8 +3,13 @@
 //! The server opens it read-write in WAL mode with foreign keys on, and
 //! applies the migrations in `migrations/` it doesn't have yet, which sqlx
 //! tracks in its `_sqlx_migrations` table. It backs it up with `VACUUM INTO`
-//! when it starts and every day after, keeping a few of the most recent
-//! backups.
+//! when it starts and every day after, keeping each of the last few days'
+//! newest, and before it applies a migration.
+//!
+//! A server can also open a database that a newer one has migrated, so a
+//! release can be undone without touching the data. Each migration says which
+//! servers that's safe for: `PRAGMA user_version = N` sets the oldest one,
+//! by the number of the newest migration it has.
 
 use std::{
     fs, io,
@@ -41,14 +46,14 @@ pub struct ApiDb {
 
 impl ApiDb {
     /// Opens the database at `path`, creating it if it doesn't exist, and
-    /// applies the migrations it doesn't have yet. `:memory:` opens a
-    /// database in memory.
+    /// applies the migrations it doesn't have yet, after backing it up if it
+    /// has data. `:memory:` opens a database in memory.
     ///
     /// # Errors
     ///
     /// Returns an error if the database can't be opened, or a migration
-    /// fails, or it's from a newer server with migrations this one doesn't
-    /// have.
+    /// fails, or a newer server has migrated it in a way this one can't run
+    /// with.
     pub async fn open(path: &Path, backups: Option<Backups>) -> Result<Self, Error> {
         let options = if path == Path::new(":memory:") {
             // A private in-memory database, not sqlx's shared-cache one,
@@ -73,11 +78,73 @@ impl ApiDb {
             .max_lifetime(None)
             .connect_with(options)
             .await?;
-        MIGRATOR.run(&pool).await.map_err(|error| match error {
-            MigrateError::VersionMissing(version) => Error::NewerSchema(version),
-            error => Error::Migrate(error),
-        })?;
-        Ok(Self { pool, backups })
+        let db = Self { pool, backups };
+        db.migrate(&MIGRATOR).await?;
+        Ok(db)
+    }
+
+    /// Applies the migrations in `migrator` that the database doesn't have
+    /// yet.
+    async fn migrate(&self, migrator: &Migrator) -> Result<(), Error> {
+        let known = migrator
+            .iter()
+            .map(|migration| migration.version)
+            .max()
+            .unwrap_or(0);
+        let applied = self.newest_migration().await?;
+        if applied > known {
+            let oldest_server: i64 = sqlx::query_scalar("PRAGMA user_version")
+                .fetch_one(&self.pool)
+                .await?;
+            // 0 is a database whose migrations don't say.
+            if oldest_server == 0 || oldest_server > known {
+                return Err(Error::NewerSchema(applied));
+            }
+            tracing::warn!(
+                applied,
+                known,
+                "api.sqlite is from a newer server, and safe to use"
+            );
+        } else if applied > 0 && applied < known {
+            // A bad migration can damage data, which going back to the server
+            // before it doesn't undo.
+            let next = migrator
+                .iter()
+                .map(|migration| migration.version)
+                .find(|version| *version > applied)
+                .unwrap_or(known);
+            let path = self
+                .back_up_as(&format!("before-migration-{next:04}"))
+                .await?;
+            tracing::info!(path = ?path, "backed up api.sqlite before migrating it");
+        }
+        let mut migrator = Migrator {
+            migrations: migrator.migrations.clone(),
+            ..Migrator::DEFAULT
+        };
+        migrator
+            .set_ignore_missing(true)
+            .run(&self.pool)
+            .await
+            .map_err(Error::Migrate)
+    }
+
+    /// The number of the newest migration the database has, or 0 for a new
+    /// database.
+    async fn newest_migration(&self) -> Result<i64, Error> {
+        let migrated: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = '_sqlx_migrations')",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        if !migrated {
+            return Ok(0);
+        }
+        Ok(
+            sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations")
+                .fetch_one(&self.pool)
+                .await?,
+        )
     }
 
     /// The database's connection pool, to run queries on.
@@ -86,25 +153,39 @@ impl ApiDb {
         &self.pool
     }
 
-    /// Backs the database up to a new file in the backup directory and
-    /// deletes all but the most recent backups, returning the new file's
-    /// path, or `None` if backups are off.
+    /// Backs the database up to a new file in the backup directory, named by
+    /// the time, and deletes the backups there's no more need to keep (see
+    /// [`remove_old`]), returning the new file's path, or `None` if backups
+    /// are off.
     ///
     /// # Errors
     ///
     /// Returns an error if the backup or deleting an old one fails.
     pub async fn back_up(&self) -> Result<Option<PathBuf>, Error> {
+        let time = sqlx::query_scalar!(r#"SELECT STRFTIME('%Y%m%dT%H%M%fZ', 'now') AS "time!""#)
+            .fetch_one(&self.pool)
+            .await?;
+        self.back_up_as(&format!("api-{time}")).await
+    }
+
+    /// Backs up as [`back_up`](Self::back_up) does, to `name`, replacing a
+    /// backup that has it.
+    async fn back_up_as(&self, name: &str) -> Result<Option<PathBuf>, Error> {
         let Some(backups) = &self.backups else {
             return Ok(None);
         };
         tokio::fs::create_dir_all(&backups.dir).await?;
-        let time = sqlx::query_scalar!(r#"SELECT STRFTIME('%Y%m%dT%H%M%fZ', 'now') AS "time!""#)
-            .fetch_one(&self.pool)
-            .await?;
-        let path = backups.dir.join(format!("api-{time}.sqlite"));
+        let path = backups.dir.join(format!("{name}.sqlite"));
         // Back up to a temporary file and rename it, so a backup that fails
         // partway doesn't look like a whole one.
-        let partial = backups.dir.join(format!(".api-{time}.sqlite.partial"));
+        let partial = backups.dir.join(format!(".{name}.sqlite.partial"));
+        // A server that was killed partway left one, and `VACUUM INTO` fails
+        // on a file that exists.
+        if let Err(error) = tokio::fs::remove_file(&partial).await
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(error.into());
+        }
         let result = self.vacuum_into(&partial).await;
         let result = match result {
             Ok(()) => tokio::fs::rename(&partial, &path)
@@ -161,22 +242,41 @@ impl ApiDb {
     }
 }
 
-/// Deletes the oldest backups past the number to keep.
+/// Deletes the backups made by time but each day's newest, of the last
+/// `kept` days that have one, so a server that keeps restarting, which backs
+/// up each time, replaces only that day's. Of those made before a migration,
+/// it keeps the last `kept`.
 fn remove_old(backups: &Backups) -> Result<(), Error> {
-    let mut existing = Vec::new();
+    let mut timed = Vec::new();
+    let mut before_migrations = Vec::new();
     for entry in fs::read_dir(&backups.dir)? {
         let name = entry?.file_name();
         if let Some(name) = name.to_str()
-            && name.starts_with("api-")
             && name.ends_with(".sqlite")
         {
-            existing.push(name.to_owned());
+            if name.starts_with("api-") {
+                timed.push(name.to_owned());
+            } else if name.starts_with("before-migration-") {
+                before_migrations.push(name.to_owned());
+            }
         }
     }
-    // The names sort by time.
-    existing.sort_unstable();
-    let old = existing.len().saturating_sub(backups.kept);
-    for name in &existing[..old] {
+    // The names sort by time, and by migration. Newest first.
+    timed.sort_unstable_by(|a, b| b.cmp(a));
+    before_migrations.sort_unstable_by(|a, b| b.cmp(a));
+    let mut days: Vec<&str> = Vec::new();
+    let mut old = Vec::new();
+    for name in &timed {
+        // Such as `api-20260101`.
+        let day = name.split_once('T').map_or(name.as_str(), |(day, _)| day);
+        if days.len() < backups.kept && days.last() != Some(&day) {
+            days.push(day);
+        } else {
+            old.push(name);
+        }
+    }
+    old.extend(before_migrations.iter().skip(backups.kept));
+    for name in old {
         fs::remove_file(backups.dir.join(name))?;
     }
     Ok(())
@@ -194,10 +294,9 @@ pub enum Error {
     /// A file operation for a backup failed.
     #[error("api.sqlite backup: {0}")]
     Io(#[from] io::Error),
-    /// The database has a migration this server doesn't know.
-    #[error(
-        "api.sqlite has migration {0}, which this server doesn't know, so it's from a newer one"
-    )]
+    /// The database has a migration this server doesn't know and can't run
+    /// with.
+    #[error("api.sqlite has migration {0}, from a newer server, which this one can't run with")]
     NewerSchema(i64),
 }
 
@@ -205,6 +304,10 @@ pub enum Error {
 mod tests {
     use std::error::Error as _;
 
+    use sqlx::{
+        SqlSafeStr as _,
+        migrate::{Migration, MigrationType},
+    };
     use tempfile::TempDir;
 
     use super::*;
@@ -365,26 +468,117 @@ mod tests {
         assert_eq!(left, 0);
     }
 
+    /// A database at `path` that a newer server has added migration 9999 to,
+    /// which says the oldest server that can run with it, or says nothing.
+    async fn migrate_by_newer_server(path: &Path, oldest_server: Option<i64>) {
+        let db = ApiDb::open(path, None).await.unwrap();
+        let mut migrations = MIGRATOR.migrations.to_vec();
+        let says = oldest_server.map_or_default(|n| format!("PRAGMA user_version = {n};"));
+        let sql = format!("ALTER TABLE accounts ADD COLUMN note TEXT; {says}");
+        migrations.push(Migration::new(
+            9999,
+            "from the future".into(),
+            MigrationType::Simple,
+            sqlx::AssertSqlSafe(sql).into_sql_str(),
+            false,
+        ));
+        let newer = Migrator {
+            migrations: migrations.into(),
+            ..Migrator::DEFAULT
+        };
+        db.migrate(&newer).await.unwrap();
+        db.pool().close().await;
+    }
+
+    fn newest_known() -> i64 {
+        MIGRATOR.iter().last().unwrap().version
+    }
+
     #[tokio::test]
-    async fn rejects_a_newer_database() {
+    async fn opens_a_newer_database_that_is_safe() {
         let dir = TempDir::new().unwrap();
         let path = dir.path().join("api.sqlite");
+        migrate_by_newer_server(&path, Some(newest_known())).await;
         let db = ApiDb::open(&path, None).await.unwrap();
-        sqlx::query!(
-            "INSERT INTO _sqlx_migrations
-                 (version, description, success, checksum, execution_time)
-             VALUES (9999, 'from the future', TRUE, x'00', 0)"
-        )
-        .execute(db.pool())
-        .await
-        .unwrap();
+        // The newer server's migration stays, for when it comes back.
+        assert_eq!(db.newest_migration().await.unwrap(), 9999);
+    }
+
+    #[tokio::test]
+    async fn rejects_a_newer_database_that_is_not() {
+        for oldest_server in [None, Some(newest_known() + 1), Some(9999)] {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join("api.sqlite");
+            migrate_by_newer_server(&path, oldest_server).await;
+            let error = ApiDb::open(&path, None).await.unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "api.sqlite has migration 9999, from a newer server, which this one can't run with"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn backs_up_before_migrating() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("api.sqlite");
+        let backups = Backups {
+            dir: dir.path().join("backups"),
+            kept: 2,
+        };
+        let names = || -> Vec<_> {
+            fs::read_dir(&backups.dir).map_or(vec![], |entries| {
+                entries.map(|entry| entry.unwrap().file_name()).collect()
+            })
+        };
+        // Neither a new database nor one that's up to date.
+        for _ in 0..2 {
+            let db = ApiDb::open(&path, Some(backups.clone())).await.unwrap();
+            db.pool().close().await;
+        }
+        assert_eq!(names().len(), 0);
+        let db = ApiDb::open(&path, None).await.unwrap();
+        sqlx::raw_sql("DELETE FROM _sqlx_migrations WHERE version = 4")
+            .execute(db.pool())
+            .await
+            .unwrap();
         db.pool().close().await;
-        let error = ApiDb::open(&path, None).await.unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "api.sqlite has migration 9999, which this server doesn't know, so it's from a \
-             newer one"
-        );
+        // A server killed while it was backing up left part of one.
+        fs::create_dir_all(&backups.dir).unwrap();
+        fs::write(
+            backups.dir.join(".before-migration-0004.sqlite.partial"),
+            "",
+        )
+        .unwrap();
+        ApiDb::open(&path, Some(backups.clone())).await.unwrap();
+        assert_eq!(names(), ["before-migration-0004.sqlite"]);
+    }
+
+    /// Migrations up to 4 are from before servers could open a newer
+    /// database.
+    #[test]
+    fn migrations_say_the_oldest_server_they_are_safe_for() {
+        let mut newest_said = 0;
+        for migration in MIGRATOR.iter().filter(|migration| migration.version > 4) {
+            let said: Vec<i64> = migration
+                .sql
+                .as_str()
+                .lines()
+                .filter_map(|line| {
+                    line.strip_prefix("PRAGMA user_version = ")?
+                        .strip_suffix(';')
+                })
+                .map(|number| number.parse().unwrap())
+                .collect();
+            let version = migration.version;
+            assert_eq!(said.len(), 1, "migration {version} (v2/CONTRIBUTING.md)");
+            assert!(
+                (newest_said..=version).contains(&said[0]) && said[0] >= 4,
+                "migration {version} says {}",
+                said[0]
+            );
+            newest_said = said[0];
+        }
     }
 
     #[tokio::test]
@@ -414,9 +608,20 @@ mod tests {
             .execute(db.pool())
             .await
             .unwrap();
-        // Not a backup, so it's left alone.
+        // One that's not a backup is left alone. Of the others, the newest of
+        // each of the last 2 days is kept, and the last 2 before a migration.
         fs::create_dir_all(&backup_dir).unwrap();
-        fs::write(backup_dir.join("notes.txt"), "").unwrap();
+        for name in [
+            "api-20260101T000000.000Z.sqlite",
+            "api-20260102T000000.000Z.sqlite",
+            "api-20260102T120000.000Z.sqlite",
+            "before-migration-0005.sqlite",
+            "before-migration-0006.sqlite",
+            "before-migration-0007.sqlite",
+            "notes.txt",
+        ] {
+            fs::write(backup_dir.join(name), "").unwrap();
+        }
 
         let mut paths = Vec::new();
         for _ in 0..3 {
@@ -428,11 +633,16 @@ mod tests {
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
         names.sort();
-        let kept: Vec<_> = paths[1..]
-            .iter()
-            .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(names, [&kept[..], &["notes.txt".to_owned()]].concat());
+        assert_eq!(
+            names,
+            [
+                "api-20260102T120000.000Z.sqlite",
+                paths[2].file_name().unwrap().to_str().unwrap(),
+                "before-migration-0006.sqlite",
+                "before-migration-0007.sqlite",
+                "notes.txt",
+            ]
+        );
 
         let backup = SqlitePool::connect_with(SqliteConnectOptions::new().filename(&paths[2]))
             .await
