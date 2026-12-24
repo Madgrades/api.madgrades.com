@@ -29,6 +29,7 @@ jobs:
   rust:
     name: Rust
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: v2
@@ -86,6 +87,7 @@ jobs:
   budget:
     name: Budget
     runs-on: ubuntu-latest
+    timeout-minutes: 8
     # Every method timed uncached against the latest course-db release, in a
     # release build; docs/TESTING.md has the budgets.
     defaults:
@@ -156,6 +158,7 @@ jobs:
   proto:
     name: Protos
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     defaults:
       run:
         working-directory: v2/proto
@@ -208,7 +211,8 @@ jobs:
   docker:
     name: Docker image
     runs-on: ubuntu-latest
-    # Main publishes the image that chicago deploys via SSH.
+    timeout-minutes: 45
+    # Main publishes the image that production runs.
     permissions:
       contents: read
       packages: write

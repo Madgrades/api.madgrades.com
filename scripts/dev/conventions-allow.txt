@@ -1,0 +1,5 @@
+# Exceptions to scripts/dev/check-conventions.sh: <rule> <path>  # why
+# One that is no longer needed fails the check, so remove it with the fix.
+length v2/src/data/db.rs  # over the limit before this check existed; split it when it next changes
+length v2/src/data/queries/courses.rs  # over the limit before this check existed; split it when it next changes
+length v2/tests/fixtures/course-db.sql  # test data, not code

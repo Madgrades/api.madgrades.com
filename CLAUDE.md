@@ -108,12 +108,10 @@ There are two: local and production. No staging.
   copying it per resource or per caller.
 
 ## File organization
-- Every file has one clear purpose and is named for what it is. No
-  grab-bag files or modules (`util`, `utils`, `helpers`, `common`, `misc`).
+- Every file has one clear purpose and is named for what it is.
 - Folders group by feature, about 5 to 10 entries, no more than about 12.
   Tests sit next to the code; e2e specs group by user journey.
-- About 600 lines per file is a soft limit; split along real seams. CI fails
-  files over 1,000 lines (generated and vendored code excluded).
+- About 600 lines per file is a soft limit; split along real seams.
 - Before adding, moving or splitting a file, follow the `code-organization`
   skill.
 
@@ -142,9 +140,15 @@ There are two: local and production. No staging.
 - No old-client compatibility code while in beta: raise the minimum client
   version instead, after the new build is live.
 - No new dependency without saying why in the commit body.
-- No em-dashes anywhere: copy, comments, docs, commit messages.
+- No em-dashes, including in commit messages, issues and PRs.
 
 ## Before you say "done"
+`scripts/dev/check.sh` runs the fast checks in `.claude/fast-checks` for what
+the branch changed; the Stop hook runs it too. They include the repo's
+conventions (file length, names, em-dashes, pinned actions, secret files;
+exceptions in `scripts/dev/conventions-allow.txt`) and what `.bootstrap`
+says this repo must have.
+
 Run only the checks relevant to the change: the typecheck, the unit tests
 near what changed and one or two e2e specs that cover it. CI runs the rest;
 fix forward if it goes red. How to run each kind of test is in

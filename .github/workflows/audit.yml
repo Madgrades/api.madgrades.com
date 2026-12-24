@@ -1,0 +1,38 @@
+# Checks v2's Cargo.lock for known vulnerabilities, daily and when it
+# changes. Unmaintained and yanked crates are printed as warnings and don't
+# fail it. Never make it a required check: a new advisory would then stop
+# every merge, whatever the change.
+name: Audit
+
+on:
+  schedule:
+    - cron: "41 12 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths: ["v2/Cargo.lock", ".github/workflows/audit.yml"]
+  push:
+    branches: [main]
+    paths: ["v2/Cargo.lock", ".github/workflows/audit.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-audit@0.23.0
+      - name: Audit the lockfile
+        working-directory: v2
+        run: cargo audit
