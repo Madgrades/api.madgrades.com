@@ -17,5 +17,8 @@ SELECT
   ) AS graded
 FROM mv_course_terms AS course_term
 CROSS JOIN newest
+WHERE
+  course_term.term_code
+  > MIN(newest.offered, COALESCE(newest.graded, newest.offered)) - ?1
 GROUP BY course_term.course_id
 HAVING MAX(course_term.term_code) > newest.offered - ?1

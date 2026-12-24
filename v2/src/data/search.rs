@@ -741,7 +741,7 @@ impl Vocabularies {
 /// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS) with the
 /// A to F grades `course_summaries` counts, which ranking reads for each
 /// match. Temporary tables belong to their connection, so each new one needs
-/// this; the totals take about 15 ms, where summing each match's terms in
+/// this; the totals take a few tens of ms, where summing each match's terms in
 /// every search took about as long as ranking them.
 ///
 /// # Errors
