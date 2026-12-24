@@ -20,7 +20,7 @@ mod services;
 pub mod time;
 pub mod v1;
 
-use std::{error::Error, future::Future, io, net::SocketAddr, sync::Arc};
+use std::{error::Error, future::Future, io, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -30,7 +30,7 @@ use axum::{
     response::{IntoResponse, Response},
     serve::ListenerExt as _,
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::Notify};
 
 pub use crate::{accounts::Accounts, config::Config, limits::Limits, v1::V1};
 use crate::{
@@ -203,10 +203,14 @@ fn request_host(request: &Request) -> Option<String> {
     Some(value.parse::<Authority>().ok()?.host().to_owned())
 }
 
-/// Serves the API on `listener` until `shutdown` completes, then waits for
-/// requests in flight to finish. Before it accepts a connection, it opens the
-/// newest course-db release on disk, if there's one. Meanwhile it gets the
-/// course data and keeps it up to date, backs `api.sqlite` up, drops idle
+/// How long [`serve`] waits for requests in flight once it is told to stop.
+/// Longer than the 8 s the site gives a call, shorter than Docker's 30 s.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Serves the API on `listener` until `shutdown` completes, then waits up to
+/// [`DRAIN_TIMEOUT`] for requests in flight to finish. Before it accepts a
+/// connection, it opens the newest course-db release on disk, if there's one.
+/// Meanwhile it gets the course data and keeps it up to date, backs `api.sqlite` up, drops idle
 /// rate limit buckets and records when tokens were last used.
 /// Until it has the course data, the services answer `UNAVAILABLE`.
 ///
@@ -242,12 +246,29 @@ pub async fn serve(
             tracing::warn!(%error, "failed to set TCP_NODELAY on a connection");
         }
     });
+    let stopping = Arc::new(Notify::new());
+    let stop = Arc::clone(&stopping);
     let served = axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown)
-    .await;
+    .with_graceful_shutdown(async move {
+        shutdown.await;
+        stop.notify_one();
+    });
+    // A client that stopped answering would otherwise hold its connection, and
+    // the server, until something kills it, while nothing serves.
+    let drained = async {
+        stopping.notified().await;
+        tokio::time::sleep(DRAIN_TIMEOUT).await;
+    };
+    let served = tokio::select! {
+        served = served => served,
+        () = drained => {
+            tracing::warn!("some connections didn't close in time; stopping anyway");
+            Ok(())
+        }
+    };
     updates.abort();
     backups.abort();
     limits.abort();
