@@ -135,6 +135,10 @@ artifact. To run it locally: `docker build -t madgrades-api-v2:e2e v2`, then
 in a madgrades.com checkout's `v2/`, `npm ci && npm run build &&
 E2E_API_IMAGE=madgrades-api-v2:e2e npm run e2e:hermetic`.
 
+`.github/workflows/audit.yml` runs `cargo audit` on `v2/Cargo.lock` daily and
+when it changes. It is never a required check, so a new advisory cannot stop
+unrelated merges. Nothing audits v1's `Gemfile.lock`.
+
 A change the site has to follow (a renamed field, a newer `mv_schema` the
 site's fixture lacks) fails it until the site catches up: refresh the
 fixture or change the site first (madgrades.com docs/TESTING.md, "The
