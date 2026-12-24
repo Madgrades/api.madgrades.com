@@ -72,7 +72,11 @@ impl subject_page_service_server::SubjectPageService for SubjectPageService {
                             .await
                             .map_err(Status::from)
                     },
-                    starting_courses(db, &name.subject, request.include_starting_courses),
+                    Box::pin(starting_courses(
+                        db,
+                        &name.subject,
+                        request.include_starting_courses
+                    )),
                     Box::pin(enrollment(db, &name.subject, request.include_enrollment)),
                 )?;
                 let abbreviations = page_filters::abbreviations(
@@ -93,6 +97,10 @@ struct Starting {
     shown: WhereToStart,
     courses: HashMap<String, Course>,
     grades: HashMap<String, GpaCounts>,
+    /// The subject codes of the courses' listings in their latest term.
+    latest_subjects: HashMap<String, Vec<String>>,
+    /// The courses' requisites as the catalog prints them.
+    texts: HashMap<String, String>,
     /// The Guide edition the requisites come from.
     source: Option<CatalogSource>,
 }
@@ -110,11 +118,12 @@ impl Starting {
             .map(|(start, course)| {
                 Ok(StartingCourse {
                     course: Some(wire_course(course.clone())?),
-                    codes: page_filters::codes(course, abbreviations),
+                    codes: page_filters::latest_codes(course, &self.latest_subjects, abbreviations),
                     grades: self.grades.get(&course.id).copied().and_then(wire_counts),
                     later_count: count("later_count", start.reach.later)?,
                     later_subject_count: count("later_subject_count", start.reach.subjects)?,
                     direct_count: count("direct_count", start.reach.direct)?,
+                    requisites_text: self.texts.get(&course.id).cloned().unwrap_or_default(),
                 })
             })
             .collect()
@@ -125,28 +134,29 @@ fn count(what: &str, value: usize) -> Result<i32, Status> {
     int32(what, i64::try_from(value).unwrap_or(i64::MAX))
 }
 
-/// The subject's courses to start with and next steps, with their courses
-/// and grades, when `include` asks for them.
+/// The subject's courses to start with, with what their cards show, when
+/// `include` asks for them.
 async fn starting_courses(db: &Database, subject: &str, include: bool) -> Result<Starting, Status> {
     if !include {
         return Ok(Starting::default());
     }
     let shown = db.requisite_graph().await?.where_to_start(subject);
-    let ids: Vec<&str> = shown
-        .starting
-        .iter()
-        .chain(&shown.next_steps)
-        .map(|s| s.course_id.as_str())
-        .collect();
-    let (courses, grades, source) = tokio::try_join!(
+    let mut ids: Vec<&str> = shown.courses().map(|s| s.course_id.as_str()).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    let (courses, grades, latest_subjects, texts, source) = tokio::try_join!(
         courses::batch_get(db, &ids),
         course_page::totals(db, ids.iter().copied()),
+        course_page::latest_subjects(db, ids.iter().copied()),
+        requisites::texts(db, ids.iter().copied()),
         requisites::edition(db),
     )?;
     Ok(Starting {
         shown,
         courses: courses.into_iter().map(|c| (c.id.clone(), c)).collect(),
         grades,
+        latest_subjects,
+        texts,
         source,
     })
 }
@@ -201,6 +211,8 @@ fn page(
         gpa_series: gpa_series(&[], Some(&rows.terms))?,
         starting_courses: starting.wire(&starting.shown.starting, abbreviations)?,
         next_steps: starting.wire(&starting.shown.next_steps, abbreviations)?,
+        first_courses: starting.wire(&starting.shown.first, abbreviations)?,
+        first_courses_after_another: starting.wire(&starting.shown.after_another, abbreviations)?,
         starting_courses_source: starting.source.clone().map(wire_source).transpose()?,
         enrollment_series: enrollment
             .terms

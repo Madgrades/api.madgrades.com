@@ -169,11 +169,32 @@ pub(super) fn wire_summary(
     })
 }
 
-/// A course's codes, such as `COMP SCI 577`, one per subject, in the order
-/// the course lists its subjects.
+/// A course's codes, such as `COMP SCI 577`, one per subject it was ever
+/// listed under, by abbreviation.
 pub(super) fn codes(course: &Course, abbreviations: &HashMap<String, String>) -> Vec<String> {
-    course
-        .subjects
+    codes_under(&course.subjects, course, abbreviations)
+}
+
+/// A course's codes in its latest term, the course page's heading listing
+/// first, from `latest_subjects` ([`course_page::latest_subjects`]): a code
+/// it no longer has would name a course a student can't find.
+///
+/// [`course_page::latest_subjects`]: crate::data::queries::course_page::latest_subjects
+pub(super) fn latest_codes(
+    course: &Course,
+    latest_subjects: &HashMap<String, Vec<String>>,
+    abbreviations: &HashMap<String, String>,
+) -> Vec<String> {
+    let subjects = latest_subjects.get(&course.id).unwrap_or(&course.subjects);
+    codes_under(subjects, course, abbreviations)
+}
+
+fn codes_under(
+    subjects: &[String],
+    course: &Course,
+    abbreviations: &HashMap<String, String>,
+) -> Vec<String> {
+    subjects
         .iter()
         .map(|code| {
             let abbreviation = abbreviations

@@ -53,17 +53,7 @@ impl Server {
             ..Config::default()
         };
         let state = AppState::new(&config).await.unwrap();
-        let fixture = Fixture::new().await;
-        let pool = sqlx::SqlitePool::connect_with(
-            sqlx::sqlite::SqliteConnectOptions::new().filename(fixture.path()),
-        )
-        .await
-        .unwrap();
-        sqlx::raw_sql(sqlx::AssertSqlSafe(sql.to_owned()))
-            .execute(&pool)
-            .await
-            .unwrap();
-        pool.close().await;
+        let fixture = Fixture::with_sql(sql).await;
         state.course_db().swap(fixture.database().await);
         Self::serving(state, Some(fixture)).await
     }

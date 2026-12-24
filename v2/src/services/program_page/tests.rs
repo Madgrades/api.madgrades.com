@@ -60,6 +60,36 @@ async fn shows_a_program_s_requirements_cards_and_links() {
 
 #[gtest]
 #[tokio::test]
+async fn names_a_major_s_options_in_the_guide_s_order() {
+    // Only one option is in the fixture, so this adds one on an earlier page.
+    let server = Server::start_with_sql(
+        "INSERT INTO current_program SELECT 'biology-a-bs-cals', period_id, 'Biology: Z', kind, \
+         degree, qualifier, parent_key, 'Z', found, cdr_edition_id, cip_code, major_code, \
+         cip_status, cip_reason, source_page + 1, recorded_seq, source_file_id \
+         FROM current_program WHERE program_key = 'biology-evolutionary-biology-bs-cals';",
+    )
+    .await;
+    let page = show(&server, "biology-bs-cals").await.unwrap();
+    expect_that!(
+        page.options
+            .iter()
+            .map(|option| option.option_title.as_str())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&"Evolutionary Biology"), eq(&"Z")]
+    );
+    expect_that!(page.options[0].parent, eq("programs/biology-bs-cals"));
+    expect_that!(page.options[0].requirement_groups, is_empty());
+    expect_that!(
+        page.options[0].source.as_ref().map(|s| s.page),
+        some(eq(105))
+    );
+
+    let page = show(&server, "computer-sciences-bs").await.unwrap();
+    expect_that!(page.options, is_empty());
+}
+
+#[gtest]
+#[tokio::test]
 async fn a_program_that_does_not_exist_is_not_found() {
     let server = Server::start().await;
     expect_that!(

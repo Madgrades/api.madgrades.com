@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use super::{
     catalog::{CatalogSource, SourceRow},
     courses::{self, Course},
-    ids_json,
+    grouped, ids_json,
 };
 use crate::data::{Database, Error, Result, raw_csv_rows::RawCsv};
 
@@ -262,7 +262,7 @@ pub async fn read(
         instructors,
         instructor_terms,
         term_instructors,
-        latest_subjects,
+        mut latest_subjects,
         term_sources,
         enrollment_sources,
         enrollment_rank,
@@ -274,7 +274,7 @@ pub async fn read(
         instructors(db, current),
         instructor_terms(db, current, instructor),
         term_instructors(db, current, term),
-        latest_subjects(db, current),
+        latest_subjects(db, [current]),
         term_sources(db, current),
         enrollment_sources(db, current),
         enrollment_rank(db, current),
@@ -287,7 +287,7 @@ pub async fn read(
         instructors,
         instructor_terms,
         term_instructors,
-        latest_subjects,
+        latest_subjects: latest_subjects.remove(current).unwrap_or_default(),
         term_sources,
         enrollment_sources,
         enrollment_rank,
@@ -295,12 +295,24 @@ pub async fn read(
     })
 }
 
-async fn latest_subjects(db: &Database, course: &str) -> Result<Vec<String>> {
-    Ok(
-        sqlx::query_file_scalar!("src/data/queries/course_page/latest_subjects.sql", course)
-            .fetch_all(db.pool())
-            .await?,
-    )
+/// The subject codes of the listings `courses` had in their latest term, by
+/// course ID, each course's main listing first, read at once for all of them.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails.
+pub async fn latest_subjects(
+    db: &Database,
+    courses: impl IntoIterator<Item = &str>,
+) -> Result<HashMap<String, Vec<String>>> {
+    let ids = ids_json(courses);
+    let rows = sqlx::query_file!("src/data/queries/course_page/latest_subjects.sql", ids)
+        .fetch_all(db.pool())
+        .await?;
+    Ok(grouped(
+        rows.into_iter()
+            .map(|row| (row.course_id, row.subject_code)),
+    ))
 }
 
 async fn total(db: &Database, course: &str) -> Result<GpaCounts> {

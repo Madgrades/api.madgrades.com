@@ -9,6 +9,7 @@ import "google/protobuf/struct.proto";
 import "madgrades/v2/course.proto";
 import "madgrades/v2/course_page.proto";
 import "madgrades/v2/requisites.proto";
+import "madgrades/v2/term.proto";
 
 option java_multiple_files = true;
 option java_outer_classname = "CoursePrerequisitesPageProto";
@@ -72,8 +73,9 @@ message ShowCoursePrerequisitesPageResponse {
   // The course's requisites as the newest catalog prints them.
   CourseRequisites requisites = 3;
 
-  // Each listing that `requisites` or a `later_courses` course's `tree` names,
-  // once, with the course it names and that course's card.
+  // Each listing that `requisites` or a `later_courses` course's `tree` or
+  // `exclusions` names, once, with the course it names and that course's
+  // card.
   repeated PrerequisiteCourse courses = 4;
 
   // The courses whose current requisites name this course, required ones
@@ -96,6 +98,12 @@ message PrerequisiteCourse {
 
   // Whether the course has a prerequisites page of its own.
   bool has_page = 4;
+
+  // For a listing in the page's own `requisites`, the requisites of the
+  // course it names, exactly as the newest catalog prints them, such as
+  // `MATH 222`. Empty when there's no course, the catalog doesn't print it,
+  // or only a later course names the listing, and on a program's page.
+  string requisites_text = 5;
 }
 
 // A course whose requisites name the course a page is for.
@@ -120,6 +128,20 @@ message LaterCourse {
   // tell which ones a student's ticks meet; its listings are in the
   // response's `courses`.
   google.protobuf.Struct tree = 6;
+
+  // Its requisites exactly as the newest catalog prints them, such as
+  // `JOURN 202, or graduate/professional standing`, whatever its
+  // `parse_coverage`.
+  string requisites_text = 7;
+
+  // The listings whose credit keeps a student out of it, such as
+  // `ECON 311`, as `CourseRequisites.exclusions`; each is in the response's
+  // `courses`.
+  repeated string exclusions = 8;
+
+  // The newest term it was offered in, set only when that is more than 5
+  // academic years before the newest term in the data.
+  Term last_term = 9;
 }
 
 // How a course's requisites name the course a page is for.

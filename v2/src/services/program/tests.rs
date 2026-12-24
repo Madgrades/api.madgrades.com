@@ -117,6 +117,34 @@ async fn lists_programs_by_id_without_requirements() {
 
 #[gtest]
 #[tokio::test]
+async fn lists_a_program_whose_page_was_not_found() {
+    let server = Server::start_with_sql(
+        "UPDATE current_program SET found = 0 WHERE program_key = 'computer-sciences-bs';",
+    )
+    .await;
+    let mut client = ProgramServiceClient::new(server.channel().await);
+    let page = client
+        .list_programs(server.request(ListProgramsRequest {
+            filter: "kind = KIND_MAJOR".to_owned(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap()
+        .into_inner();
+    expect_that!(
+        page.programs
+            .iter()
+            .map(|p| (p.name.as_str(), p.found))
+            .collect::<Vec<_>>(),
+        elements_are![
+            eq(&("programs/biology-bs-cals", true)),
+            eq(&("programs/computer-sciences-bs", false))
+        ]
+    );
+}
+
+#[gtest]
+#[tokio::test]
 async fn says_how_much_of_each_group_the_guide_asks_for() {
     let server = Server::start().await;
     let mut client = ProgramServiceClient::new(server.channel().await);

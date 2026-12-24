@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use sqlx::FromRow;
+use sqlx::{FromRow, QueryBuilder, Sqlite};
 
 use super::{
     catalog::{CatalogSource, SourceRow},
@@ -281,6 +281,27 @@ pub async fn list(db: &Database, request: &ListRequest) -> Result<Page<Program>>
 /// Returns an error if SQLite fails or a row isn't a valid program.
 pub async fn all(db: &Database) -> Result<Vec<Program>> {
     sqlx::query_file_as!(Row, "src/data/queries/programs/all.sql")
+        .fetch_all(db.pool())
+        .await?
+        .into_iter()
+        .map(Program::try_from)
+        .collect()
+}
+
+/// The options whose major is the program with `key`, in the order the Guide
+/// prints them, without their requirements.
+///
+/// # Errors
+///
+/// Returns an error if SQLite fails or a row isn't valid.
+pub async fn options(db: &Database, key: &str) -> Result<Vec<Program>> {
+    let mut query = QueryBuilder::<Sqlite>::new(SELECT);
+    query
+        .push(" WHERE program.parent_key = ")
+        .push_bind(key)
+        .push(" ORDER BY program.source_page ASC, program.program_key ASC");
+    query
+        .build_query_as::<Row>()
         .fetch_all(db.pool())
         .await?
         .into_iter()

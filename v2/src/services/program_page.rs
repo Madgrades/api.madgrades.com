@@ -78,6 +78,8 @@ fn page(
                     .and_then(|id| rows.grades.get(id).copied())
                     .and_then(wire_counts),
                 has_page: id.is_some_and(&has_page),
+                // Only the prerequisites page shows them.
+                requisites_text: String::new(),
             })
         })
         .collect::<Result<_, Status>>()?;
@@ -100,5 +102,10 @@ fn page(
         program: Some(wire),
         courses,
         links,
+        options: rows
+            .options
+            .into_iter()
+            .map(program)
+            .collect::<Result<_, _>>()?,
     })
 }
