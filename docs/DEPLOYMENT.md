@@ -40,42 +40,34 @@ image runs with `v2/config/docker.textproto`: no sign-in, backups or `/v1`.
 
 ## Deploying
 
-Merging here publishes an image; it deploys nothing. Each host's deployer
-pulls Madgrades/dockerfiles' `main` and rolls out whatever it pins, so a
-deploy is a pull request there (its README, "Deploying"):
-
-1. Wait for this repo's `v2` workflow on the merge commit (not v1's "Build
-   and Publish", which finishes earlier) and take the image digest it
-   pushed. Check the image was built after the merge
-   (`docker buildx imagetools inspect <image>@<digest>`).
-2. Open a PR moving api-v2's digest in `compose.beta.yml`. Once it is live
-   and the checks below pass, open one copying the pin to
-   `compose.production.yml`.
-3. Confirm each environment serves the commit: `GetVersion`'s
-   `build_revision`, or `apiRevision` in the site's `/version.json`.
+Merging here is shipping. The `v2` workflow publishes `api-v2:latest` from
+`main`, and production picks it up by itself within minutes. Confirm that it
+serves the commit: `GetVersion`'s `build_revision`, or `apiRevision` in the
+site's `/version.json`.
 
 API changes are additive and `/v1` keeps working, so a new api-v2 can go
 to production whenever it is ready; no batching.
 
 - Deploy the server before client code that depends on it.
 - `api.sqlite`'s migrations run when v2 starts.
-- Deploys replace v2 without dropping a request: Madgrades/dockerfiles'
-  `deploy/rollout.sh` starts the new container beside the old one, waits
-  for the image's healthcheck (`madgrades-api healthcheck`), then stops the
-  old one, which finishes its requests in flight. For a moment both serve,
-  sharing the data volume.
+- The old container finishes its requests in flight, then stops, and the new
+  one answers a second or two later. The site retries its calls meanwhile.
 - After a deploy, verify on the live system.
 
 ## Rolling back
 
-Revert the pin on Madgrades/dockerfiles' main: the image's for code,
-`MADGRADES_COURSE_DB_RELEASE` for data. The deployer rolls it out without
-dropping a request. A plain `docker compose up -d` stops the old container
-first, so v2 serves nothing until the new one has its release open.
+The release service in madgrades.com's
+[`deploy/api-release`](https://github.com/Madgrades/madgrades.com/tree/main/deploy/api-release)
+undoes a release that fails in its first 10 minutes, and refuses one that it
+could not undo. After that, revert the change on `main`.
+
+The version before runs on the database the new one migrated, so accounts and
+tokens made meanwhile are kept. Each migration says which versions can
+([v2/CONTRIBUTING.md](../v2/CONTRIBUTING.md)).
 
 ## Database backups
 
-v2 backs `api.sqlite` up when it starts and daily, to its configuration's `backups.dir`.
+v2 backs `api.sqlite` up when it starts, before it migrates it and daily, to its configuration's `backups.dir`.
 `course-db.sqlite` needs none: it's a public release. v1's MariaDB backups are
 not documented yet.
 

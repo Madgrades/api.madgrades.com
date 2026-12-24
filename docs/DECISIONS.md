@@ -555,3 +555,13 @@ a new entry, not an edit.
   as `programs/computer-sciences-bs`; `ListPrograms` leaves out the
   requirements. Each source is the edition, the Guide's PDF, the archived
   copy at its commit, and the page and column. #272.
+- **An older server can run on a newer `api.sqlite` that says so**
+  (2026-12-24, #334). It used to refuse any migration it didn't know, so a
+  release with a migration could only be undone by restoring a backup, which
+  loses the accounts and tokens made since. sqlx's down migrations were
+  rejected: they run only in an emergency and can drop data. Each migration
+  now sets SQLite's `user_version`, in its own transaction, to the oldest
+  server that can use the database after it. One that says nothing is
+  refused, as before. Sources:
+  [`user_version`](https://www.sqlite.org/pragma.html#pragma_user_version),
+  [sqlx's `Migrator`](https://docs.rs/sqlx/latest/sqlx/migrate/struct.Migrator.html).

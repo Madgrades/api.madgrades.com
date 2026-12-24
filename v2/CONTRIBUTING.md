@@ -35,7 +35,7 @@ The server reads its configuration from the [textproto](https://protobuf.dev/ref
 - `listen_address`: the address to listen on, `0.0.0.0:8080` by default.
 - `base_uri`: the URL people reach the server at, `http://localhost:8080` by default. GitHub sends people back to it after they sign in.
 - `api_db_path`: the path to `api.sqlite`, `api.sqlite` by default, or `:memory:` for a database that's gone when the server stops.
-- `backups { dir kept }`: a directory to back `api.sqlite` up to when the server starts and every day after, and how many backups to keep, 7 by default. Without it, there are no backups.
+- `backups { dir kept }`: a directory to back `api.sqlite` up to when the server starts and every day after, and how many days to keep the last backup of, 7 by default. Without it, there are no backups.
 - `github_app { client_id }`: the GitHub OAuth app people sign in with. Without it, sign-in is off.
 - `trusted_proxy`: `true` when the server is behind a reverse proxy that appends the client's address to `X-Forwarded-For`, `false` by default. The per-address rate limits (the site key's, and those for requests without a token) then count the header's last entry rather than the connection's, and `/v1` forwards that address to Rails. Leave it off when clients reach the server directly, or they can pick their own address.
 - `v1_uri`: the URL of the v1 server, such as `http://api-v1:80`. The server forwards `/v1` and `/assets` to it. Without it, the server doesn't serve `/v1`.
@@ -149,6 +149,14 @@ The tests in `tests/it/`, one test crate, send requests to the router from `madg
 Calls to the gRPC services under `/madgrades.v2.*` need an API token unless `PUBLIC_PREFIXES` in `src/accounts/auth.rs` lists them. Tests make one with `state.accounts().create_test_token()` on an `AppState` whose `api_db` is `:memory:`. An `AppState` has no course data until `serve` opens a release from its data directory, so tests that serve write the fixture there with `tests/it/support.rs`'s `write_release` and set no update interval, so nothing calls GitHub; tests inside the crate swap the fixture into `state.course_db()` instead. The sign-in tests in `tests/it/accounts.rs` run against a local stand-in for GitHub's OAuth and REST endpoints, which `config::GitHub`'s URLs point to.
 
 To add a table or change one in `api.sqlite`, add the next numbered file to `migrations/`, such as `0002_<what>.sql`; `sqlx::migrate!` embeds them all in the binary. Never change a migration that's been merged: servers that have applied it won't apply it again, and sqlx refuses to start when an applied migration's checksum changes. Tables are `STRICT`, and a column that only applies to some rows belongs in its own table, as each kind of account's details do.
+
+A bad release is undone by starting the one before it on the database the new one has migrated. So each migration says the oldest server that can still use the database after it, by the number of that server's newest migration, on a line of its own:
+
+```sql
+PRAGMA user_version = 4;
+```
+
+An older server refuses to start on it. Something new that older servers never touch, such as a table or a column with a default, keeps the number of the migration before it. A migration that removes or changes what servers use gives the number of the first server that no longer uses it, so that server has to be released first: a migration that gives its own number can't be undone, and the release service refuses it ([madgrades.com's `deploy/api-release`](https://github.com/Madgrades/madgrades.com/tree/main/deploy/api-release)). A test checks that the line is there, but not that it's true. Never use the number of a migration that was released and then reverted again: the live database has it applied.
 
 ### SQL
 

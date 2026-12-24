@@ -179,12 +179,13 @@ pub struct Updates {
     pub pin: ReleasePin,
 }
 
-/// Where to back `api.sqlite` up to, and how many backups to keep.
+/// Where to back `api.sqlite` up to, and how many days' backups to keep.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Backups {
     /// The directory the backups are in.
     pub dir: PathBuf,
-    /// How many of the most recent backups to keep.
+    /// How many of the most recent days to keep the last backup of, and how
+    /// many backups from before a migration.
     pub kept: usize,
 }
 

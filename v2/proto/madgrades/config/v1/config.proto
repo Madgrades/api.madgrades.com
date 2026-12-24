@@ -63,7 +63,8 @@ message Backups {
   // The directory the backups are in. Required.
   string dir = 1;
 
-  // How many of the most recent backups to keep, 7 by default. When set, it's
+  // How many of the most recent days to keep the last backup of, 7 by default.
+  // As many backups from before a migration are kept too. When set, it's
   // positive.
   optional int32 kept = 2;
 }
