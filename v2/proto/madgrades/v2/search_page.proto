@@ -236,9 +236,9 @@ message SearchPageCourse {
   // any of them.
   repeated Term recent_terms = 7;
 
-  // How many A to F grades the course gave a year on average over the same
-  // 3 years: its A to F grades in `recent_terms` divided by 3, or 0 if none.
-  double recent_graded_per_year = 8;
+  // Deprecated: Use `graded_per_year`. This divides the A to F grades in
+  // `recent_terms` by 3, which is too low while the newest have no grades yet.
+  double recent_graded_per_year = 8 [deprecated = true];
 
   // When the course matched through a matching instructor, that instructor
   // and the years they taught it; unset otherwise.
@@ -252,6 +252,13 @@ message SearchPageCourse {
   // such as 1412 for Fall 2025, 0 for a term without grades; unset when
   // the request names no term.
   optional int32 term_graded = 11;
+
+  // How many A to F grades the course gave a year on average over the last 3
+  // academic years with grades, counting back from the newest term in the data
+  // that has any, or 0 if none or if `recent_terms` is empty. A term is listed
+  // before its grades are reported, so these years can start and end before
+  // those of `recent_terms`.
+  double graded_per_year = 12;
 }
 
 // Why a course matched a search via an instructor who taught it.

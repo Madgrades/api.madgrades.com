@@ -68,7 +68,7 @@ async fn subject_page_includes_course_row_summaries_over_grpc() {
             Some("terms/1252")
         );
         assert_eq!(row.recent_terms.len(), 2);
-        assert!(row.recent_graded_per_year > 0.0);
+        assert!(row.graded_per_year > 0.0);
     }
     server.stop().await;
 }

@@ -106,6 +106,46 @@ async fn ranks_recent_courses_by_their_students_a_year() {
 
 #[gtest]
 #[tokio::test]
+async fn counts_students_a_year_back_from_the_newest_term_with_grades() {
+    // Spring 2026 is listed without grades, and Fall 2024 is the newest term
+    // with any, so CS 540's 5,000 students in Spring 2022 still count and
+    // put it first, as in the students a year the page shows.
+    let server = Server::start_with_sql(&format!(
+        "INSERT INTO course_offerings VALUES ('new', 'other', 1264, '1', 'New');
+         DELETE FROM mv_course_terms WHERE course_id = '{CS_540}' AND term_code = 1224;
+         INSERT INTO mv_course_terms (course_id, term_code, a_count, ab_count, b_count,
+           bc_count, c_count, d_count, f_count, s_count, u_count, cr_count, n_count, p_count,
+           i_count, nw_count, nr_count, other_count, grade_reports)
+         VALUES ('{CS_540}', 1224, 5000, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);"
+    ))
+    .await;
+    let (suggested, page) = ranked(&server, "comp sci").await;
+    for ids in [&suggested, &page] {
+        expect_that!(ids.first(), some(eq(CS_540)), "{ids:?}");
+    }
+}
+
+#[gtest]
+#[tokio::test]
+async fn ranks_a_course_not_offered_lately_as_an_older_one_whatever_its_grades() {
+    // CS 300, with the most students, moves to Spring 2022 and Fall 2022:
+    // too long before Spring 2026, the newest term, though in the 3 years up
+    // to Fall 2024, the newest with grades.
+    let server = Server::start_with_sql(&format!(
+        "INSERT INTO course_offerings VALUES ('new', 'other', 1264, '1', 'New');
+         UPDATE mv_course_terms SET term_code = term_code - 20 WHERE course_id = '{CS_300}';"
+    ))
+    .await;
+    let (suggested, page) = ranked(&server, "comp sci").await;
+    for ids in [&suggested, &page] {
+        for recent in [CS_252, CS_400, CS_540] {
+            expect_that!(place(ids, recent), lt(place(ids, CS_300)), "{ids:?}");
+        }
+    }
+}
+
+#[gtest]
+#[tokio::test]
 async fn ranks_a_course_titled_as_the_query_first_however_old() {
     // "programming ii" matches Programming III too, which is taught lately;
     // the course titled Programming II is the one asked for.
