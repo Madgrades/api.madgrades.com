@@ -185,6 +185,12 @@ struct Node {
     later: Vec<(usize, LinkKind)>,
     list: List,
     entry: Entry,
+    /// When its entry is by another course, whether one that needs only a
+    /// placement score itself, or nothing, is enough.
+    one_course_away: bool,
+    /// The listings it has, each a subject as [`entry::bare`] writes it and
+    /// a course number, as other courses' requisites name it.
+    named_as: Vec<(String, String)>,
     /// The codes of the subjects it's listed under whose courses or credits
     /// its requisites name.
     own_subjects_named: HashSet<String>,
@@ -274,6 +280,7 @@ impl RequisiteGraph {
         newest_term: Option<i64>,
     ) -> Self {
         let mut graph = Self::default();
+        let mut trees = Vec::with_capacity(courses.len());
         for course in courses {
             let position = graph.nodes.len();
             for (subject, _) in &course.listings {
@@ -284,8 +291,10 @@ impl RequisiteGraph {
                     .push(position);
             }
             graph.index.insert(course.course_id.clone(), position);
-            graph.nodes.push(node(course, newest_term));
+            graph.nodes.push(node(&course, newest_term));
+            trees.push(course.requisites.and_then(|r| r.tree));
         }
+        let mut required_by: Vec<Vec<usize>> = vec![Vec::new(); graph.nodes.len()];
         let mut later: HashMap<(usize, usize), LinkKind> = HashMap::new();
         for (course, required, kind) in edges {
             let (Some(&course), Some(&required)) =
@@ -296,6 +305,7 @@ impl RequisiteGraph {
             if course == required {
                 continue;
             }
+            required_by[course].push(required);
             let strongest = later.entry((required, course)).or_insert(*kind);
             *strongest = (*strongest).max(*kind);
             let shared: Vec<String> = graph.nodes[course]
@@ -311,6 +321,14 @@ impl RequisiteGraph {
         }
         for position in 0..graph.nodes.len() {
             graph.nodes[position].reach = graph.walk(position);
+            graph.nodes[position].one_course_away = trees[position].as_ref().is_some_and(|tree| {
+                entry::opened_by(tree, &|code| {
+                    required_by[position]
+                        .iter()
+                        .map(|&required| &graph.nodes[required])
+                        .any(|required| required.is_first_step() && required.is_named(code))
+                })
+            });
         }
         graph
     }
@@ -418,7 +436,9 @@ impl RequisiteGraph {
             after_another: first(&|node| match node.entry {
                 Entry::ByPlacement => true,
                 Entry::ByCourse => {
-                    node.number < ADVANCED && !node.own_subjects_named.contains(subject)
+                    node.number < ADVANCED
+                        && node.one_course_away
+                        && !node.own_subjects_named.contains(subject)
                 }
                 Entry::WithoutCourse | Entry::Closed => false,
             }),
@@ -429,6 +449,20 @@ impl RequisiteGraph {
 }
 
 impl Node {
+    /// Whether no course has to come before it.
+    fn is_first_step(&self) -> bool {
+        matches!(self.entry, Entry::WithoutCourse | Entry::ByPlacement)
+    }
+
+    /// Whether `code`, as a requisites tree prints it, names it.
+    fn is_named(&self, code: &str) -> bool {
+        entry::listings(code).any(|(subject, number)| {
+            self.named_as
+                .iter()
+                .any(|(own, own_number)| *own == subject && own_number == number)
+        })
+    }
+
     fn starting(&self) -> StartingCourse {
         StartingCourse {
             course_id: self.id.clone(),
@@ -439,7 +473,7 @@ impl Node {
 
 /// `course` as a node without its links, with `newest` the newest term in the
 /// data.
-fn node(course: CourseFacts, newest: Option<i64>) -> Node {
+fn node(course: &CourseFacts, newest: Option<i64>) -> Node {
     // How long ago it was last offered, in term codes: 10 are a year.
     let ago = newest
         .zip(course.newest_term)
@@ -456,6 +490,14 @@ fn node(course: CourseFacts, newest: Option<i64>) -> Node {
             .requisites
             .as_ref()
             .map_or(Entry::Closed, |r| Entry::of(r.coverage, tree)),
+        one_course_away: false,
+        named_as: course
+            .listings
+            .iter()
+            .filter_map(|(_, abbreviation)| {
+                Some((entry::bare(abbreviation), course.number.clone()?))
+            })
+            .collect(),
         own_subjects_named: course
             .listings
             .iter()
@@ -470,9 +512,13 @@ fn node(course: CourseFacts, newest: Option<i64>) -> Node {
             .as_deref()
             .and_then(|number| number.parse().ok())
             .unwrap_or(u32::MAX),
-        subjects: course.listings.into_iter().map(|(code, _)| code).collect(),
+        subjects: course
+            .listings
+            .iter()
+            .map(|(code, _)| code.clone())
+            .collect(),
         reach: Reach::default(),
-        id: course.course_id,
+        id: course.course_id.clone(),
     }
 }
 

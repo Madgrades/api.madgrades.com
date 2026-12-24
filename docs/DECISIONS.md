@@ -368,7 +368,11 @@ a new entry, not an edit.
   requisites' tree instead, print the catalog's own words on every course,
   and list all that qualify by course number, since a cut at 4 dropped
   courses before the site could filter.
-  In the 2026-27 Guide they give 337 cards in 101 subjects. They are new
+  A course after others' courses must need only ones that need none
+  themselves: without that, CIV ENGR 340 and E C E 230 passed for first
+  courses, two or three courses deep. Sophomore standing doesn't count as
+  open, since a first-year can't enroll. In the 2026-27 Guide they give 286
+  cards in 92 subjects. #339. They are new
   fields rather than a new meaning for the old ones because the live site's
   tests, which run against every new server, expect the old lists; those
   still work, less courses whose requisites weren't fully read, and can go

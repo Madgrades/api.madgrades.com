@@ -361,8 +361,26 @@ fn puts_placement_and_other_subjects_courses_after_another() {
         listings: vec![("1".to_owned(), "M S & E".to_owned())],
         ..needs("202", "PHYSICS 103")
     };
+    let other = |id: &str, subject: &str, number: &str, tree| {
+        with_tree(
+            CourseFacts {
+                number: Some(number.to_owned()),
+                listings: vec![(subject.to_owned(), subject.to_owned())],
+                ..course(id, 1272, false, &[])
+            },
+            Coverage::Full,
+            tree,
+        )
+    };
+    let placement = json!({"type": "placement", "targets": ["MATH 221"]});
+    let after = |code: &str| json!({"type": "course", "code": code});
     let graph = leading(
         &[
+            other("calculus", "MATH", "221", placement.clone()),
+            other("calculus 2", "MATH", "222", after("MATH 221")),
+            other("algebra", "MATH", "320", placement),
+            // Two courses deep, as E C E 230 is.
+            needs("230", "MATH 222"),
             with_tree(
                 numbered("500"),
                 Coverage::Full,
@@ -379,7 +397,14 @@ fn puts_placement_and_other_subjects_courses_after_another() {
             elsewhere,
             numbered("101"),
         ],
-        &[("202", "101")],
+        &[
+            ("202", "101"),
+            ("201", "calculus"),
+            ("calculus 2", "calculus"),
+            ("399", "calculus"),
+            ("230", "calculus 2"),
+            ("400", "algebra"),
+        ],
     );
     expect_that!(
         firsts(&graph, "1"),

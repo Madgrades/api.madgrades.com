@@ -19,7 +19,7 @@ use crate::{
 /// The budget of the program page with the longest requirements, about 1.5
 /// times what it takes on a runner. It names 425 courses, and most of the
 /// time is reading the subjects and titles of their 8,600 offerings, which
-/// course-db has no table of by course.
+/// course-db has no table of by course: #340.
 const LONGEST_PROGRAM_MS: f64 = 40.0;
 
 /// A request to one of the pages.
