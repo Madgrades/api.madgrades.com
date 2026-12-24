@@ -1,6 +1,6 @@
 //! Tests serving the API over a socket.
 
-use std::time::Duration;
+use std::{io, net::SocketAddr, path::Path, time::Duration};
 
 use madgrades_api::{
     AppState, Config,
@@ -11,6 +11,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::oneshot,
+    task::JoinHandle,
 };
 
 /// A gRPC-Web call to `VersionService.GetVersion` over HTTP/1.1, with an empty
@@ -23,23 +24,22 @@ const GET_VERSION: &[u8] = b"POST /madgrades.v2.VersionService/GetVersion HTTP/1
     \r\n\
     \0\0\0\0\0";
 
-#[tokio::test]
-async fn serves_until_shutdown() {
+/// Starts a server on the release in `dir`, and returns its address, what
+/// tells it to stop and its task.
+async fn start(dir: &Path) -> (SocketAddr, oneshot::Sender<()>, JoinHandle<io::Result<()>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let dir = TempDir::new().unwrap();
-    let version = crate::support::write_release(dir.path()).await;
     let config = Config {
         addr,
         updates: Updates {
-            data_dir: dir.path().to_owned(),
+            data_dir: dir.to_owned(),
             interval: None,
             github_token: None,
             pin: ReleasePin::Latest,
         },
-        api_db: dir.path().join("api.sqlite"),
+        api_db: dir.join("api.sqlite"),
         backups: Some(Backups {
-            dir: dir.path().join("backups"),
+            dir: dir.join("backups"),
             kept: 2,
         }),
         ..Config::default()
@@ -52,6 +52,36 @@ async fn serves_until_shutdown() {
             let _ = shutdown_received.await;
         },
     ));
+    (addr, shutdown, server)
+}
+
+/// A client that sends half a request and then nothing can't hold a server
+/// that is told to stop.
+#[tokio::test]
+async fn stops_despite_a_silent_client() {
+    let dir = TempDir::new().unwrap();
+    crate::support::write_release(dir.path()).await;
+    let (addr, shutdown, server) = start(dir.path()).await;
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    client.write_all(&GET_VERSION[..40]).await.unwrap();
+    // A whole call on a later connection: the server has the first by then.
+    let mut other = TcpStream::connect(addr).await.unwrap();
+    other.write_all(GET_VERSION).await.unwrap();
+    other.read_to_end(&mut Vec::new()).await.unwrap();
+
+    shutdown.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(10), server)
+        .await
+        .expect("the server stops")
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn serves_until_shutdown() {
+    let dir = TempDir::new().unwrap();
+    let version = crate::support::write_release(dir.path()).await;
+    let (addr, shutdown, server) = start(dir.path()).await;
 
     // It serves the release in its data directory once it's open.
     let get_version = async || {
