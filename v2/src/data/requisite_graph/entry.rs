@@ -11,9 +11,11 @@ use crate::data::queries::requisites::Coverage;
 /// course, consent or program to their name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Entry {
-    /// Neither a placement score nor a course comes first.
+    /// Neither a placement score, a general education requirement nor a
+    /// course comes first.
     WithoutCourse,
-    /// A placement score is enough.
+    /// A placement score is enough, one that meets a general education
+    /// requirement (Communication A or Quantitative Reasoning A) included.
     ByPlacement,
     /// Another course, or credits, comes first.
     ByCourse,
@@ -100,8 +102,12 @@ impl Default for Allowed<'_> {
 fn lets_in(node: &Value, allowed: &Allowed<'_>) -> bool {
     let mut parts = array(node, "args");
     match text(node, "type") {
-        "none" | "gened" => true,
+        "none" => true,
         "placement" => allowed.placement,
+        // A new student has met neither: a placement score meets it, or a
+        // first course such as MATH 112. QR-B's courses need others.
+        "gened" if matches!(text(node, "code"), "QR-A" | "COMM-A") => allowed.placement,
+        "gened" => allowed.credits,
         "course" => (allowed.course)(text(node, "code")),
         "credits" => allowed.credits,
         "and" | "concurrent" => parts.all(|part| lets_in(part, allowed)),
@@ -207,16 +213,17 @@ mod tests {
 
     #[gtest]
     fn reads_the_easiest_way_in() {
-        let gened = json!({"type": "gened", "code": "qr-a"});
+        let gened = json!({"type": "gened", "code": "QR-A"});
         let consent = json!({"type": "consent", "of": "instructor"});
         let program = json!({"type": "program", "verb": "declared", "names": ["Nursing"]});
         let credits = json!({"type": "credits", "count": 3, "subject": "ART"});
         let unparsed = json!({"type": "unparsed", "text": "CONC[X] is required"});
         for (tree, expected) in [
             (json!({"type": "none"}), Entry::WithoutCourse),
-            (gened.clone(), Entry::WithoutCourse),
+            (gened.clone(), Entry::ByPlacement),
+            (json!({"type": "gened", "code": "QR-B"}), Entry::ByCourse),
             // COMP SCI 200: the other way in changes nothing.
-            (or(&[gened.clone(), program.clone()]), Entry::WithoutCourse),
+            (or(&[gened.clone(), program.clone()]), Entry::ByPlacement),
             (placement("MATH 96"), Entry::ByPlacement),
             // MATH 221.
             (

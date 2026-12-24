@@ -364,14 +364,16 @@ a new entry, not an edit.
   showed from it, 33 had no way in without a consent, a declared program or
   a junior or higher standing. It also put CHEM 103, which a math placement
   opens, with the follow-on courses, and an unread text counted as needing
-  nothing. `first_courses` and `first_courses_after_another` read the
+  nothing. `first_courses` and `gated_first_courses` read the
   requisites' tree instead, print the catalog's own words on every course,
   and list all that qualify by course number, since a cut at 4 dropped
   courses before the site could filter.
   A course after others' courses must need only ones that need none
   themselves: without that, CIV ENGR 340 and E C E 230 passed for first
   courses, two or three courses deep. Sophomore standing doesn't count as
-  open, since a first-year can't enroll. In the 2026-27 Guide they give 286
+  open, since a first-year can't enroll, and a course that needs QR-A
+  or Communication A is with the placement ones: a new student has met
+  neither. In the 2026-27 Guide they give 286
   cards in 92 subjects. #339. They are new
   fields rather than a new meaning for the old ones because the live site's
   tests, which run against every new server, expect the old lists; those

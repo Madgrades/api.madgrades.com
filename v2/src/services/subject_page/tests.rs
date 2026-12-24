@@ -263,7 +263,7 @@ async fn shows_where_to_start_only_when_asked() {
         elements_are![eq(&("COMP SCI 252, E C E 252".to_owned(), 3, 1, 1, true))]
     );
     expect_that!(page.first_courses[0].requisites_text, eq("None"));
-    expect_that!(page.first_courses_after_another, is_empty());
+    expect_that!(page.gated_first_courses, is_empty());
     let source = page.starting_courses_source.clone().unwrap_or_default();
     expect_that!(
         (
@@ -295,7 +295,7 @@ async fn prints_the_requisites_of_a_first_course_placement_opens() {
     .await;
     expect_that!(page.first_courses, is_empty());
     expect_that!(
-        page.first_courses_after_another
+        page.gated_first_courses
             .iter()
             .map(|c| (c.codes.join(", "), c.requisites_text.clone()))
             .collect::<Vec<_>>(),

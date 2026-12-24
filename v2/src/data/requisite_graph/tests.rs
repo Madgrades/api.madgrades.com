@@ -260,7 +260,7 @@ fn survives_a_cycle() {
 fn firsts(graph: &RequisiteGraph, subject: &str) -> (Vec<String>, Vec<String>) {
     let start = graph.where_to_start(subject);
     let ids = |courses: Vec<StartingCourse>| courses.into_iter().map(|c| c.course_id).collect();
-    (ids(start.first), ids(start.after_another))
+    (ids(start.first), ids(start.gated))
 }
 
 /// A graph where each of `courses` leads to 3 courses, whose own links are
@@ -356,7 +356,7 @@ fn a_first_course_is_undergraduate_offered_lately_and_leads_to_enough() {
 }
 
 #[gtest]
-fn puts_placement_and_other_subjects_courses_after_another() {
+fn puts_placement_and_other_subjects_courses_gated() {
     let elsewhere = CourseFacts {
         listings: vec![("1".to_owned(), "M S & E".to_owned())],
         ..needs("202", "PHYSICS 103")
@@ -424,7 +424,7 @@ fn never_says_an_unread_course_needs_nothing() {
             with_tree(
                 numbered("102"),
                 Coverage::Partial,
-                json!({"type": "and", "args": [{"type": "gened", "code": "qr-a"}, unparsed]}),
+                json!({"type": "and", "args": [{"type": "gened", "code": "QR-A"}, unparsed]}),
             ),
             CourseFacts {
                 requisites: None,
@@ -463,7 +463,7 @@ async fn loads_the_fixture_s_links() {
     let math = graph.where_to_start("600");
     expect_that!(math.first, is_empty());
     expect_that!(
-        math.after_another,
+        math.gated,
         elements_are![field!(StartingCourse.course_id, eq(MATH_221))]
     );
     expect_that!(math.starting, is_empty());

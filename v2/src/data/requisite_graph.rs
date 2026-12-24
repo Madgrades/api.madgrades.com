@@ -107,12 +107,12 @@ pub struct WhereToStart {
     pub first: Vec<StartingCourse>,
     /// The first courses that need a placement score, or a course of another
     /// subject, by course number.
-    pub after_another: Vec<StartingCourse>,
+    pub gated: Vec<StartingCourse>,
     /// Up to 4 courses whose requisites name no course, those that lead to
     /// the most first. `first` replaces it.
     pub starting: Vec<StartingCourse>,
     /// Up to 4 courses whose requisites name a course, those that lead to
-    /// the most first. `after_another` replaces it.
+    /// the most first. `gated` replaces it.
     pub next_steps: Vec<StartingCourse>,
 }
 
@@ -121,7 +121,7 @@ impl WhereToStart {
     pub fn courses(&self) -> impl Iterator<Item = &StartingCourse> {
         self.first
             .iter()
-            .chain(&self.after_another)
+            .chain(&self.gated)
             .chain(&self.starting)
             .chain(&self.next_steps)
     }
@@ -433,7 +433,7 @@ impl RequisiteGraph {
         };
         WhereToStart {
             first: first(&|node| node.entry == Entry::WithoutCourse),
-            after_another: first(&|node| match node.entry {
+            gated: first(&|node| match node.entry {
                 Entry::ByPlacement => true,
                 Entry::ByCourse => {
                     node.number < ADVANCED

@@ -76,7 +76,7 @@ message ShowSubjectPageRequest {
   // empty.
   string order_by = 5 [(google.api.field_behavior) = OPTIONAL];
 
-  // Whether to return `first_courses`, `first_courses_after_another`,
+  // Whether to return `first_courses`, `gated_first_courses`,
   // `starting_courses` and `next_steps`.
   bool include_starting_courses = 20 [(google.api.field_behavior) = OPTIONAL];
 
@@ -122,12 +122,13 @@ message ShowSubjectPageResponse {
   // When the request sets `include_starting_courses`, up to 4 of the subject's
   // courses whose requisites name no course and that lead to other
   // courses, the ones that lead to the most first. Never ranked by grades.
+  // A course whose requisites weren't fully read is left out.
   // `first_courses` replaces it.
   repeated StartingCourse starting_courses = 20;
 
   // When the request sets `include_starting_courses`, up to 4 of the subject's
   // courses whose requisites name a course and that lead to other courses,
-  // the ones that lead to the most first. `first_courses_after_another`
+  // the ones that lead to the most first. `gated_first_courses`
   // replaces it.
   repeated StartingCourse next_steps = 21;
 
@@ -153,17 +154,18 @@ message ShowSubjectPageResponse {
   // under 700, offered in the last 3 academic years, named directly or
   // through others by the requisites of at least 3 courses offered in the
   // last 5, and with requisites that course-db read. A course is left out
-  // when every way into it needs a consent, a program or a standing above
-  // first-year; one that needs a general education requirement isn't. All of
-  // them, by course number, never ranked by grades.
+  // when every way into it needs a general education requirement, a consent,
+  // a program or a standing above first-year. All of them, by course number,
+  // never ranked by grades.
   repeated StartingCourse first_courses = 25;
 
   // When the request sets `include_starting_courses`, the subject's other
   // first courses, held to the same rules but for sophomore standing, which
-  // may be needed beside: those a placement score opens, and those numbered
+  // may be needed beside: those a placement score opens, by itself or by
+  // meeting Communication A or Quantitative Reasoning A, and those numbered
   // under 400 that need only courses of other subjects, each of which needs
   // no course itself. All of them, by course number.
-  repeated StartingCourse first_courses_after_another = 26;
+  repeated StartingCourse gated_first_courses = 26;
 }
 
 // The students enrolled in a subject's courses in one term.
@@ -204,7 +206,7 @@ message StartingCourse {
 
   // The course's requisites exactly as the newest catalog prints them, such
   // as `MATH 217 or 221`, or `None`. Never empty for a course in
-  // `first_courses` or `first_courses_after_another`.
+  // `first_courses` or `gated_first_courses`.
   string requisites_text = 7;
 }
 
