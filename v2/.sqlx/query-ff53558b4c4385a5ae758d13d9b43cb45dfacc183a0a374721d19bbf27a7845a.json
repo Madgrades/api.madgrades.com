@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Every subject each course was ever listed under. A course has a row per\n-- term and subject, so they're made distinct before the subjects are read.\nWITH listed AS MATERIALIZED (\n  SELECT DISTINCT\n    course_offering.course_id,\n    offering.subject_code\n  FROM JSON_EACH(?1) AS ids\n  CROSS JOIN course_offerings AS course_offering\n    ON ids.value = course_offering.course_id\n  CROSS JOIN offerings AS offering\n    ON course_offering.course_offering_id = offering.course_offering_id\n)\n\nSELECT\n  listed.course_id AS \"course_id!\",\n  subject.subject_code AS \"subject_code!\"\nFROM listed\nINNER JOIN subjects AS subject ON listed.subject_code = subject.subject_code\nORDER BY listed.course_id, subject.abbreviation\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "course_offerings",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "subject_code!",
+        "ordinal": 1,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "subjects",
+            "name": "subject_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "ff53558b4c4385a5ae758d13d9b43cb45dfacc183a0a374721d19bbf27a7845a"
+}
