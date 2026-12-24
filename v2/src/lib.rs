@@ -204,13 +204,13 @@ fn request_host(request: &Request) -> Option<String> {
 }
 
 /// How long [`serve`] waits for requests in flight once it is told to stop.
-/// The site gives a call 8 s in all, and nearly every call takes well under 1 s.
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longer than the 8 s the site gives a call, shorter than Docker's 30 s.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Serves the API on `listener` until `shutdown` completes, then waits up to
-/// [`DRAIN_TIMEOUT`] for requests in flight to finish. Before it accepts a connection, it opens the
-/// newest course-db release on disk, if there's one. Meanwhile it gets the
-/// course data and keeps it up to date, backs `api.sqlite` up, drops idle
+/// [`DRAIN_TIMEOUT`] for requests in flight to finish. Before it accepts a
+/// connection, it opens the newest course-db release on disk, if there's one.
+/// Meanwhile it gets the course data and keeps it up to date, backs `api.sqlite` up, drops idle
 /// rate limit buckets and records when tokens were last used.
 /// Until it has the course data, the services answer `UNAVAILABLE`.
 ///

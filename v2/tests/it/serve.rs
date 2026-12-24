@@ -70,7 +70,7 @@ async fn stops_despite_a_silent_client() {
     other.read_to_end(&mut Vec::new()).await.unwrap();
 
     shutdown.send(()).unwrap();
-    tokio::time::timeout(Duration::from_secs(10), server)
+    tokio::time::timeout(Duration::from_secs(20), server)
         .await
         .expect("the server stops")
         .unwrap()
