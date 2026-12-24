@@ -114,11 +114,19 @@ message ShowSearchPageRequest {
 
   // Guide course designations' slugs, such as
   // `core-gened/social-and-behavioral-science`: only courses whose Course
-  // Designation line in the newest Guide has every one of them. Take a slug
-  // from a `CourseDesignation.slug`, as `Suggest` returns, or from the course
-  // page's designations; clients never compute one. A slug that names no
-  // designation is `INVALID_ARGUMENT`. Empty for any.
+  // Designation line in the newest Guide has at least one of each
+  // category's. Designations of one category, such as Breadth: Humanities
+  // and Breadth: Literature, are alternatives, so a course needs any of
+  // them; across categories, such as those and Level: Advanced, it needs
+  // all. Take a slug from a `CourseDesignation.slug`, as `Suggest` and
+  // `all_designations` return, or from the course page's designations;
+  // clients never compute one. A slug that names no designation is
+  // `INVALID_ARGUMENT`. Empty for any.
   repeated string designations = 10 [(google.api.field_behavior) = OPTIONAL];
+
+  // Whether to return every designation in `all_designations`, for a
+  // filter that offers them.
+  bool list_designations = 11 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Everything madgrades.com's search page shows, shaped as it shows it.
@@ -167,6 +175,11 @@ message ShowSearchPageResponse {
   // Up to 5 undergraduate programs every word of the query names, as
   // `Suggest` finds them, on the first page when a query was given.
   SearchPagePrograms matching_programs = 11;
+
+  // Every designation in the newest Guide, the most courses first, then by
+  // slug, when the request's `list_designations` is set; empty otherwise.
+  // Their course counts are the Guide's, not the search's.
+  repeated CourseDesignation all_designations = 12;
 }
 
 // The programs a search's words name: majors, options, certificates and
