@@ -45,6 +45,7 @@ async fn found(server: &Server, query: &str) -> (Vec<String>, Vec<String>, i32) 
         .suggest(server.site_request(SuggestRequest {
             query: query.to_owned(),
             limit: 10,
+            ..SuggestRequest::default()
         }))
         .await
         .unwrap()

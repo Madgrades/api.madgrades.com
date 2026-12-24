@@ -205,6 +205,7 @@ fn designation_calls(designation: &str) -> Vec<Call> {
             Rpc::Suggest(SuggestRequest {
                 query: "gen ed social".to_owned(),
                 limit: 0,
+                ..SuggestRequest::default()
             }),
         ),
     ]
@@ -229,6 +230,7 @@ fn typical_calls() -> Vec<Call> {
                     Rpc::Suggest(SuggestRequest {
                         query: query.to_owned(),
                         limit: 0,
+                        ..SuggestRequest::default()
                     }),
                 ),
             ]

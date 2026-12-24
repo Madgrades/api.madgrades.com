@@ -46,7 +46,9 @@ use sqlx::{AssertSqlSafe, FromRow, SqliteConnection, SqlitePool, sqlite::SqliteR
 use tokio::task::spawn_blocking;
 
 pub use self::{
-    designations::{DesignatedCourses, Designation, Designations, courses_matching, slug},
+    designations::{
+        DesignatedCourses, Designation, Designations, Suggested, courses_matching, slug,
+    },
     exact::{ExactMatch, exact_match},
     programs::{Found as FoundPrograms, Programs},
     titles::Titles,
@@ -150,6 +152,33 @@ impl Query {
     ///
     /// Returns [`Error::InvalidArgument`] if it isn't valid.
     pub fn parse(query: &str) -> Result<Self> {
+        let parsed = Self::parse_any_length(query)?;
+        if parsed.words.len() > MAX_WORDS {
+            return Err(Error::InvalidArgument(format!(
+                "query can have at most {MAX_WORDS} different words."
+            )));
+        }
+        Ok(parsed)
+    }
+
+    /// Parses `query` as [`Query::parse`] does, but keeps only the first
+    /// [`MAX_WORDS`] distinct words of a longer one: a search box asks as
+    /// someone types, who shouldn't lose their suggestions at one more word.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidArgument`] if it's empty or longer than
+    /// [`MAX_QUERY_BYTES`].
+    pub fn parse_start(query: &str) -> Result<Self> {
+        let mut parsed = Self::parse_any_length(query)?;
+        if parsed.words.len() > MAX_WORDS {
+            parsed.words.truncate(MAX_WORDS);
+            parsed.last = MAX_WORDS - 1;
+        }
+        Ok(parsed)
+    }
+
+    fn parse_any_length(query: &str) -> Result<Self> {
         if query.trim().is_empty() {
             return Err(Error::InvalidArgument("query is required.".to_owned()));
         }
@@ -165,11 +194,6 @@ impl Query {
                 words.push(word);
                 words.len() - 1
             });
-        }
-        if words.len() > MAX_WORDS {
-            return Err(Error::InvalidArgument(format!(
-                "query can have at most {MAX_WORDS} different words."
-            )));
         }
         Ok(Self { words, last })
     }

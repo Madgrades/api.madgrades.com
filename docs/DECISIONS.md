@@ -590,3 +590,18 @@ a new entry, not an edit.
   term. It is a new field, `graded_per_year`, because the site's
   screenshots show the old one and the site can only pin an API image
   built from main; the old field goes once the site reads the new one.
+- **A designation's list holds every course the Guide counts for it**
+  (2026-12-24). The 2026-27 Guide says a course with "or" in its Breadth
+  designation "is eligible to count in one Breadth area, but not both"
+  (undergraduate PDF, page 440) and that Natural Science & Wellness +
+  Laboratory courses "also meet the definitions for the Natural Science &
+  Wellness designation" (courses PDF, page 4). A list by exact label left
+  out 220 of 839 Humanities courses and 447 of 820 Natural Science &
+  Wellness ones. So the server puts an "or" label's courses in each part's
+  list and + Lab's in the plain one's, and an "or" label's slug, which old
+  links have, stands for its parts. Rejected: matching on the site, since
+  the filter, its counts, paging and suggestions all come from one list on
+  the server; and putting Literature under Humanities, or Biological and
+  Physical Science under Natural Science, since the Guide has that as some
+  degrees' rule and not the label's, and those degrees also need credits in
+  each. A course's own printed labels don't change.
