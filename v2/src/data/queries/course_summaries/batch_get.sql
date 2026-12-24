@@ -3,6 +3,11 @@ WITH newest AS (
   FROM course_offerings
 ),
 
+newest_graded AS (
+  SELECT MAX(term_code) AS code
+  FROM grades
+),
+
 course_terms AS (
   SELECT
     course_id,
@@ -14,7 +19,8 @@ course_terms AS (
     c_count,
     d_count,
     f_count,
-    term_code > (SELECT newest.code FROM newest) - ?2 AS recent
+    term_code > (SELECT newest.code FROM newest) - ?2 AS recent,
+    term_code > (SELECT newest_graded.code FROM newest_graded) - ?2 AS recently_graded
   FROM mv_course_terms
   WHERE course_id IN (SELECT ids.value FROM JSON_EACH(?1) AS ids)
 ),
@@ -26,7 +32,7 @@ term_totals AS (
     JSON_GROUP_ARRAY(term_code) FILTER (WHERE recent) AS recent_term_codes,
     COALESCE(
       SUM(a_count + ab_count + b_count + bc_count + c_count + d_count + f_count)
-      FILTER (WHERE recent),
+      FILTER (WHERE recently_graded),
       0
     ) AS recent_graded
   FROM course_terms

@@ -236,8 +236,10 @@ message SearchPageCourse {
   // any of them.
   repeated Term recent_terms = 7;
 
-  // How many A to F grades the course gave a year on average over the same
-  // 3 years: its A to F grades in `recent_terms` divided by 3, or 0 if none.
+  // How many A to F grades the course gave a year on average over the last 3
+  // academic years with grades, counting back from the newest term in the data
+  // that has any, or 0 if none. A term is listed before its grades are
+  // reported, so these years can start and end before those of `recent_terms`.
   double recent_graded_per_year = 8;
 
   // When the course matched through a matching instructor, that instructor

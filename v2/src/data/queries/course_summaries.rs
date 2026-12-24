@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use super::{grades::Distribution, ids_json};
 use crate::data::{Database, Result};
 
-/// How many academic years count as recent, back from the newest term.
+/// How many academic years count as recent: back from the newest term for the
+/// terms a course was offered in, and from the newest term with grades for
+/// its grades, since a term is listed months before its grades are.
 pub const RECENT_YEARS: i64 = 3;
 
 /// The term code threshold for recent terms: terms strictly greater than this
@@ -37,8 +39,9 @@ pub struct CourseSummary {
     /// last [`RECENT_YEARS`] academic years, counting back from the newest
     /// term in the data, oldest first.
     pub recent_term_codes: Vec<i64>,
-    /// The course's A to F grades in those terms divided by
-    /// [`RECENT_YEARS`], 0 without any.
+    /// The course's A to F grades in the last [`RECENT_YEARS`] academic years
+    /// with grades, counting back from the newest term in the data with any,
+    /// divided by [`RECENT_YEARS`]; 0 without any.
     pub recent_graded_per_year: f64,
 }
 
@@ -54,8 +57,8 @@ pub async fn batch_get(
 ) -> Result<HashMap<String, CourseSummary>> {
     let ids = ids_json(ids);
     // A term's code is its academic year times 10 plus its season, so the
-    // same season `RECENT_YEARS` years before the newest term is this much
-    // less, and the terms after it are the last `RECENT_YEARS` years'.
+    // same season `RECENT_YEARS` years before a term is this much less, and
+    // the terms after it are the `RECENT_YEARS` years up to that term.
     let window = 10 * RECENT_YEARS;
     let rows = sqlx::query_file!(
         "src/data/queries/course_summaries/batch_get.sql",
@@ -146,9 +149,11 @@ mod tests {
 
     #[gtest]
     #[tokio::test]
-    async fn counts_the_last_three_academic_years_back_from_the_newest_term() {
-        // Spring 2026 becomes the newest term, so the window starts after
-        // Spring 2023: Summer 2023 is in it.
+    async fn counts_terms_back_from_the_newest_and_grades_from_the_newest_graded() {
+        // Spring 2026 becomes the newest term, without grades yet, so the
+        // terms start after Spring 2023. Fall 2024 is the newest with
+        // grades, so those start after Fall 2021: Spring 2022's count and
+        // Fall 2021's don't.
         let fixture = Fixture::new().await;
         let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(fixture.path()))
             .await
@@ -158,7 +163,9 @@ mod tests {
              INSERT INTO mv_course_terms (course_id, term_code, a_count, ab_count, b_count,
                  bc_count, c_count, d_count, f_count, s_count, u_count, cr_count, n_count,
                  p_count, i_count, nw_count, nr_count, other_count, grade_reports)
-             VALUES ('cac576c6-784e-3f56-8a53-6000c77c9a70', 1234, 1000, 0, 0, 0, 0, 0, 0,
+             VALUES ('cac576c6-784e-3f56-8a53-6000c77c9a70', 1222, 1000, 0, 0, 0, 0, 0, 0,
+                     0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
+                    ('cac576c6-784e-3f56-8a53-6000c77c9a70', 1224, 200, 0, 0, 0, 0, 0, 0,
                      0, 0, 0, 0, 0, 0, 0, 0, 0, 1),
                     ('cac576c6-784e-3f56-8a53-6000c77c9a70', 1236, 30, 0, 0, 0, 0, 0, 0,
                      7, 0, 0, 0, 0, 0, 0, 0, 0, 1);",
@@ -180,7 +187,7 @@ mod tests {
         expect_that!(cs_252.last_term_code, eq(1252));
         expect_that!(
             cs_252.recent_graded_per_year,
-            eq(per_year(before.graded() + 30))
+            eq(per_year(before.graded() + 200 + 30))
         );
     }
 }

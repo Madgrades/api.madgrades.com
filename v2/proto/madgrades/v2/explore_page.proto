@@ -152,9 +152,11 @@ message ExploreRow {
   // any of them, and for instructors and subjects.
   repeated Term recent_terms = 10;
 
-  // How many A to F grades the course gave a year on average over the same
-  // 3 years: its A to F grades in `recent_terms` divided by 3. 0 without
-  // any, and for instructors and subjects.
+  // How many A to F grades the course gave a year on average over the last 3
+  // academic years with grades, counting back from the newest term in the data
+  // that has any. 0 without any, and for instructors and subjects. A term is
+  // listed before its grades are reported, so these years can start and end
+  // before those of `recent_terms`.
   double recent_graded_per_year = 11;
   // How many courses the instructor taught a section of, or the subject
   // lists, in every term; 0 for courses.

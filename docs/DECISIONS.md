@@ -407,7 +407,9 @@ a new entry, not an edit.
      subject's own courses. In a tier that matches some words, it is
      matching more of them;
   3. taught in the last 3 academic years, the subject page's window;
-  4. A to F students in those years;
+  4. A to F students in the last 3 academic years with grades, which end
+     at the newest graded term: a listed term without grades yet would
+     count as an empty one;
   5. BM25 times all-time popularity, which orders the older courses.
 
   Grades never count. Ranking on students a year alone, without step 2,
