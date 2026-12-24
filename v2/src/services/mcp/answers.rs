@@ -118,7 +118,7 @@ impl CourseItem {
             gpa: course.gpa.map(|gpa| round(gpa, 2)),
             graded: course.graded,
             last_term: summary.map(|s| DataTerm::new(s.last_term_code).display_name),
-            recent_graded_per_year: summary.map(|s| round(s.recent_graded_per_year, 1)),
+            recent_graded_per_year: summary.map(|s| round(s.graded_per_year, 1)),
             link: PageLink::new(site, site.course(course, None, None)),
         }
     }
@@ -811,7 +811,7 @@ impl ComparedCourse {
             grades: grades(page.cumulative.as_ref()),
             first_term: term_name(page.first_term.as_ref()),
             last_term: term_name(page.last_term.as_ref()),
-            recent_graded_per_year: summary.map(|s| round(s.recent_graded_per_year, 1)),
+            recent_graded_per_year: summary.map(|s| round(s.graded_per_year, 1)),
             link: PageLink::new(site, site.course(&course, None, None)),
             course,
         }

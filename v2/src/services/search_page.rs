@@ -827,7 +827,9 @@ fn card(
         grades: summary.grades,
         last_term: summary.last_term,
         recent_terms: summary.recent_terms,
+        #[expect(deprecated, reason = "the site reads it until it switches")]
         recent_graded_per_year: summary.recent_graded_per_year,
+        graded_per_year: summary.graded_per_year,
         matched_instructor,
         exact_match: false,
         term_graded: None,

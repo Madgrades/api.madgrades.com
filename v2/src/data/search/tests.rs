@@ -205,6 +205,7 @@ fn empty_index() -> (Runtime, SqlitePool) {
          CREATE TABLE subject_grades (subject_code TEXT, graded);
          CREATE TABLE instructor_grades (instructor_id TEXT, graded);
          CREATE TABLE course_offerings (term_code INTEGER);
+         CREATE TABLE grades (term_code INTEGER);
          CREATE TABLE mv_course_terms (course_id TEXT, term_code INTEGER, a_count INTEGER, \
            ab_count INTEGER, b_count INTEGER, bc_count INTEGER, c_count INTEGER, \
            d_count INTEGER, f_count INTEGER);",

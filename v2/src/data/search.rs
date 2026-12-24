@@ -528,7 +528,7 @@ where
 ///
 /// Then `recent_graded`, taught in the last
 /// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS), the
-/// subject page's window, most A to F grades in them first ([`prepare`]);
+/// subject page's window, most A to F students a year first ([`prepare`]);
 /// and last `relevance`, BM25 weighted by all-time popularity. BM25 alone
 /// ranks the shortest row first among courses that match alike, such as
 /// every COMP SCI course for "comp sci", and all-time popularity lets a
@@ -617,9 +617,9 @@ fn words_matched(query: &Query, matches: &Match, typos: bool) -> String {
 }
 
 /// A course's A to F grades in the last
-/// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS), NULL if
-/// it wasn't taught in them ([`prepare`]), for a query that joins the course
-/// as `course`.
+/// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS) with
+/// grades, NULL if it wasn't taught lately ([`prepare`]), for a query that
+/// joins the course as `course`.
 const RECENT_GRADED: &str = "(SELECT recent.graded FROM temp.course_recent_graded AS recent \
      WHERE recent.course_id = course.course_id)";
 
@@ -738,11 +738,11 @@ impl Vocabularies {
 /// Prepares a connection for searching: an `fts5vocab` table of each search
 /// table's words, for correcting typos, and `course_recent_graded`, each
 /// course offered in the last
-/// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS) with its
-/// A to F grades in them, which ranking reads for each match. Temporary
-/// tables belong to their connection, so each new one needs this; the totals
-/// take about 15 ms, where summing each match's terms in every search took
-/// about as long as ranking them.
+/// [`RECENT_YEARS`](super::queries::course_summaries::RECENT_YEARS) with the
+/// A to F grades `course_summaries` counts, which ranking reads for each
+/// match. Temporary tables belong to their connection, so each new one needs
+/// this; the totals take a few tens of ms, where summing each match's terms in
+/// every search took about as long as ranking them.
 ///
 /// # Errors
 ///
@@ -775,7 +775,7 @@ pub async fn prepare(conn: &mut SqliteConnection) -> sqlx::Result<()> {
     .execute(&mut *conn)
     .await?;
     // A term's code is its academic year times 10 plus its season, as
-    // `course_summaries` reads the window.
+    // `course_summaries` reads the windows.
     sqlx::query(include_str!("search/recent_graded.sql"))
         .bind(10 * course_summaries::RECENT_YEARS)
         .execute(&mut *conn)

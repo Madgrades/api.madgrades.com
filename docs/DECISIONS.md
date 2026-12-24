@@ -565,3 +565,12 @@ a new entry, not an edit.
   refused, as before. Sources:
   [`user_version`](https://www.sqlite.org/pragma.html#pragma_user_version),
   [sqlx's `Migrator`](https://docs.rs/sqlx/latest/sqlx/migrate/struct.Migrator.html).
+- **Students a year count back from the newest term with grades**
+  (2026-12-24, #336). They were the A to F grades of the last 3 academic
+  years back from the newest listed term, divided by 3. A term is listed
+  months before its grades are reported, so it counted as an empty one and
+  the number was 17% too low at the median. Search ranks by the new number,
+  still among the courses offered in the 3 years up to the newest listed
+  term. It is a new field, `graded_per_year`, because the site's
+  screenshots show the old one and the site can only pin an API image
+  built from main; the old field goes once the site reads the new one.

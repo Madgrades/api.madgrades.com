@@ -143,6 +143,7 @@ pub(super) struct WireSummary {
     pub(super) last_term: Option<Term>,
     pub(super) recent_terms: Vec<Term>,
     pub(super) recent_graded_per_year: f64,
+    pub(super) graded_per_year: f64,
 }
 
 /// The summary of the course with `id` in `summaries` as its wire fields,
@@ -164,6 +165,7 @@ pub(super) fn wire_summary(
             .map(|&code| term(code))
             .collect::<Result<_, _>>()?,
         recent_graded_per_year: summary.recent_graded_per_year,
+        graded_per_year: summary.graded_per_year,
     })
 }
 
