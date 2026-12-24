@@ -340,6 +340,28 @@ async fn shows_a_course_s_grades_and_when_it_was_offered() {
 
 #[gtest]
 #[tokio::test]
+#[expect(deprecated, reason = "the site reads the field until it switches")]
+async fn keeps_the_old_students_a_year_until_the_site_reads_the_new_one() {
+    // With Spring 2026 listed but not graded, Spring 2022's 300 students are
+    // too old for the old number and count in the new one.
+    let server = Server::start_with_sql(&format!(
+        "INSERT INTO course_offerings VALUES ('new', 'other', 1264, '1', 'New');
+         INSERT INTO mv_course_terms (course_id, term_code, a_count, ab_count, b_count,
+             bc_count, c_count, d_count, f_count, s_count, u_count, cr_count, n_count,
+             p_count, i_count, nw_count, nr_count, other_count, grade_reports)
+         VALUES ('{CS_252}', 1224, 300, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);"
+    ))
+    .await;
+    let page = show(&server, query("comp sci 252")).await;
+    let cs_252 = &page.exact_matches[0];
+
+    let graded = f64::from(cs_252.grades.as_ref().map_or(0, |g| g.graded));
+    expect_that!(cs_252.recent_graded_per_year, eq(graded / 3.0));
+    expect_that!(cs_252.graded_per_year, eq((graded + 300.0) / 3.0));
+}
+
+#[gtest]
+#[tokio::test]
 async fn suggest_returns_courses_subjects_and_instructors_in_parallel() {
     let server = Server::start().await;
 

@@ -127,6 +127,25 @@ async fn counts_students_a_year_back_from_the_newest_term_with_grades() {
 
 #[gtest]
 #[tokio::test]
+async fn ranks_a_course_not_offered_lately_as_an_older_one_whatever_its_grades() {
+    // CS 300, with the most students, moves to Spring 2022 and Fall 2022:
+    // too long before Spring 2026, the newest term, though in the 3 years up
+    // to Fall 2024, the newest with grades.
+    let server = Server::start_with_sql(&format!(
+        "INSERT INTO course_offerings VALUES ('new', 'other', 1264, '1', 'New');
+         UPDATE mv_course_terms SET term_code = term_code - 20 WHERE course_id = '{CS_300}';"
+    ))
+    .await;
+    let (suggested, page) = ranked(&server, "comp sci").await;
+    for ids in [&suggested, &page] {
+        for recent in [CS_252, CS_400, CS_540] {
+            expect_that!(place(ids, recent), lt(place(ids, CS_300)), "{ids:?}");
+        }
+    }
+}
+
+#[gtest]
+#[tokio::test]
 async fn ranks_a_course_titled_as_the_query_first_however_old() {
     // "programming ii" matches Programming III too, which is taught lately;
     // the course titled Programming II is the one asked for.

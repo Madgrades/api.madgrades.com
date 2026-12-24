@@ -236,8 +236,8 @@ message SearchPageCourse {
   // any of them.
   repeated Term recent_terms = 7;
 
-  // Use `graded_per_year`. This divides the A to F grades in `recent_terms` by
-  // 3, which is too low while the newest of those terms have no grades yet.
+  // Deprecated: Use `graded_per_year`. This divides the A to F grades in
+  // `recent_terms` by 3, which is too low while the newest have no grades yet.
   double recent_graded_per_year = 8 [deprecated = true];
 
   // When the course matched through a matching instructor, that instructor

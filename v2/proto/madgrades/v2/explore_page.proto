@@ -152,8 +152,8 @@ message ExploreRow {
   // any of them, and for instructors and subjects.
   repeated Term recent_terms = 10;
 
-  // Use `graded_per_year`. This divides the A to F grades in `recent_terms` by
-  // 3, which is too low while the newest of those terms have no grades yet.
+  // Deprecated: Use `graded_per_year`. This divides the A to F grades in
+  // `recent_terms` by 3, which is too low while the newest have no grades yet.
   double recent_graded_per_year = 11 [deprecated = true];
   // How many courses the instructor taught a section of, or the subject
   // lists, in every term; 0 for courses.
