@@ -76,7 +76,7 @@ async fn ranks_courses_taught_lately_first() {
                 course.subjects.join("/"),
                 course.number,
                 course.title,
-                summary.map_or(0.0, |s| s.recent_graded_per_year),
+                summary.map_or(0.0, |s| s.graded_per_year),
                 summary.map_or(0, |s| s.last_term_code),
             );
             if !recent {

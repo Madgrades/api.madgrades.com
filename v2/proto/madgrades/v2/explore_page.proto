@@ -152,15 +152,19 @@ message ExploreRow {
   // any of them, and for instructors and subjects.
   repeated Term recent_terms = 10;
 
-  // How many A to F grades the course gave a year on average over the last 3
-  // academic years with grades, counting back from the newest term in the data
-  // that has any. 0 without any, and for instructors and subjects. A term is
-  // listed before its grades are reported, so these years can start and end
-  // before those of `recent_terms`.
-  double recent_graded_per_year = 11;
+  // Use `graded_per_year`. This divides the A to F grades in `recent_terms` by
+  // 3, which is too low while the newest of those terms have no grades yet.
+  double recent_graded_per_year = 11 [deprecated = true];
   // How many courses the instructor taught a section of, or the subject
   // lists, in every term; 0 for courses.
   int32 course_count = 12;
+
+  // How many A to F grades the course gave a year on average over the last 3
+  // academic years with grades, counting back from the newest term in the data
+  // that has any. 0 without any, if `recent_terms` is empty, and for
+  // instructors and subjects. A term is listed before its grades are reported,
+  // so these years can start and end before those of `recent_terms`.
+  double graded_per_year = 13;
 }
 
 // A picked filter's choice, as its chip shows it.

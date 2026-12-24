@@ -283,17 +283,14 @@ async fn shows_grade_distributions_for_all_rows_and_recent_terms_only_for_course
         some(eq("terms/1252"))
     );
     expect_that!(cs_252.recent_terms.len(), eq(2));
-    expect_that!(
-        cs_252.recent_graded_per_year,
-        eq(f64::from(cs_252.graded) / 3.0)
-    );
+    expect_that!(cs_252.graded_per_year, eq(f64::from(cs_252.graded) / 3.0));
     for rows in [&instructors.rows, &subjects.rows] {
         expect_false!(rows.is_empty());
         expect_true!(rows.iter().all(|r| {
             r.grades.as_ref().is_some_and(|g| g.graded == r.graded)
                 && r.last_term.is_some()
                 && r.recent_terms.is_empty()
-                && r.recent_graded_per_year == 0.0
+                && r.graded_per_year == 0.0
         }));
     }
 }

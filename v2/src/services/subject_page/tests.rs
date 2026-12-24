@@ -88,7 +88,7 @@ async fn shows_a_subjects_grades_terms_and_courses() {
                 .collect::<Vec<_>>(),
             elements_are![eq(&"terms/1244"), eq(&"terms/1252")]
         );
-        expect_that!(row.recent_graded_per_year, eq(f64::from(graded) / 3.0));
+        expect_that!(row.graded_per_year, eq(f64::from(graded) / 3.0));
     }
     expect_that!(
         page.course_rows[2].codes,

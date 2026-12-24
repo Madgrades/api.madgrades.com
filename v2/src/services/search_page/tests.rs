@@ -335,7 +335,7 @@ async fn shows_a_course_s_grades_and_when_it_was_offered() {
             .collect::<Vec<_>>(),
         elements_are![eq(&"terms/1244"), eq(&"terms/1252")]
     );
-    expect_that!(cs_252.recent_graded_per_year, eq(f64::from(graded) / 3.0));
+    expect_that!(cs_252.graded_per_year, eq(f64::from(graded) / 3.0));
 }
 
 #[gtest]
@@ -349,7 +349,7 @@ async fn suggest_returns_courses_subjects_and_instructors_in_parallel() {
     expect_that!(comp_sci.courses[0].grades, some(anything()));
     expect_that!(comp_sci.courses[0].last_term, some(anything()));
     expect_that!(comp_sci.courses[0].recent_terms, not(is_empty()));
-    expect_that!(comp_sci.courses[0].recent_graded_per_year, gt(0.0));
+    expect_that!(comp_sci.courses[0].graded_per_year, gt(0.0));
     expect_that!(
         comp_sci
             .subjects

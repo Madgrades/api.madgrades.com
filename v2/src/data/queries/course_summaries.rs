@@ -41,7 +41,13 @@ pub struct CourseSummary {
     pub recent_term_codes: Vec<i64>,
     /// The course's A to F grades in the last [`RECENT_YEARS`] academic years
     /// with grades, counting back from the newest term in the data with any,
-    /// divided by [`RECENT_YEARS`]; 0 without any.
+    /// divided by [`RECENT_YEARS`]; 0 without any, and for a course with no
+    /// [`recent_term_codes`](Self::recent_term_codes).
+    pub graded_per_year: f64,
+    /// The course's A to F grades in the terms of
+    /// [`recent_term_codes`](Self::recent_term_codes) divided by
+    /// [`RECENT_YEARS`]: too low while the newest terms have no grades yet.
+    /// Only for the deprecated wire field, which the site still reads.
     pub recent_graded_per_year: f64,
 }
 
@@ -94,6 +100,7 @@ pub async fn batch_get(
                 },
                 last_term_code: row.last_term_code,
                 recent_term_codes,
+                graded_per_year: per_year(row.recently_graded),
                 recent_graded_per_year: per_year(row.recent_graded),
             };
             Ok((row.course_id, summary))
@@ -142,7 +149,7 @@ mod tests {
             elements_are![eq(&1244), eq(&1252)]
         );
         expect_that!(
-            cs_252.recent_graded_per_year,
+            cs_252.graded_per_year,
             eq(per_year(totals.distribution.graded()))
         );
     }
@@ -186,8 +193,34 @@ mod tests {
         );
         expect_that!(cs_252.last_term_code, eq(1252));
         expect_that!(
-            cs_252.recent_graded_per_year,
+            cs_252.graded_per_year,
             eq(per_year(before.graded() + 200 + 30))
         );
+        expect_that!(
+            cs_252.recent_graded_per_year,
+            eq(per_year(before.graded() + 30))
+        );
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn gives_a_course_not_offered_lately_no_students_a_year() {
+        // Fall 2027 becomes the newest term, so CS 252's last one, Fall 2024,
+        // is just too old, though its grades are the newest there are.
+        let fixture = Fixture::new().await;
+        let pool = SqlitePool::connect_with(SqliteConnectOptions::new().filename(fixture.path()))
+            .await
+            .unwrap();
+        sqlx::raw_sql("INSERT INTO course_offerings VALUES ('new', 'other', 1282, '1', 'New');")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        let db = fixture.database().await;
+
+        let found = batch_get(&db, [CS_252]).await.unwrap();
+
+        expect_that!(found[CS_252].recent_term_codes, is_empty());
+        expect_that!(found[CS_252].graded_per_year, eq(0.0));
     }
 }
