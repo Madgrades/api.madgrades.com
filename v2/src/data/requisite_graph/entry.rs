@@ -105,11 +105,11 @@ fn lets_in(node: &Value, allowed: &Allowed<'_>) -> bool {
         "none" => true,
         "placement" => allowed.placement,
         // A new student has met neither: a placement score meets it, or a
-        // first course such as MATH 112. QR-B's courses need others.
+        // first course such as MATH 112.
         "gened" if matches!(text(node, "code"), "QR-A" | "COMM-A") => allowed.placement,
-        "gened" => allowed.credits,
         "course" => (allowed.course)(text(node, "code")),
-        "credits" => allowed.credits,
+        // Every other requirement, such as QR-B, takes a course.
+        "credits" | "gened" => allowed.credits,
         "and" | "concurrent" => parts.all(|part| lets_in(part, allowed)),
         "or" => parts.any(|part| lets_in(part, allowed)),
         "standing" => array(node, "levels")
