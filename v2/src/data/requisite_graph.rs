@@ -693,10 +693,18 @@ fn node(course: &CourseFacts, newest: Option<i64>) -> Node {
         linked: course.linked,
         later: Vec::new(),
         list: List::of(course.requisites.as_ref()),
-        entry: course
-            .requisites
-            .as_ref()
-            .map_or(Entry::Closed, |r| Entry::of(r.coverage, tree)),
+        entry: course.requisites.as_ref().map_or(Entry::Closed, |r| {
+            let own = course.number.as_deref().is_some_and(|number| {
+                course.listings.iter().any(|(_, abbreviation)| {
+                    entry::own_placement(r.coverage, tree, abbreviation, number)
+                })
+            });
+            if own {
+                Entry::ByPlacement
+            } else {
+                Entry::of(r.coverage, tree)
+            }
+        }),
         one_course_away: false,
         named_as: course
             .listings

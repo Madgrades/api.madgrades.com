@@ -429,6 +429,10 @@ a new entry, not an edit.
     ASIALANG 114, which no rule this simple covers.
   The lists hold 400 cards in 128 subjects. COMP SCI 252 stays: 11 COMP SCI
   courses follow it.
+  - COMP SCI 300's requisites can be read two ways, so course-db keeps them
+    as text. Under either, "placement into COMP SCI 300" opens it, so an
+    unread text that names a placement into the course itself counts,
+    unless "and" follows it (MUS PERF 102 to 104).
 - **The subject page says when a listed language goes on**
   (2026-12-25). Later semesters are left out of the first courses, so
   SPANISH's list told a student with high school Spanish only of SPANISH

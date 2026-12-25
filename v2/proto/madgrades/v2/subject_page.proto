@@ -158,11 +158,12 @@ message ShowSubjectPageResponse {
   // students took for an A to F grade in the last academic year with grades
   // (at least 10), of the subject's courses that a new student can get into;
   // one titled a seminar, a workshop or topics doesn't count for that. Left
-  // out are courses whose requisites course-db couldn't read, those every way
-  // into needs a consent, a program or a standing above first-year, a
-  // language's later semesters (`has_later_language_semesters`), honors-only
-  // courses and, here, a course titled like another of the subject with `II`
-  // for `I`. All of them, by course number, never ranked by grades.
+  // out are courses whose requisites course-db couldn't read, unless their
+  // text names a placement into the course itself, those every way into needs
+  // a consent, a program or a standing above first-year, a language's later
+  // semesters (`has_later_language_semesters`), honors-only courses and,
+  // here, a course titled like another of the subject with `II` for `I`. All
+  // of them, by course number, never ranked by grades.
   repeated StartingCourse first_courses = 25;
 
   // When the request sets `include_starting_courses`, the subject's other
