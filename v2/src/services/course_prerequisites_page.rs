@@ -101,6 +101,7 @@ fn page(
                     .filter(|_| own_listings.contains(listing.as_str()))
                     .and_then(|id| rows.next_texts.get(id).cloned())
                     .unwrap_or_default(),
+                last_term: None,
             })
         })
         .collect::<Result<_, Status>>()?;

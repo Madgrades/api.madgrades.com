@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use super::{
     catalog::{self, ListedCourse},
     course_page::{self, GpaCounts},
+    course_summaries,
     courses::{self, Course},
     programs::{self, Group, Program},
 };
@@ -41,6 +42,9 @@ pub struct ProgramPageRows {
     pub courses: HashMap<String, Course>,
     /// Their A to F grades over every term, by ID, for those with any.
     pub grades: HashMap<String, GpaCounts>,
+    /// The newest term each was offered in, by ID, for those not offered in
+    /// the last [`RECENT_YEARS`](course_summaries::RECENT_YEARS) years.
+    pub old_terms: HashMap<String, i64>,
     /// The requisite links between the listings' courses, by course then
     /// earlier course.
     pub links: Vec<Link>,
@@ -78,9 +82,10 @@ pub async fn read(db: &Database, key: &str, graph: &RequisiteGraph) -> Result<Pr
         .filter_map(|(_, course)| course.as_ref().map(|course| course.id.as_str()))
         .filter(|id| seen.insert(*id))
         .collect();
-    let (courses, grades) = tokio::try_join!(
+    let (courses, grades, summaries) = tokio::try_join!(
         courses::batch_get(db, &ids),
         course_page::totals(db, ids.iter().copied()),
+        course_summaries::batch_get(db, ids.iter().copied()),
     )?;
     let mut links: Vec<Link> = ids
         .iter()
@@ -103,6 +108,11 @@ pub async fn read(db: &Database, key: &str, graph: &RequisiteGraph) -> Result<Pr
         listings,
         courses: courses.into_iter().map(|c| (c.id.clone(), c)).collect(),
         grades,
+        old_terms: summaries
+            .into_iter()
+            .filter(|(_, summary)| summary.recent_term_codes.is_empty())
+            .map(|(id, summary)| (id, summary.last_term_code))
+            .collect(),
         links,
         options,
     })

@@ -1,6 +1,7 @@
 //! The newest catalog's requisite links as a graph, held in memory once per
 //! release: which courses have a prerequisites page, which courses a
-//! course's requisites lead to, and a subject's courses to start with.
+//! course's requisites lead to, and a subject's courses to start with, which
+//! may also be courses without a link that many students take.
 //!
 //! "Leads to" is every course reached by following links forward, which a
 //! recursive query per course would read again on every request; the whole
@@ -10,6 +11,7 @@
 use std::{
     cmp::Reverse,
     collections::{HashMap, HashSet, VecDeque},
+    ops::Range,
 };
 
 use serde_json::Value;
@@ -33,9 +35,22 @@ const SHOWN: usize = 4;
 /// recent (`SubjectPageCourse.recent_terms`).
 const OFFERED_YEARS: i64 = 3;
 
-/// The fewest courses a first course must lead to. A subject's other open
-/// courses may be fine to start with, but nothing says they come first.
+/// The fewest courses a first course must lead to, unless it's one of the
+/// subject's [`MOST_TAKEN`].
 const FEWEST_LATER: usize = 3;
+
+/// How many of a subject's open introductory courses are first courses by
+/// how many students take them, since no requisite names many a usual
+/// introduction, such as ASTRON 103.
+const MOST_TAKEN: usize = 3;
+
+/// The numbers of the courses that can be among the [`MOST_TAKEN`]: those
+/// under 100 are remedial courses, bands and co-ops.
+const INTRODUCTORY: Range<u32> = 100..300;
+
+/// The fewest students graded in the last academic year for a course to be
+/// among the [`MOST_TAKEN`]. Fewer say nothing about where most start.
+const FEWEST_GRADED: i64 = 10;
 
 /// The lowest number of a graduate course.
 const GRADUATE: u32 = 700;
@@ -100,6 +115,8 @@ pub struct StartingCourse {
 }
 
 /// A subject's courses to start with, in the two ways its page shows them.
+/// A first course leads to at least [`FEWEST_LATER`] courses or is one of
+/// the subject's [`MOST_TAKEN`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WhereToStart {
     /// The first courses that need no placement score and no specific
@@ -127,16 +144,25 @@ impl WhereToStart {
     }
 }
 
-/// One course with a link, as the graph's loader reads it.
+/// One course, as the graph's loader reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct CourseFacts {
     pub(super) course_id: String,
+    /// Whether a requisite link resolves to it or from it.
+    pub(super) linked: bool,
     /// The newest term it was offered in, if ever.
     pub(super) newest_term: Option<i64>,
     /// Its requisites, unless the newest catalog prints none.
     pub(super) requisites: Option<Facts>,
     /// Its course number, such as `300`, if known.
     pub(super) number: Option<String>,
+    pub(super) title: String,
+    /// Its students with an A to F grade in the academic year up to the
+    /// newest term with grades.
+    pub(super) graded: i64,
+    /// Its foreign language and honors designations, as the Guide prints
+    /// them, such as `2nd semester language`.
+    pub(super) designations: Vec<String>,
     /// The code and abbreviation of each subject it's listed under.
     pub(super) listings: Vec<(String, String)>,
 }
@@ -178,9 +204,24 @@ impl List {
     }
 }
 
+/// What can make a course a first course of its subjects, as far as its
+/// number, title, designations and offerings say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grounds {
+    /// Nothing: it's a graduate course, [`continues_or_honors`] or wasn't
+    /// offered in the last [`OFFERED_YEARS`].
+    Nothing,
+    /// Only leading to [`FEWEST_LATER`] courses.
+    Later,
+    /// That, or being among the [`MOST_TAKEN`] with this many students.
+    LaterOrStudents(i64),
+}
+
 #[derive(Debug)]
 struct Node {
     id: String,
+    /// Whether a requisite link resolves to it or from it.
+    linked: bool,
     /// The courses whose requisites name this one, each once.
     later: Vec<(usize, LinkKind)>,
     list: List,
@@ -194,11 +235,10 @@ struct Node {
     /// The codes of the subjects it's listed under whose courses or credits
     /// its requisites name.
     own_subjects_named: HashSet<String>,
+    grounds: Grounds,
     newest_term: Option<i64>,
     /// Offered in the last [`RECENT_YEARS`].
     recent: bool,
-    /// Offered in the last [`OFFERED_YEARS`].
-    offered: bool,
     /// Its course number as a number, for ordering ties; `u32::MAX` when
     /// unknown.
     number: u32,
@@ -211,7 +251,7 @@ struct Node {
 pub struct RequisiteGraph {
     index: HashMap<String, usize>,
     nodes: Vec<Node>,
-    /// The courses with a link listed under each subject, by subject code.
+    /// The courses listed under each subject, by subject code.
     by_subject: HashMap<String, Vec<usize>>,
 }
 
@@ -228,7 +268,13 @@ impl RequisiteGraph {
         }
         let (edges, courses, newest) = tokio::try_join!(
             sqlx::query_file!("src/data/requisite_graph/edges.sql").fetch_all(db.pool()),
-            sqlx::query_file!("src/data/requisite_graph/courses.sql").fetch_all(db.pool()),
+            sqlx::query_file!(
+                "src/data/requisite_graph/courses.sql",
+                FEWEST_GRADED,
+                INTRODUCTORY.start,
+                INTRODUCTORY.end
+            )
+            .fetch_all(db.pool()),
             sqlx::query_scalar!("SELECT MAX(term_code) FROM course_offerings").fetch_one(db.pool()),
         )?;
         let edges = edges
@@ -244,6 +290,8 @@ impl RequisiteGraph {
             .map(|course| {
                 let listings = serde_json::from_str(&course.listings)
                     .map_err(|e| invalid(&format!("listings: {e}")))?;
+                let designations = serde_json::from_str(&course.designations)
+                    .map_err(|e| invalid(&format!("designations: {e}")))?;
                 let requisites = course
                     .status
                     .map(|status| {
@@ -261,9 +309,13 @@ impl RequisiteGraph {
                     .transpose()?;
                 Ok(CourseFacts {
                     course_id: course.course_id,
+                    linked: course.linked,
                     newest_term: course.newest_term,
                     requisites,
                     number: course.number,
+                    title: course.title,
+                    graded: course.graded,
+                    designations,
                     listings,
                 })
             })
@@ -368,7 +420,9 @@ impl RequisiteGraph {
     /// resolves to it or from it.
     #[must_use]
     pub fn has_page(&self, course: &str) -> bool {
-        self.index.contains_key(course)
+        self.index
+            .get(course)
+            .is_some_and(|&position| self.nodes[position].linked)
     }
 
     /// The courses whose requisites name the course with ID `course`, by ID.
@@ -405,14 +459,29 @@ impl RequisiteGraph {
             .map(|&position| &self.nodes[position])
             .collect();
         listed.sort_by(|a, b| (a.number, &a.id).cmp(&(b.number, &b.id)));
-        let first = |shown: &dyn Fn(&Node) -> bool| -> Vec<StartingCourse> {
-            listed
-                .iter()
-                .filter(|node| {
-                    node.offered && node.number < GRADUATE && node.reach.later >= FEWEST_LATER
+        let open: Vec<(&Node, Group)> = listed
+            .iter()
+            .filter(|node| node.grounds != Grounds::Nothing)
+            .filter_map(|&node| Some((node, node.group(subject)?)))
+            .collect();
+        let mut taken: Vec<(i64, &str)> = open
+            .iter()
+            .filter_map(|(node, _)| match node.grounds {
+                Grounds::LaterOrStudents(students) => Some((students, node.id.as_str())),
+                Grounds::Later | Grounds::Nothing => None,
+            })
+            .collect();
+        // A stable sort, so ties stay in course number order.
+        taken.sort_by_key(|&(students, _)| Reverse(students));
+        taken.truncate(MOST_TAKEN);
+        let first = |wanted: Group| -> Vec<StartingCourse> {
+            open.iter()
+                .filter(|&&(node, group)| {
+                    group == wanted
+                        && (node.reach.later >= FEWEST_LATER
+                            || taken.iter().any(|&(_, id)| id == node.id))
                 })
-                .filter(|node| shown(node))
-                .map(|node| node.starting())
+                .map(|(node, _)| node.starting())
                 .collect()
         };
         // Ties, which read as no difference, stay in course number order, so
@@ -432,23 +501,38 @@ impl RequisiteGraph {
                 .collect()
         };
         WhereToStart {
-            first: first(&|node| node.entry == Entry::WithoutCourse),
-            gated: first(&|node| match node.entry {
-                Entry::ByPlacement => true,
-                Entry::ByCourse => {
-                    node.number < ADVANCED
-                        && node.one_course_away
-                        && !node.own_subjects_named.contains(subject)
-                }
-                Entry::WithoutCourse | Entry::Closed => false,
-            }),
+            first: first(Group::Open),
+            gated: first(Group::Gated),
             starting: most(&|node| node.list == List::Starting),
             next_steps: most(&|node| node.list == List::NextSteps),
         }
     }
 }
 
+/// Which of [`WhereToStart`]'s groups of first courses a course can be in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Group {
+    /// `first`.
+    Open,
+    /// `gated`.
+    Gated,
+}
+
 impl Node {
+    /// Its group among the first courses of `subject`, if a new student can
+    /// get into it.
+    fn group(&self, subject: &str) -> Option<Group> {
+        match self.entry {
+            Entry::WithoutCourse => Some(Group::Open),
+            Entry::ByPlacement => Some(Group::Gated),
+            Entry::ByCourse => (self.number < ADVANCED
+                && self.one_course_away
+                && !self.own_subjects_named.contains(subject))
+            .then_some(Group::Gated),
+            Entry::Closed => None,
+        }
+    }
+
     /// Whether no course has to come before it.
     fn is_first_step(&self) -> bool {
         matches!(self.entry, Entry::WithoutCourse | Entry::ByPlacement)
@@ -483,7 +567,26 @@ fn node(course: &CourseFacts, newest: Option<i64>) -> Node {
     if let Some(tree) = tree {
         entry::named_subjects(tree, &mut named);
     }
+    let number = course
+        .number
+        .as_deref()
+        .and_then(|number| number.parse().ok())
+        .unwrap_or(u32::MAX);
+    let grounds = if number >= GRADUATE
+        || ago.is_none_or(|ago| ago >= 10 * OFFERED_YEARS)
+        || continues_or_honors(&course.designations)
+    {
+        Grounds::Nothing
+    } else if INTRODUCTORY.contains(&number)
+        && course.graded >= FEWEST_GRADED
+        && !varies(&course.title)
+    {
+        Grounds::LaterOrStudents(course.graded)
+    } else {
+        Grounds::Later
+    };
     Node {
+        linked: course.linked,
         later: Vec::new(),
         list: List::of(course.requisites.as_ref()),
         entry: course
@@ -504,14 +607,10 @@ fn node(course: &CourseFacts, newest: Option<i64>) -> Node {
             .filter(|(_, abbreviation)| named.contains(&entry::bare(abbreviation)))
             .map(|(code, _)| code.clone())
             .collect(),
+        grounds,
         newest_term: course.newest_term,
         recent: ago.is_some_and(|ago| ago <= 10 * RECENT_YEARS),
-        offered: ago.is_some_and(|ago| ago < 10 * OFFERED_YEARS),
-        number: course
-            .number
-            .as_deref()
-            .and_then(|number| number.parse().ok())
-            .unwrap_or(u32::MAX),
+        number,
         subjects: course
             .listings
             .iter()
@@ -520,6 +619,25 @@ fn node(course: &CourseFacts, newest: Option<i64>) -> Node {
         reach: Reach::default(),
         id: course.course_id.clone(),
     }
+}
+
+/// Whether a course's designations say it continues a language, such as
+/// `2nd semester language`, or is only for students in an honors program.
+fn continues_or_honors(designations: &[String]) -> bool {
+    designations.iter().any(|value| {
+        value == "Honors Only Courses (H)"
+            || (value.ends_with("semester language") && !value.starts_with("1st"))
+    })
+}
+
+/// Whether a course's title says that it teaches something else each time or
+/// goes beside a subject's courses: a seminar, a workshop or a topics
+/// course. Many students can take one without it being where to start.
+fn varies(title: &str) -> bool {
+    title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| matches!(word, "seminar" | "topics" | "workshop"))
 }
 
 /// Whether a requisites tree names any course.

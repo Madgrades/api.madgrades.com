@@ -104,6 +104,11 @@ message PrerequisiteCourse {
   // `MATH 222`. Empty when there's no course, the catalog doesn't print it,
   // or only a later course names the listing, and on a program's page.
   string requisites_text = 5;
+
+  // On a program's page, the newest term the course was offered in, set only
+  // when that isn't in the last 3 academic years of the data. Unset on the
+  // course's own page.
+  Term last_term = 6;
 }
 
 // A course whose requisites name the course a page is for.

@@ -20,8 +20,8 @@ pub(super) enum Entry {
     /// Another course, or credits, comes first.
     ByCourse,
     /// Every way in needs a consent, a program or a standing such a student
-    /// doesn't have, or the requisites couldn't be read, so nobody knows.
-    /// Sophomore standing alone is one: a first-year can't enroll.
+    /// doesn't have, sophomore standing included, or the requisites couldn't
+    /// be read, so nobody knows.
     Closed,
 }
 
@@ -32,13 +32,9 @@ impl Entry {
             (Coverage::None, None) => Self::WithoutCourse,
             (Coverage::Unparsed, _) | (_, None) => Self::Closed,
             (_, Some(tree)) => {
-                let sophomore = Allowed {
-                    sophomore: true,
-                    ..Allowed::default()
-                };
                 let placement = Allowed {
                     placement: true,
-                    ..sophomore
+                    ..Allowed::default()
                 };
                 let course = Allowed {
                     credits: true,
@@ -47,8 +43,6 @@ impl Entry {
                 };
                 if lets_in(tree, &Allowed::default()) {
                     Self::WithoutCourse
-                } else if lets_in(tree, &sophomore) {
-                    Self::Closed
                 } else if lets_in(tree, &placement) {
                     Self::ByPlacement
                 } else if lets_in(tree, &course) {
@@ -63,12 +57,11 @@ impl Entry {
 
 /// Whether some of the courses that `opens` accepts, each by its code, such
 /// as `COMP SCI/E C E 252`, are enough to get into a course with `tree`,
-/// beside a placement score and sophomore standing.
+/// beside a placement score.
 pub(super) fn opened_by(tree: &Value, opens: &dyn Fn(&str) -> bool) -> bool {
     lets_in(
         tree,
         &Allowed {
-            sophomore: true,
             placement: true,
             credits: false,
             course: opens,
@@ -79,7 +72,6 @@ pub(super) fn opened_by(tree: &Value, opens: &dyn Fn(&str) -> bool) -> bool {
 /// What a student may use to get in: by default, nothing.
 #[derive(Clone, Copy)]
 struct Allowed<'a> {
-    sophomore: bool,
     placement: bool,
     credits: bool,
     /// Which courses, by code.
@@ -89,7 +81,6 @@ struct Allowed<'a> {
 impl Default for Allowed<'_> {
     fn default() -> Self {
         Self {
-            sophomore: false,
             placement: false,
             credits: false,
             course: &|_| false,
@@ -114,19 +105,22 @@ fn lets_in(node: &Value, allowed: &Allowed<'_>) -> bool {
         "or" => parts.any(|part| lets_in(part, allowed)),
         "standing" => array(node, "levels")
             .filter_map(Value::as_str)
-            .any(|level| match level {
-                "first-year" | "freshman" => true,
-                "sophomore" => allowed.sophomore,
-                _ => false,
-            }),
-        "audience" => {
-            let audience = text(node, "text").to_lowercase();
-            audience.starts_with("not open to")
-                && !audience.contains("first-year")
-                && !audience.contains("freshm")
-        }
+            .any(|level| matches!(level, "first-year" | "freshman")),
+        "audience" => admits(&text(node, "text").to_lowercase()),
         _ => false,
     }
+}
+
+/// Whether a lowercase sentence saying who can take a course lets in a
+/// first-year student.
+fn admits(audience: &str) -> bool {
+    if let Some(barred) = audience.strip_prefix("not open to") {
+        return !barred.contains("first-year") && !barred.contains("freshm");
+    }
+    audience.starts_with("first year students")
+        // ENGL 100, whose text bars only those who must take an English
+        // test first.
+        || audience.starts_with("students required to take the msn eslat")
 }
 
 /// Adds the abbreviation of each subject whose courses or credits the tree
@@ -258,7 +252,7 @@ mod tests {
             ),
             (or(&[]), Entry::Closed),
             (unparsed.clone(), Entry::Closed),
-            (and(&[gened, unparsed]), Entry::Closed),
+            (and(&[gened.clone(), unparsed]), Entry::Closed),
             (json!({"type": "new kind"}), Entry::Closed),
             (standing("junior"), Entry::Closed),
             // GEN BUS 310.
@@ -266,12 +260,14 @@ mod tests {
             // COM ARTS 350: a first-year still needs the course.
             (
                 or(&[course("COM ARTS 250"), standing("sophomore")]),
-                Entry::Closed,
-            ),
-            (
-                and(&[course("MATH 221"), standing("sophomore")]),
                 Entry::ByCourse,
             ),
+            // ANAT&PHY 335 and GEOG 371: the standing is needed either way.
+            (
+                and(&[course("CHEM 103"), standing("sophomore")]),
+                Entry::Closed,
+            ),
+            (and(&[gened, standing("sophomore")]), Entry::Closed),
             (
                 json!({"type": "standing", "levels": ["freshman", "sophomore"], "only": true}),
                 Entry::WithoutCourse,
@@ -283,6 +279,23 @@ mod tests {
             (audience("Not open to First-Year students"), Entry::Closed),
             (audience("Not open to freshmen"), Entry::Closed),
             (audience("Open only to transfer students"), Entry::Closed),
+            // SOC WORK 100.
+            (
+                or(&[
+                    audience("First year students"),
+                    audience("first year transfer students only"),
+                ]),
+                Entry::WithoutCourse,
+            ),
+            (audience("first year transfer students only"), Entry::Closed),
+            // ENGL 100.
+            (
+                audience(
+                    "Students required to take the MSN ESLAT cannot enroll until the ESL 118 \
+                     requirement is satisfied",
+                ),
+                Entry::WithoutCourse,
+            ),
         ] {
             expect_that!(
                 Entry::of(Coverage::Full, Some(&tree)),
@@ -307,9 +320,10 @@ mod tests {
 
     #[gtest]
     fn some_courses_are_enough_to_get_in() {
-        let tree = and(&[
-            standing("sophomore"),
-            or(&[course("MATH 222"), course("COMP SCI/E C E 252")]),
+        let tree = or(&[
+            and(&[standing("sophomore"), course("MATH 221")]),
+            course("MATH 222"),
+            course("COMP SCI/E C E 252"),
         ]);
         expect_that!(opened_by(&tree, &|code| code == "MATH 222"), eq(true));
         expect_that!(opened_by(&tree, &|code| code == "MATH 221"), eq(false));

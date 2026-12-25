@@ -150,21 +150,26 @@ message ShowSubjectPageResponse {
   repeated TermSource enrollment_sources = 24;
 
   // When the request sets `include_starting_courses`, the subject's first
-  // courses that need no placement score and no specific course: numbered
-  // under 700, offered in the last 3 academic years, named directly or
-  // through others by the requisites of at least 3 courses offered in the
-  // last 5, and with requisites that course-db read. A course is left out
-  // when every way into it needs a general education requirement, a consent,
-  // a program or a standing above first-year. All of them, by course number,
-  // never ranked by grades.
+  // courses that need no placement score and no specific course. A first
+  // course is numbered under 700, was offered in the last 3 academic years,
+  // and either is named, directly or through others, by the requisites of at
+  // least 3 courses offered in the last 5, or is numbered 100 to 299 and is
+  // one of the 3 that the most students took for an A to F grade in the last
+  // academic year with grades (at least 10), of the subject's courses
+  // that a new student can get into; one titled a seminar, a workshop or
+  // topics doesn't count for that. `later_count` under 3 says a
+  // course is here only by its students. Left out are courses whose
+  // requisites course-db couldn't read, those every way into needs a
+  // consent, a program or a standing above first-year, a language's later
+  // semesters and honors-only courses. All of them, by course number, never
+  // ranked by grades.
   repeated StartingCourse first_courses = 25;
 
   // When the request sets `include_starting_courses`, the subject's other
-  // first courses, held to the same rules but for sophomore standing, which
-  // may be needed beside: those a placement score opens, by itself or by
-  // meeting Communication A or Quantitative Reasoning A, and those numbered
-  // under 400 that need only courses of other subjects, each of which needs
-  // no course itself. All of them, by course number.
+  // first courses, held to the same rules: those a placement score opens, by
+  // itself or by meeting Communication A or Quantitative Reasoning A, and
+  // those numbered under 400 that need only courses of other subjects, each
+  // of which needs no course itself. All of them, by course number.
   repeated StartingCourse gated_first_courses = 26;
 }
 
