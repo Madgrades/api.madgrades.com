@@ -9,10 +9,11 @@
 //! has how to run it and what the budgets mean.
 //!
 //! Each call is uncached: the server's database alternates between two
-//! handles on the same connections with different versions, and the response
+//! handles on the same file with different versions, and the response
 //! cache, keyed by version, clears whenever the version changes.
 
 mod page_calls;
+mod requisite_pages;
 
 use std::{num::NonZeroU32, sync::Arc, time::Instant};
 
@@ -195,6 +196,7 @@ struct Clients {
     terms: TermServiceClient<Channel>,
     explore_pages: ExplorePageServiceClient<Channel>,
     search_pages: SearchPageServiceClient<Channel>,
+    channel: Channel,
 }
 
 /// A request to one of the methods.
@@ -220,6 +222,7 @@ enum Rpc {
     ShowExplorePage(ShowExplorePageRequest),
     ShowSearchPage(ShowSearchPageRequest),
     Suggest(SuggestRequest),
+    RequisitePage(requisite_pages::RequisitePage),
 }
 
 impl Rpc {
@@ -319,6 +322,7 @@ impl Rpc {
                 .suggest(server.site_request(m.clone()))
                 .await
                 .err(),
+            Self::RequisitePage(page) => page.call(&c.channel, server).await,
         };
         assert!(status.is_none(), "{status:?}");
     }
@@ -611,14 +615,12 @@ async fn every_method_is_within_its_budget() {
         .unwrap();
     let db = Database::open(&path, "budget-a").await.unwrap();
     let worst = worst(&db).await;
-    // Two handles on the same connections, so each call can be made to a
-    // version the cache hasn't seen.
+    let requisite_calls = requisite_pages::calls(&db).await;
+    // Two handles on the same file, so each call can be made to a version the
+    // cache hasn't seen. Both are opened as the server opens a release, since
+    // one that isn't has none of its optional tables.
     let handles = [
-        Arc::new(Database::with_pool(
-            path.clone().into(),
-            "budget-b",
-            db.pool().clone(),
-        )),
+        Arc::new(Database::open(&path, "budget-b").await.unwrap()),
         Arc::new(db),
     ];
     let state = AppState::new(&Config {
@@ -650,7 +652,8 @@ async fn every_method_is_within_its_budget() {
         subjects: SubjectServiceClient::new(channel.clone()),
         terms: TermServiceClient::new(channel.clone()),
         explore_pages: ExplorePageServiceClient::new(channel.clone()),
-        search_pages: SearchPageServiceClient::new(channel),
+        search_pages: SearchPageServiceClient::new(channel.clone()),
+        channel,
     };
 
     let calibration = calibrate();
@@ -664,10 +667,14 @@ async fn every_method_is_within_its_budget() {
         "{:<72} {:>9} {:>9} {:>9} {:>9}",
         "method", "fastest", "median", "max", "budget"
     );
-    for Call(name, budget_ms, rpc) in calls(&worst) {
+    let mut calls = calls(&worst);
+    calls.extend(requisite_calls);
+    for Call(name, budget_ms, rpc) in calls {
         let mut times = Vec::with_capacity(RUNS);
         // The first call fills the connections' caches and builds a search
-        // table's typo index, which happens once per release.
+        // table's typo index and the requisite graph, which happens once per
+        // release; the second does for the other handle, and only the fastest
+        // is checked.
         for run in 0..=RUNS {
             flip ^= 1;
             course_db.store(Arc::clone(&handles[flip]));

@@ -37,6 +37,7 @@ async fn suggest(server: &Server, query: &str, limit: i32) -> SuggestResponse {
         .suggest(server.site_request(SuggestRequest {
             query: query.to_owned(),
             limit,
+            ..SuggestRequest::default()
         }))
         .await
         .unwrap()
@@ -413,6 +414,7 @@ async fn suggest_validates_requests_and_requires_site_key() {
         .suggest(server.request(SuggestRequest {
             query: "comp sci".to_owned(),
             limit: 5,
+            ..SuggestRequest::default()
         }))
         .await
         .unwrap_err();
@@ -422,10 +424,12 @@ async fn suggest_validates_requests_and_requires_site_key() {
         SuggestRequest {
             query: "   ".to_owned(),
             limit: 0,
+            ..SuggestRequest::default()
         },
         SuggestRequest {
             query: "comp sci".to_owned(),
             limit: -1,
+            ..SuggestRequest::default()
         },
     ] {
         let err = client.suggest(server.site_request(bad)).await.unwrap_err();

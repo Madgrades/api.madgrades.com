@@ -15,6 +15,12 @@ const RELEASE: &[(&str, &str, Kind, &str)] = &[
         Kind::Major,
         "BS",
     ),
+    (
+        "applied-mathematics-engineering-and-physics-bs-amep",
+        "Applied Mathematics, Engineering, and Physics, BS AMEP",
+        Kind::Major,
+        "BS",
+    ),
     ("art-bs", "Art, BS", Kind::Major, "BS"),
     ("biology-bs-cals", "Biology, BS (CALS)", Kind::Major, "BS"),
     ("biology-minor", "Biology, Minor", Kind::Minor, "Minor"),
@@ -147,8 +153,11 @@ fn release() -> Programs {
             display_name: name.to_owned(),
             kind,
             degree: Some(degree.to_owned()),
-            // The Guide's qualifier, such as (CALS), ends the name.
-            qualifier: name.rfind(" (").map(|at| name[at + 1..].to_owned()),
+            // The Guide's qualifier, such as (CALS), ends the name, after the
+            // degree.
+            qualifier: name
+                .rsplit_once(&format!(", {degree} "))
+                .map(|(_, qualifier)| qualifier.to_owned()),
             parent: None,
             option_title: None,
             found: true,
@@ -183,7 +192,7 @@ fn release() -> Programs {
 /// The keys `query` finds, up to 3, and whether they lead.
 fn found(query: &str) -> (Vec<String>, bool) {
     let programs = release();
-    let found = programs.search(&Query::parse(query).unwrap(), 3);
+    let found = programs.search(&Query::parse(query).unwrap(), &[], 3);
     (
         found.programs.iter().map(|p| p.key.clone()).collect(),
         found.lead,
@@ -355,7 +364,7 @@ fn ranks_whole_words_above_the_start_of_one() {
     let (keys, _) = found("economics");
     expect_that!(keys.first().map(String::as_str), some(eq("economics-ba")));
     let programs = release();
-    let all = programs.search(&Query::parse("econ").unwrap(), 10);
+    let all = programs.search(&Query::parse("econ").unwrap(), &[], 10);
     let last = all.programs.last().map(|p| p.key.as_str());
     expect_that!(
         last,
@@ -369,7 +378,7 @@ fn ranks_whole_words_above_the_start_of_one() {
 #[gtest]
 fn ranks_a_subject_s_programs_together_majors_first() {
     let programs = release();
-    let found = programs.search(&Query::parse("computer").unwrap(), 5);
+    let found = programs.search(&Query::parse("computer").unwrap(), &[], 5);
     expect_that!(
         found
             .programs
@@ -384,6 +393,54 @@ fn ranks_a_subject_s_programs_together_majors_first() {
             eq("computer-engineering-machine-learning-and-data-science-bs-bs")
         ]
     );
+}
+
+#[gtest]
+fn finds_a_major_by_the_short_name_its_name_ends_with() {
+    expect_that!(
+        found("amep").0,
+        elements_are![eq("applied-mathematics-engineering-and-physics-bs-amep")]
+    );
+}
+
+#[gtest]
+fn chooses_the_kinds_before_the_limit() {
+    let programs = release();
+    let keys = |kinds: &[Kind], limit| {
+        let found = programs.search(&Query::parse("computer").unwrap(), kinds, limit);
+        found
+            .programs
+            .iter()
+            .map(|p| p.key.clone())
+            .collect::<Vec<_>>()
+    };
+    // The certificate, third of any kind, doesn't take Computer
+    // Engineering's place.
+    expect_that!(
+        keys(&[Kind::Major], 3),
+        elements_are![
+            eq("computer-sciences-ba"),
+            eq("computer-sciences-bs"),
+            eq("computer-engineering-bs")
+        ]
+    );
+    expect_that!(
+        keys(&[Kind::Certificate, Kind::Option], 3),
+        elements_are![
+            eq("computer-sciences-certificate"),
+            eq("computer-engineering-machine-learning-and-data-science-bs-bs")
+        ]
+    );
+}
+
+#[gtest]
+fn leads_by_the_first_program_of_the_kinds() {
+    let programs = release();
+    let query = Query::parse("computer sciences certificate").unwrap();
+    expect_that!(programs.search(&query, &[], 3).lead, eq(true));
+    let majors = programs.search(&query, &[Kind::Major], 3);
+    expect_that!(majors.programs, is_empty());
+    expect_that!(majors.lead, eq(false));
 }
 
 #[gtest]
@@ -409,7 +466,7 @@ fn finds_nothing_by_a_degree_a_course_or_a_letter_alone() {
 async fn reads_the_programs_and_their_subjects_names() {
     let db = database().await;
     let programs = db.programs().await.unwrap();
-    let found = programs.search(&Query::parse("bs cs").unwrap(), 3);
+    let found = programs.search(&Query::parse("bs cs").unwrap(), &[], 3);
     expect_that!(
         found
             .programs

@@ -57,7 +57,7 @@ async fn lists_the_courses_with_a_designation() {
 
 #[gtest]
 #[tokio::test]
-async fn keeps_the_courses_with_every_designation() {
+async fn keeps_the_courses_with_each_category_s_designation() {
     let server = Server::start().await;
     let page = show(&server, designated(&[MATH_QR, ADVANCED])).await;
 
@@ -70,6 +70,75 @@ async fn keeps_the_courses_with_every_designation() {
             .collect::<Vec<_>>(),
         elements_are![eq(&MATH_QR), eq(&ADVANCED)]
     );
+}
+
+#[gtest]
+#[tokio::test]
+async fn keeps_the_courses_with_any_of_a_category_s_designations() {
+    let server = Server::start().await;
+    let page = show(&server, designated(&[ELEMENTARY, ADVANCED])).await;
+    // A course has one Level, so the two lists don't overlap.
+    let elementary = show(&server, designated(&[ELEMENTARY])).await;
+    let advanced = show(&server, designated(&[ADVANCED])).await;
+
+    expect_that!(
+        page.total_count,
+        eq(elementary.total_count + advanced.total_count)
+    );
+    expect_that!(ids(&page), superset_of([&CS_252, &CS_540]));
+}
+
+#[gtest]
+#[tokio::test]
+async fn joins_within_a_category_and_intersects_across() {
+    let server = Server::start().await;
+    // Of the five Mathematics & Quantitative Reasoning courses, COMP SCI 252
+    // is Elementary and COMP SCI 540 Advanced; the others are Intermediate.
+    let page = show(&server, designated(&[ELEMENTARY, MATH_QR, ADVANCED])).await;
+
+    expect_that!(ids(&page), elements_are![eq(&CS_252), eq(&CS_540)]);
+    expect_that!(page.total_count, eq(2));
+    expect_that!(
+        page.designations
+            .iter()
+            .map(|d| d.slug.as_str())
+            .collect::<Vec<_>>(),
+        elements_are![eq(&ELEMENTARY), eq(&MATH_QR), eq(&ADVANCED)]
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn lists_every_designation_only_when_asked() {
+    let server = Server::start().await;
+    let without = show(&server, designated(&[MATH_QR])).await;
+    expect_that!(without.all_designations, is_empty());
+
+    let page = show(
+        &server,
+        ShowSearchPageRequest {
+            list_designations: true,
+            ..designated(&[MATH_QR])
+        },
+    )
+    .await;
+    // Every designation, whatever the request filters by, the most
+    // courses first.
+    expect_that!(page.all_designations.len(), gt(3));
+    expect_that!(
+        page.all_designations
+            .iter()
+            .map(|d| d.slug.as_str())
+            .collect::<Vec<_>>(),
+        superset_of([&MATH_QR, &ELEMENTARY, &ADVANCED])
+    );
+    expect_that!(
+        page.all_designations
+            .windows(2)
+            .all(|pair| pair[0].course_count >= pair[1].course_count),
+        eq(true)
+    );
+    expect_that!(page.total_count, eq(without.total_count));
 }
 
 #[gtest]
@@ -155,13 +224,18 @@ async fn narrows_an_instructor_s_courses() {
     expect_that!(ids(&advanced), not(contains(eq(&CS_252))));
 }
 
+/// The slugs of `designations`.
+fn slugs(designations: &[CourseDesignation]) -> Vec<&str> {
+    designations.iter().map(|d| d.slug.as_str()).collect()
+}
+
 #[gtest]
 #[tokio::test]
-async fn an_unknown_designation_is_an_invalid_argument() {
+async fn unknown_designations_alone_are_an_invalid_argument() {
     let server = Server::start().await;
     let mut client = SearchPageServiceClient::new(server.channel().await);
     let error = client
-        .show_search_page(server.site_request(designated(&[MATH_QR, "core-gened/basket-weaving"])))
+        .show_search_page(server.site_request(designated(&["core-gened/basket-weaving"])))
         .await
         .unwrap_err();
 
@@ -170,6 +244,106 @@ async fn an_unknown_designation_is_an_invalid_argument() {
         error.message(),
         contains_substring("core-gened/basket-weaving")
     );
+
+    // Beside a known one, it's left out.
+    let page = show(&server, designated(&[MATH_QR, "core-gened/basket-weaving"])).await;
+    expect_that!(slugs(&page.designations), elements_are![eq(&MATH_QR)]);
+    expect_that!(page.total_count, eq(5));
+}
+
+#[gtest]
+#[tokio::test]
+async fn an_or_label_s_courses_are_in_each_part_s_list() {
+    // The fixture's one "Humanities or Social Science" course, beside one of
+    // each part.
+    let both = "cb3d7c76-77ff-3904-81cb-3c4a4e2aa8d4";
+    let social = "0ccc7cf0-048e-35a3-8dd3-001dcf3334f7";
+    let label = |id: &str, value: &str| {
+        format!(
+            "INSERT INTO current_course_designation (course_id, period_id, position, category, \
+             value, section_specific, source_page, source_column, recorded_seq, source_file_id) \
+             VALUES ('{id}', 'ay:2026-27', 9, 'Breadth', '{value}', 0, 1, 1, 35, 1);"
+        )
+    };
+    let server = Server::start_with_sql(&format!(
+        "{}{}",
+        label(CS_252, "Humanities"),
+        label(social, "Social Science")
+    ))
+    .await;
+
+    let humanities = show(&server, designated(&["breadth/humanities"])).await;
+    expect_that!(
+        ids(&humanities),
+        unordered_elements_are![eq(&CS_252), eq(&both)]
+    );
+    expect_that!(humanities.designations[0].course_count, eq(2));
+
+    let either = show(
+        &server,
+        ShowSearchPageRequest {
+            list_designations: true,
+            ..designated(&["breadth/humanities-or-social-science"])
+        },
+    )
+    .await;
+    expect_that!(
+        ids(&either),
+        unordered_elements_are![eq(&CS_252), eq(&both), eq(&social)]
+    );
+    expect_that!(
+        slugs(&either.designations),
+        elements_are![eq(&"breadth/humanities"), eq(&"breadth/social-science")]
+    );
+    expect_that!(
+        slugs(&either.all_designations),
+        not(contains(eq(&"breadth/humanities-or-social-science")))
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn shows_the_designations_a_search_names_on_its_first_page() {
+    let server = Server::start().await;
+    let first = show(&server, query("gen ed math")).await;
+    expect_that!(
+        slugs(&first.matching_designations),
+        elements_are![eq(&MATH_QR)]
+    );
+    expect_that!(first.matching_designations_lead, eq(false));
+
+    let named = show(&server, query("qr b")).await;
+    expect_that!(
+        slugs(&named.matching_designations),
+        elements_are![eq(&"comm-qr/quantitative-reasoning-b")]
+    );
+    expect_that!(named.matching_designations_lead, eq(true));
+
+    let second = show(
+        &server,
+        ShowSearchPageRequest {
+            page: 2,
+            ..query("qr b")
+        },
+    )
+    .await;
+    expect_that!(second.matching_designations, is_empty());
+    expect_that!(second.matching_designations_lead, eq(false));
+    let no_words = show(&server, query("")).await;
+    expect_that!(no_words.matching_designations, is_empty());
+}
+
+#[gtest]
+#[tokio::test]
+async fn suggests_for_more_than_ten_words() {
+    let server = Server::start().await;
+    let suggested = suggest(
+        &server,
+        "computer sciences programming one two three four five six seven eight nine",
+        5,
+    )
+    .await;
+    expect_that!(suggested.designations, is_empty());
 }
 
 #[gtest]

@@ -199,18 +199,12 @@ async fn says_whether_a_course_has_a_prerequisites_page() {
     let server = Server::start().await;
     // COMP SCI 252 is a requisite of COMP SCI 300; INTL BUS 365's requisites
     // name no course and none names it.
-    expect_that!(
-        show(&server, request(CS_252, "", ""))
-            .await
-            .has_prerequisites_page,
-        eq(true)
-    );
-    expect_that!(
-        show(&server, request(INTL_BUS_365, "", ""))
-            .await
-            .has_prerequisites_page,
-        eq(false)
-    );
+    let cs_252 = show(&server, request(CS_252, "", "")).await;
+    expect_that!(cs_252.has_prerequisites_page, eq(true));
+    expect_that!(cs_252.later_course_count, some(eq(1)));
+    let intl_bus_365 = show(&server, request(INTL_BUS_365, "", "")).await;
+    expect_that!(intl_bus_365.has_prerequisites_page, eq(false));
+    expect_that!(intl_bus_365.later_course_count, some(eq(0)));
 }
 
 #[gtest]

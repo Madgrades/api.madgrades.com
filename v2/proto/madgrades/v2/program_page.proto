@@ -78,6 +78,11 @@ message ShowProgramPageResponse {
   // each course whose requisites name another of them, by course then
   // earlier course.
   repeated CourseLink links = 3;
+
+  // The program's named options (`KIND_OPTION`, with this program as their
+  // `parent`), in the order the Guide prints them, without their
+  // requirements. Empty when the Guide names none.
+  repeated Program options = 4;
 }
 
 // A requisite link between two courses on a program's page.

@@ -411,9 +411,14 @@ impl Programs {
                         .next()
                         .unwrap_or_default(),
                 );
-                // A qualifier, such as (L&S), tells programs apart; it isn't
-                // a word students type for them.
-                let qualifier = program.qualifier.as_deref().map_or_else(Vec::new, words);
+                // A qualifier in parentheses, such as (L&S), tells programs
+                // apart; it isn't a word students type for them, as one
+                // without, such as AMEP, is.
+                let qualifier = program
+                    .qualifier
+                    .as_deref()
+                    .filter(|qualifier| qualifier.starts_with('('))
+                    .map_or_else(Vec::new, words);
                 let name: Vec<String> = words(&program.display_name)
                     .into_iter()
                     .filter(|word| !degree.contains(word) && !qualifier.contains(word))
@@ -438,11 +443,13 @@ impl Programs {
         Self { entries, degrees }
     }
 
-    /// Up to `limit` programs every word of `query` names, best first.
-    pub fn search(&self, query: &Query, limit: usize) -> Found<'_> {
+    /// Up to `limit` programs of `kinds`, or of any kind when it's empty,
+    /// that every word of `query` names, best first.
+    pub fn search(&self, query: &Query, kinds: &[Kind], limit: usize) -> Found<'_> {
         let mut found: Vec<(Rank, bool, &Program)> = self
             .entries
             .iter()
+            .filter(|entry| kinds.is_empty() || kinds.contains(&entry.program.kind))
             .filter_map(|entry| {
                 entry
                     .matches(query, &self.degrees)

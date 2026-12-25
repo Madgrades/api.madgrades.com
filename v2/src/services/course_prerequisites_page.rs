@@ -5,14 +5,14 @@
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use tonic::{Request, Response, Status};
 
 use super::{
     catalog,
     course::{course as wire_course, course_requisites, wire_coverage},
-    course_page::wire_counts,
+    course_page::{page_term, wire_counts},
     names::CourseName,
     page_filters, respond,
 };
@@ -22,6 +22,7 @@ use crate::{
         queries::{
             course_prerequisites_page::{self, PrerequisitesPageRows},
             courses::{self, Course},
+            requisites::Requisites,
         },
         requisite_graph::{LinkKind, RequisiteGraph},
     },
@@ -74,7 +75,14 @@ fn page(
     graph: &RequisiteGraph,
     abbreviations: &HashMap<String, String>,
 ) -> Result<ShowCoursePrerequisitesPageResponse, Status> {
-    let codes = |course: &Course| page_filters::codes(course, abbreviations);
+    let codes =
+        |course: &Course| page_filters::latest_codes(course, &rows.latest_subjects, abbreviations);
+    // The texts are the courses' that the page's own requisites name; a
+    // course a later one names under another listing gets none.
+    let own_listings: HashSet<&str> = match &rows.requisites {
+        Requisites::InCatalog(own) => own.courses.iter().map(|(l, _)| l.as_str()).collect(),
+        Requisites::NotInCatalog => HashSet::new(),
+    };
     let grades = |id: &str| rows.grades.get(id).copied().and_then(wire_counts);
     let wire = |id: &str| -> Result<Option<crate::proto::madgrades::v2::Course>, Status> {
         rows.courses.get(id).cloned().map(wire_course).transpose()
@@ -88,6 +96,11 @@ fn page(
                 course: id.as_deref().map(wire).transpose()?.flatten(),
                 grades: id.as_deref().and_then(grades),
                 has_page: id.as_deref().is_some_and(|id| graph.has_page(id)),
+                requisites_text: id
+                    .as_ref()
+                    .filter(|_| own_listings.contains(listing.as_str()))
+                    .and_then(|id| rows.next_texts.get(id).cloned())
+                    .unwrap_or_default(),
             })
         })
         .collect::<Result<_, Status>>()?;
@@ -106,6 +119,9 @@ fn page(
                 kind: lead_kind(later.link.kind).into(),
                 parse_coverage: wire_coverage(later.coverage).into(),
                 tree: later.tree.clone().and_then(catalog::json_struct),
+                requisites_text: later.text.clone(),
+                exclusions: later.exclusions.clone(),
+                last_term: later.link.old_term.map(page_term).transpose()?,
             })
         })
         .collect::<Result<Vec<_>, Status>>()?;

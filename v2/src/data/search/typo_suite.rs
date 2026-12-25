@@ -105,7 +105,7 @@ async fn program_misses(db: &Database) -> usize {
     let programs = db.programs().await.unwrap();
     let mut misses = 0;
     for case in rows().1 {
-        let found = programs.search(&Query::parse(&case.query).unwrap(), 3);
+        let found = programs.search(&Query::parse(&case.query).unwrap(), &[], 3);
         let first = found.programs.first().map(|p| p.key.as_str());
         if first != Some(case.program.as_str()) || found.lead != case.leads {
             misses += 1;

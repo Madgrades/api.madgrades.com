@@ -44,6 +44,8 @@ pub struct ProgramPageRows {
     /// The requisite links between the listings' courses, by course then
     /// earlier course.
     pub links: Vec<Link>,
+    /// The program's options, in the order the Guide prints them.
+    pub options: Vec<Program>,
 }
 
 /// The page of the program with `key`.
@@ -53,7 +55,8 @@ pub struct ProgramPageRows {
 /// Returns [`crate::data::Error::NotFound`] if there's no such program, and
 /// an error if SQLite fails or course-db's rows aren't valid.
 pub async fn read(db: &Database, key: &str, graph: &RequisiteGraph) -> Result<ProgramPageRows> {
-    let (program, groups) = programs::get(db, key).await?;
+    let ((program, groups), options) =
+        tokio::try_join!(programs::get(db, key), programs::options(db, key))?;
     let mut seen = HashSet::new();
     let names: Vec<&str> = groups
         .iter()
@@ -101,6 +104,7 @@ pub async fn read(db: &Database, key: &str, graph: &RequisiteGraph) -> Result<Pr
         courses: courses.into_iter().map(|c| (c.id.clone(), c)).collect(),
         grades,
         links,
+        options,
     })
 }
 

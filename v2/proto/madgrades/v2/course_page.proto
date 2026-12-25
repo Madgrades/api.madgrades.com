@@ -188,6 +188,11 @@ message CoursePageCourse {
   // course. Its parse coverage is `PARSE_COVERAGE_NOT_IN_CATALOG` when the
   // Guide doesn't print the course.
   CourseRequisites requisites = 22;
+
+  // How many courses' current requisites name the course, as many as
+  // `ShowCoursePrerequisitesPageResponse.later_courses` has: 0 when no link
+  // resolves to it. Unset only by a server older than the field.
+  optional int32 later_course_count = 23;
 }
 
 // A course's place on DAPIR's yearly list of UW's 100 largest courses: its

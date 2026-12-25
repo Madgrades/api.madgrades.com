@@ -418,8 +418,8 @@ pub struct WhenOffered {
     pub level_range: Option<(i64, i64)>,
     /// Filter to courses in any of these level bands (`100`..`600`, `700` for 700+).
     pub levels: LevelBands,
-    /// Filter to these courses' IDs: those with every one of the search
-    /// page's Guide course designations ([`search::courses_with_all`]).
+    /// Filter to these courses' IDs: those the search page's Guide course
+    /// designations keep ([`search::courses_matching`]).
     pub designated: Option<search::DesignatedCourses>,
 }
 

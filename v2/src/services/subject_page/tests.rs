@@ -222,6 +222,7 @@ async fn shows_where_to_start_only_when_asked() {
     let plain = show(&server, request(COMP_SCI)).await;
     expect_that!(plain.starting_courses, is_empty());
     expect_that!(plain.next_steps, is_empty());
+    expect_that!(plain.first_courses, is_empty());
     expect_that!(plain.starting_courses_source, none());
 
     let page = show(
@@ -256,7 +257,14 @@ async fn shows_where_to_start_only_when_asked() {
         cards(&page.next_steps),
         elements_are![eq(&("COMP SCI 300".to_owned(), 2, 1, 2, true))]
     );
-    let source = page.starting_courses_source.unwrap_or_default();
+    // COMP SCI 300 leads to too few courses to be one of the first.
+    expect_that!(
+        cards(&page.first_courses),
+        elements_are![eq(&("COMP SCI 252, E C E 252".to_owned(), 3, 1, 1, true))]
+    );
+    expect_that!(page.first_courses[0].requisites_text, eq("None"));
+    expect_that!(page.gated_first_courses, is_empty());
+    let source = page.starting_courses_source.clone().unwrap_or_default();
     expect_that!(
         (
             source.academic_year.as_str(),
@@ -270,6 +278,33 @@ async fn shows_where_to_start_only_when_asked() {
                 "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/1e291db01da04bd7acd3366d1d71d2b03ea67ad45e1cf4d101f85513638e2b5c.pdf"
             )
         )
+    );
+}
+
+#[gtest]
+#[tokio::test]
+async fn prints_the_requisites_of_a_first_course_placement_opens() {
+    let server = Server::start().await;
+    let page = show(
+        &server,
+        ShowSubjectPageRequest {
+            include_starting_courses: true,
+            ..request("subjects/600")
+        },
+    )
+    .await;
+    expect_that!(page.first_courses, is_empty());
+    expect_that!(
+        page.gated_first_courses
+            .iter()
+            .map(|c| (c.codes.join(", "), c.requisites_text.clone()))
+            .collect::<Vec<_>>(),
+        elements_are![eq(&(
+            "MATH 221".to_owned(),
+            "MATH 114 or (MATH 112 and 113) or placement into MATH 221. MATH 211 or MATH 213 \
+             does not fulfill the requisite."
+                .to_owned()
+        ))]
     );
 }
 

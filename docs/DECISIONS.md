@@ -358,6 +358,28 @@ a new entry, not an edit.
   a course-db `mv_` table (it would need a course-db release for a number
   only these pages use). Counts include only courses offered in the last 5
   academic years, and ranking never uses grades. #277.
+- **First courses are chosen by what the catalog lets a new student into,
+  not by whether requisites name a course** (2026-12-24). `starting_courses`
+  took "names no course" for "needs nothing", so of the 168 courses the site
+  showed from it, 33 had no way in without a consent, a declared program or
+  a junior or higher standing. It also put CHEM 103, which a math placement
+  opens, with the follow-on courses, and an unread text counted as needing
+  nothing. `first_courses` and `gated_first_courses` read the
+  requisites' tree instead, print the catalog's own words on every course,
+  and list all that qualify by course number, since a cut at 4 dropped
+  courses before the site could filter.
+  A course after others' courses must need only ones that need none
+  themselves: without that, CIV ENGR 340 and E C E 230 passed for first
+  courses, two or three courses deep. Sophomore standing doesn't count as
+  open, since a first-year can't enroll, and a course that needs QR-A
+  or Communication A is with the placement ones: a new student has met
+  neither. In the 2026-27 Guide they give 286
+  cards in 92 subjects. #339. They are new
+  fields rather than a new meaning for the old ones because the live site's
+  tests, which run against every new server, expect the old lists; those
+  still work, less courses whose requisites weren't fully read, and can go
+  once no site reads them. The rule is in
+  [v2/docs/design.md](../v2/docs/design.md#requisite-graph).
 
 ## Product
 
@@ -574,3 +596,18 @@ a new entry, not an edit.
   term. It is a new field, `graded_per_year`, because the site's
   screenshots show the old one and the site can only pin an API image
   built from main; the old field goes once the site reads the new one.
+- **A designation's list holds every course the Guide counts for it**
+  (2026-12-24). The 2026-27 Guide says a course with "or" in its Breadth
+  designation "is eligible to count in one Breadth area, but not both"
+  (undergraduate PDF, page 440) and that Natural Science & Wellness +
+  Laboratory courses "also meet the definitions for the Natural Science &
+  Wellness designation" (courses PDF, page 4). A list by exact label left
+  out 220 of 839 Humanities courses and 447 of 820 Natural Science &
+  Wellness ones. So the server puts an "or" label's courses in each part's
+  list and + Lab's in the plain one's, and an "or" label's slug, which old
+  links have, stands for its parts. Rejected: matching on the site, since
+  the filter, its counts, paging and suggestions all come from one list on
+  the server; and putting Literature under Humanities, or Biological and
+  Physical Science under Natural Science, since the Guide has that as some
+  degrees' rule and not the label's, and those degrees also need credits in
+  each. A course's own printed labels don't change.

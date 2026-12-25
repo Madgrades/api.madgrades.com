@@ -134,7 +134,7 @@ mod tests {
     use googletest::prelude::*;
 
     use super::*;
-    use crate::data::testing::database;
+    use crate::data::testing::{database, database_with_sql};
 
     #[gtest]
     #[tokio::test]
@@ -165,6 +165,25 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[gtest]
+    #[tokio::test]
+    async fn finds_a_listing_the_guide_prints_without_its_ampersand() {
+        // E C E becomes GEN&WS, since the fixture has no subject with one.
+        let db = database_with_sql(
+            "UPDATE subjects SET abbreviation = 'GEN&WS' WHERE subject_code = '320'",
+        )
+        .await;
+        let listings = ["GEN&WS 252", "GENWS 252", "GEN & WS 252"];
+        let found = courses(&db, listings).await.unwrap();
+        for listing in listings {
+            expect_that!(
+                found.get(listing).map(|course| course.code.as_str()),
+                some(eq("ixjw")),
+                "{listing}"
+            );
+        }
     }
 
     const COURSES_ASSET: &str = "https://github.com/Madgrades/madgrades-pdf-archive/releases/download/archive-assets/1e291db01da04bd7acd3366d1d71d2b03ea67ad45e1cf4d101f85513638e2b5c.pdf";

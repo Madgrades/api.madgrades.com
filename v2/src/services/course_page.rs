@@ -229,6 +229,10 @@ fn page_course(
 
     Ok(CoursePageCourse {
         has_prerequisites_page: graph.has_page(&rows.course.id),
+        later_course_count: Some(int32(
+            "later_course_count",
+            i64::try_from(graph.later(&rows.course.id).len()).unwrap_or(i64::MAX),
+        )?),
         course: Some(wire_course(rows.course.clone())?),
         selection: Some(CoursePageSelection {
             instructor: instructor.map_or_default(|i| names::instructor(&i.instructor_id)),

@@ -114,11 +114,27 @@ message ShowSearchPageRequest {
 
   // Guide course designations' slugs, such as
   // `core-gened/social-and-behavioral-science`: only courses whose Course
-  // Designation line in the newest Guide has every one of them. Take a slug
-  // from a `CourseDesignation.slug`, as `Suggest` returns, or from the course
-  // page's designations; clients never compute one. A slug that names no
-  // designation is `INVALID_ARGUMENT`. Empty for any.
+  // Designation line in the newest Guide has at least one of each
+  // category's. Designations of one category, such as Breadth: Humanities
+  // and Breadth: Literature, are alternatives, so a course needs any of
+  // them; across categories, such as those and Level: Advanced, it needs
+  // all. Take a slug from a `CourseDesignation.slug`, as `Suggest` and
+  // `all_designations` return, or from the course page's designations;
+  // clients never compute one. An "or" label's slug, such as
+  // `breadth/humanities-or-social-science`, stands for its parts' slugs, and
+  // the response's `designations` has the parts. A slug that names no
+  // designation is left out beside ones that do; if none does, it's
+  // `INVALID_ARGUMENT`. Empty for any.
   repeated string designations = 10 [(google.api.field_behavior) = OPTIONAL];
+
+  // Whether to return every designation in `all_designations`, for a
+  // filter that offers them.
+  bool list_designations = 11 [(google.api.field_behavior) = OPTIONAL];
+
+  // Only `matching_programs` of these kinds, chosen before the limit, so
+  // that programs of other kinds don't take their places. Empty for any
+  // kind; `KIND_UNSPECIFIED` is `INVALID_ARGUMENT`.
+  repeated Program.Kind program_kinds = 12 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Everything madgrades.com's search page shows, shaped as it shows it.
@@ -164,9 +180,23 @@ message ShowSearchPageResponse {
   // once, in the request's order.
   repeated CourseDesignation designations = 10;
 
-  // Up to 5 undergraduate programs every word of the query names, as
-  // `Suggest` finds them, on the first page when a query was given.
+  // Up to 5 undergraduate programs, of the request's `program_kinds`, every
+  // word of the query names, as `Suggest` finds them, on the first page when
+  // a query was given.
   SearchPagePrograms matching_programs = 11;
+
+  // Every designation in the newest Guide, the most courses first, then by
+  // slug, when the request's `list_designations` is set; empty otherwise.
+  // Their course counts are the Guide's, not the search's.
+  repeated CourseDesignation all_designations = 12;
+
+  // The designations the query's words name, as `Suggest` finds them, on
+  // the first page when a query was given.
+  repeated CourseDesignation matching_designations = 13;
+
+  // Whether `matching_designations` come before the other matches, as
+  // `SuggestResponse.designations_lead`.
+  bool matching_designations_lead = 14;
 }
 
 // The programs a search's words name: majors, options, certificates and
@@ -205,7 +235,10 @@ message CourseDesignation {
   // `Social & Behavioral Science`.
   string value = 3;
 
-  // How many courses the newest Guide gives it.
+  // How many courses its list holds: those the newest Guide gives it, those
+  // with an "or" label that names it, such as Humanities or Social Science
+  // for Humanities, and, for Natural Science & Wellness, those with Natural
+  // Science & Wellness + Lab.
   int32 course_count = 4;
 }
 
@@ -299,12 +332,17 @@ message SearchPageInstructor {
 
 // The request message for `Suggest`.
 message SuggestRequest {
-  // The words to suggest matches for, at most 200 bytes and 10 different
-  // words.
+  // The words to suggest matches for, at most 200 bytes. Words after the
+  // 10th different one are ignored.
   string query = 1 [(google.api.field_behavior) = REQUIRED];
 
   // How many courses to return, 5 by default and at most 10.
   int32 limit = 2 [(google.api.field_behavior) = OPTIONAL];
+
+  // Only programs of these kinds, chosen before the limit, so that programs
+  // of other kinds don't take their places. Empty for any kind;
+  // `KIND_UNSPECIFIED` is `INVALID_ARGUMENT`.
+  repeated Program.Kind program_kinds = 3 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Suggestions matching a query across courses, subjects, instructors,
@@ -321,14 +359,25 @@ message SuggestResponse {
   // Up to 3 matching instructors, best match first.
   repeated SearchPageInstructor instructors = 3;
 
-  // Up to 3 Guide course designations every word of the query names, by
-  // its category, such as `gen ed` or `comm`, or by a word of its value,
-  // such as `social`: those whose value more of the words name first, then
-  // the most courses first.
+  // The Guide course designations every word of the query names, by a name
+  // of its category or requirement, such as `gen ed` or `comm`, or by a
+  // word of its value, such as `social`: those whose value more of the
+  // words name first, then the most courses first. Levels, languages and
+  // Communication or Quantitative Reasoning parts alone are in their own
+  // order. All of them, up to 10, with `designations_lead`, otherwise up to
+  // 3. Words such as `easy` and `requirement` beside others are ignored.
   repeated CourseDesignation designations = 4;
 
-  // Up to 3 undergraduate programs every word of the query names.
+  // The undergraduate programs every word of the query names: up to 3, or
+  // up to 5 when the request names `program_kinds`.
   SearchPagePrograms programs = 5;
+
+  // Whether the designations come before the courses: every word is a
+  // whole word of one's names or value, and together they have all of one
+  // name, as in `comm b` or `gen ed`, or of its value, as in `humanities`.
+  // A level's value alone, such as `elementary`, more likely starts a
+  // course's name.
+  bool designations_lead = 6;
 }
 
 // How regularly a course was offered over the last 3 academic years.

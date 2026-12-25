@@ -28,6 +28,10 @@ pub struct Later {
     pub coverage: Coverage,
     /// The tree course-db read from them, if any.
     pub tree: Option<Value>,
+    /// Its requisites as the catalog prints them.
+    pub text: String,
+    /// The listings whose credit keeps a student out of it.
+    pub exclusions: Vec<String>,
 }
 
 /// Everything the page shows, before it's shaped for the wire.
@@ -39,14 +43,20 @@ pub struct PrerequisitesPageRows {
     pub requisites: Requisites,
     /// The courses whose requisites name it.
     pub later: Vec<Later>,
-    /// Each listing its requisites or a later course's tree names, once, in
-    /// order, with the ID of the course it names, if any.
+    /// Each listing its requisites or a later course's tree or exclusions
+    /// name, once, in order, with the ID of the course it names, if any.
     pub listings: Vec<(String, Option<String>)>,
     /// The page's course, the later courses and the listings' courses, by
     /// ID.
     pub courses: HashMap<String, Course>,
     /// Their A to F grades over every term, by ID, for those with any.
     pub grades: HashMap<String, GpaCounts>,
+    /// The subject codes of their listings in their latest term, by ID, the
+    /// main one first.
+    pub latest_subjects: HashMap<String, Vec<String>>,
+    /// The text of the requisites of the courses its own requisites name, by
+    /// ID, for those the catalog prints.
+    pub next_texts: HashMap<String, String>,
 }
 
 /// The page of `course`, a course with a page in `graph`.
@@ -69,7 +79,11 @@ pub async fn read(
         .fetch_all(db.pool())
         .await?)
     },)?;
-    let mut trees: HashMap<String, (Coverage, Option<Value>)> = HashMap::new();
+    let mut later: Vec<Later> = Vec::with_capacity(later_rows.len());
+    let mut links: HashMap<String, LaterCourse> = links
+        .into_iter()
+        .map(|link| (link.course_id.clone(), link))
+        .collect();
     for row in later_rows {
         let coverage = Coverage::parse(Some(&row.status))
             .ok_or_else(|| invalid_row(&row.course_id, &format!("status {:?}", row.status)))?;
@@ -78,28 +92,33 @@ pub async fn read(
             .map(|tree| serde_json::from_str::<Value>(&tree))
             .transpose()
             .map_err(|e| invalid_row(&row.course_id, &e.to_string()))?;
-        trees.insert(row.course_id, (coverage, tree));
-    }
-    let later: Vec<Later> = links
-        .into_iter()
-        .map(|link| {
-            let (coverage, tree) = trees
-                .remove(&link.course_id)
-                .unwrap_or((Coverage::None, None));
-            Later {
+        let exclusions = requisites::exclusions(&row.course_id, row.exclusions.as_deref())?;
+        // A link is from a course with requisites, so each row has one.
+        if let Some(link) = links.remove(&row.course_id) {
+            later.push(Later {
                 link,
                 coverage,
                 tree,
-            }
-        })
-        .collect();
+                text: row.text,
+                exclusions,
+            });
+        }
+    }
+    later.sort_by(|a, b| a.link.course_id.cmp(&b.link.course_id));
 
     let mut names: Vec<String> = match &requisites {
         Requisites::InCatalog(own) => own.courses.iter().map(|(l, _)| l.clone()).collect(),
         Requisites::NotInCatalog => Vec::new(),
     };
-    for tree in later.iter().filter_map(|l| l.tree.as_ref()) {
-        tree_listings(tree, &mut names);
+    for later in &later {
+        if let Some(tree) = &later.tree {
+            tree_listings(tree, &mut names);
+        }
+        for listing in &later.exclusions {
+            if !names.contains(listing) {
+                names.push(listing.clone());
+            }
+        }
     }
     let found = catalog::courses(db, names.iter().map(String::as_str)).await?;
     let listings: Vec<(String, Option<String>)> = names
@@ -116,9 +135,17 @@ pub async fn read(
     ids.retain(|id| seen.insert(id));
     let mut with_own = vec![course.id.as_str()];
     with_own.extend(&ids);
-    let (others, grades) = tokio::try_join!(
+    let next_ids = match &requisites {
+        Requisites::InCatalog(own) => own.courses.as_slice(),
+        Requisites::NotInCatalog => &[],
+    }
+    .iter()
+    .filter_map(|(_, course)| course.as_ref().map(|course| course.id.as_str()));
+    let (others, grades, latest_subjects, next_texts) = tokio::try_join!(
         courses::batch_get(db, &ids),
         course_page::totals(db, with_own.iter().copied()),
+        course_page::latest_subjects(db, with_own.iter().copied()),
+        requisites::texts(db, next_ids),
     )?;
     let mut courses: HashMap<String, Course> =
         others.into_iter().map(|c| (c.id.clone(), c)).collect();
@@ -130,6 +157,8 @@ pub async fn read(
         listings,
         courses,
         grades,
+        latest_subjects,
+        next_texts,
     })
 }
 
@@ -163,14 +192,16 @@ mod tests {
                     Later.link,
                     eq(&LaterCourse {
                         course_id: CS_540.to_owned(),
-                        kind: LinkKind::OneOf
+                        kind: LinkKind::OneOf,
+                        old_term: None,
                     })
                 ),
                 field!(
                     Later.link,
                     eq(&LaterCourse {
                         course_id: CS_400.to_owned(),
-                        kind: LinkKind::OneOf
+                        kind: LinkKind::OneOf,
+                        old_term: None,
                     })
                 ),
             ]
