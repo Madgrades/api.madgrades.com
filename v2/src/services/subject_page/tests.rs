@@ -223,6 +223,7 @@ async fn shows_where_to_start_only_when_asked() {
     expect_that!(plain.starting_courses, is_empty());
     expect_that!(plain.next_steps, is_empty());
     expect_that!(plain.first_courses, is_empty());
+    expect_that!(plain.has_later_language_semesters, eq(false));
     expect_that!(plain.starting_courses_source, none());
 
     let page = show(
@@ -279,6 +280,30 @@ async fn shows_where_to_start_only_when_asked() {
             )
         )
     );
+}
+
+#[gtest]
+#[tokio::test]
+async fn says_whether_a_language_s_later_semesters_are_offered() {
+    let asked = || ShowSubjectPageRequest {
+        include_starting_courses: true,
+        ..request("subjects/600")
+    };
+    let page = show(&Server::start().await, asked()).await;
+    expect_that!(page.has_later_language_semesters, eq(false));
+
+    // MATH 221 and 222 as a language's first two semesters.
+    let server = Server::start_with_sql(
+        "INSERT INTO current_course_designation \
+         SELECT course_id, 'ay:2026-27', 90, 'Frgn Lang', \
+         IIF(course_number = '221', '1st', '2nd') || ' semester language', 0, 1, 1, 35, 1 \
+         FROM courses WHERE course_number IN ('221', '222')",
+    )
+    .await;
+    let page = show(&server, asked()).await;
+    expect_that!(page.has_later_language_semesters, eq(true));
+    let plain = show(&server, request("subjects/600")).await;
+    expect_that!(plain.has_later_language_semesters, eq(false));
 }
 
 #[gtest]

@@ -35,8 +35,9 @@ const SHOWN: usize = 4;
 /// recent (`SubjectPageCourse.recent_terms`).
 const OFFERED_YEARS: i64 = 3;
 
-/// The fewest courses a first course must lead to, unless it's one of the
-/// subject's [`MOST_TAKEN`].
+/// The fewest courses a first course must lead to, one of them at least
+/// listed under its subject, unless it's one of the subject's
+/// [`MOST_TAKEN`].
 const FEWEST_LATER: usize = 3;
 
 /// How many of a subject's open introductory courses are first courses by
@@ -115,8 +116,8 @@ pub struct StartingCourse {
 }
 
 /// A subject's courses to start with, in the two ways its page shows them.
-/// A first course leads to at least [`FEWEST_LATER`] courses or is one of
-/// the subject's [`MOST_TAKEN`].
+/// A first course leads to at least [`FEWEST_LATER`] courses, the subject's
+/// own among them, or is one of the subject's [`MOST_TAKEN`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WhereToStart {
     /// The first courses that need no placement score and no specific
@@ -125,6 +126,10 @@ pub struct WhereToStart {
     /// The first courses that need a placement score, or a course of another
     /// subject, by course number.
     pub gated: Vec<StartingCourse>,
+    /// Whether a first semester of a language is among them and later ones,
+    /// which are never first courses, are offered too: a student who knows
+    /// the language may start in one of those.
+    pub later_semesters: bool,
     /// Up to 4 courses whose requisites name no course, those that lead to
     /// the most first. `first` replaces it.
     pub starting: Vec<StartingCourse>,
@@ -208,8 +213,8 @@ impl List {
 /// number, title, designations and offerings say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Grounds {
-    /// Nothing: it's a graduate course, [`continues_or_honors`] or wasn't
-    /// offered in the last [`OFFERED_YEARS`].
+    /// Nothing: it's a graduate course, a later semester of a language, only
+    /// for honors students or wasn't offered in the last [`OFFERED_YEARS`].
     Nothing,
     /// Only leading to [`FEWEST_LATER`] courses.
     Later,
@@ -217,9 +222,56 @@ enum Grounds {
     LaterOrStudents(i64),
 }
 
+/// How long ago a course was last offered, longest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Offered {
+    /// Over [`RECENT_YEARS`] ago, or never.
+    LongAgo,
+    /// In the last [`RECENT_YEARS`].
+    Recently,
+    /// In the last [`OFFERED_YEARS`].
+    Lately,
+}
+
+impl Offered {
+    /// For a course last offered `ago` before the newest term, in term
+    /// codes: 10 are a year.
+    fn of(ago: Option<i64>) -> Self {
+        match ago {
+            Some(ago) if ago < 10 * OFFERED_YEARS => Self::Lately,
+            Some(ago) if ago <= 10 * RECENT_YEARS => Self::Recently,
+            _ => Self::LongAgo,
+        }
+    }
+}
+
+/// Which semester of a language a course is, as the Guide designates it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Semester {
+    First,
+    /// Any after the first, such as `5th + semester language`.
+    Later,
+}
+
+impl Semester {
+    fn of(designations: &[String]) -> Option<Self> {
+        let mut semesters = designations
+            .iter()
+            .filter(|value| value.ends_with("semester language"))
+            .peekable();
+        semesters.peek()?;
+        Some(if semesters.all(|value| value.starts_with("1st")) {
+            Self::First
+        } else {
+            Self::Later
+        })
+    }
+}
+
 #[derive(Debug)]
 struct Node {
     id: String,
+    title: String,
     /// Whether a requisite link resolves to it or from it.
     linked: bool,
     /// The courses whose requisites name this one, each once.
@@ -236,14 +288,17 @@ struct Node {
     /// its requisites name.
     own_subjects_named: HashSet<String>,
     grounds: Grounds,
+    semester: Option<Semester>,
     newest_term: Option<i64>,
-    /// Offered in the last [`RECENT_YEARS`].
-    recent: bool,
+    offered: Offered,
     /// Its course number as a number, for ordering ties; `u32::MAX` when
     /// unknown.
     number: u32,
     subjects: Vec<String>,
     reach: Reach,
+    /// The codes of the subjects it's listed under that a course it leads to
+    /// is listed under too.
+    leads_within: Vec<String>,
 }
 
 /// The requisite links of one release.
@@ -372,7 +427,9 @@ impl RequisiteGraph {
             graph.nodes[required].later.push((course, kind));
         }
         for position in 0..graph.nodes.len() {
-            graph.nodes[position].reach = graph.walk(position);
+            let (reach, leads_within) = graph.walk(position);
+            graph.nodes[position].reach = reach;
+            graph.nodes[position].leads_within = leads_within;
             graph.nodes[position].one_course_away = trees[position].as_ref().is_some_and(|tree| {
                 entry::opened_by(tree, &|code| {
                     required_by[position]
@@ -385,8 +442,9 @@ impl RequisiteGraph {
         graph
     }
 
-    /// How much the course at `start` leads to.
-    fn walk(&self, start: usize) -> Reach {
+    /// How much the course at `start` leads to, and which of its own subjects
+    /// (`Node.leads_within`).
+    fn walk(&self, start: usize) -> (Reach, Vec<String>) {
         let mut seen = HashSet::from([start]);
         let mut queue: VecDeque<usize> = VecDeque::from([start]);
         let mut subjects: HashSet<&str> = HashSet::new();
@@ -398,7 +456,7 @@ impl RequisiteGraph {
                 }
                 queue.push_back(next);
                 let node = &self.nodes[next];
-                if node.recent {
+                if node.is_recent() {
                     later += 1;
                     subjects.extend(node.subjects.iter().map(String::as_str));
                 }
@@ -407,13 +465,20 @@ impl RequisiteGraph {
         let direct = self.nodes[start]
             .later
             .iter()
-            .filter(|&&(next, _)| self.nodes[next].recent)
+            .filter(|&&(next, _)| self.nodes[next].is_recent())
             .count();
-        Reach {
+        let reach = Reach {
             later,
             subjects: subjects.len(),
             direct,
-        }
+        };
+        let within = self.nodes[start]
+            .subjects
+            .iter()
+            .filter(|subject| subjects.contains(subject.as_str()))
+            .cloned()
+            .collect();
+        (reach, within)
     }
 
     /// Whether the course with ID `course` has a prerequisites page: a link
@@ -439,7 +504,7 @@ impl RequisiteGraph {
                 LaterCourse {
                     course_id: node.id.clone(),
                     kind,
-                    old_term: node.newest_term.filter(|_| !node.recent),
+                    old_term: node.newest_term.filter(|_| !node.is_recent()),
                 }
             })
             .collect();
@@ -463,6 +528,9 @@ impl RequisiteGraph {
             .iter()
             .filter(|node| node.grounds != Grounds::Nothing)
             .filter_map(|&node| Some((node, node.group(subject)?)))
+            // The Guide may print no requisite for a second half, but one a
+            // placement opens, such as ESL 118, is where some start.
+            .filter(|&(node, group)| group == Group::Gated || !node.is_second_half(&listed))
             .collect();
         let mut taken: Vec<(i64, &str)> = open
             .iter()
@@ -474,13 +542,14 @@ impl RequisiteGraph {
         // A stable sort, so ties stay in course number order.
         taken.sort_by_key(|&(students, _)| Reverse(students));
         taken.truncate(MOST_TAKEN);
+        let mut first_courses = open;
+        first_courses.retain(|(node, _)| {
+            node.leads_on(subject) || taken.iter().any(|&(_, id)| id == node.id)
+        });
         let first = |wanted: Group| -> Vec<StartingCourse> {
-            open.iter()
-                .filter(|&&(node, group)| {
-                    group == wanted
-                        && (node.reach.later >= FEWEST_LATER
-                            || taken.iter().any(|&(_, id)| id == node.id))
-                })
+            first_courses
+                .iter()
+                .filter(|&&(_, group)| group == wanted)
                 .map(|(node, _)| node.starting())
                 .collect()
         };
@@ -489,7 +558,7 @@ impl RequisiteGraph {
         let mut ranked: Vec<&Node> = listed
             .iter()
             .copied()
-            .filter(|node| node.recent && node.reach.later > 0)
+            .filter(|node| node.is_recent() && node.reach.later > 0)
             .collect();
         ranked.sort_by_key(|node| Reverse((node.reach.later, node.reach.direct)));
         let most = |shown: &dyn Fn(&Node) -> bool| -> Vec<StartingCourse> {
@@ -503,6 +572,12 @@ impl RequisiteGraph {
         WhereToStart {
             first: first(Group::Open),
             gated: first(Group::Gated),
+            later_semesters: first_courses
+                .iter()
+                .any(|(node, _)| node.semester == Some(Semester::First))
+                && listed.iter().any(|node| {
+                    node.offered == Offered::Lately && node.semester == Some(Semester::Later)
+                }),
             starting: most(&|node| node.list == List::Starting),
             next_steps: most(&|node| node.list == List::NextSteps),
         }
@@ -533,6 +608,28 @@ impl Node {
         }
     }
 
+    /// Whether it was offered recently enough to count in a [`Reach`].
+    fn is_recent(&self) -> bool {
+        self.offered >= Offered::Recently
+    }
+
+    /// Whether it leads to enough courses to be a first course of `subject`.
+    /// One that only other subjects build on isn't: ECON lists The Real
+    /// Estate Process, which only real estate courses name.
+    fn leads_on(&self, subject: &str) -> bool {
+        self.reach.later >= FEWEST_LATER && self.leads_within.iter().any(|own| own == subject)
+    }
+
+    /// Whether its title is another's of `listed` with `II` for `I`, such as
+    /// Heritage and Values II.
+    fn is_second_half(&self, listed: &[&Self]) -> bool {
+        self.title.strip_suffix(" II").is_some_and(|title| {
+            listed.iter().any(|node| {
+                node.offered == Offered::Lately && node.title.strip_suffix(" I") == Some(title)
+            })
+        })
+    }
+
     /// Whether no course has to come before it.
     fn is_first_step(&self) -> bool {
         matches!(self.entry, Entry::WithoutCourse | Entry::ByPlacement)
@@ -558,10 +655,11 @@ impl Node {
 /// `course` as a node without its links, with `newest` the newest term in the
 /// data.
 fn node(course: &CourseFacts, newest: Option<i64>) -> Node {
-    // How long ago it was last offered, in term codes: 10 are a year.
-    let ago = newest
-        .zip(course.newest_term)
-        .map(|(newest, last)| newest - last);
+    let offered = Offered::of(
+        newest
+            .zip(course.newest_term)
+            .map(|(newest, last)| newest - last),
+    );
     let tree = course.requisites.as_ref().and_then(|r| r.tree.as_ref());
     let mut named = HashSet::new();
     if let Some(tree) = tree {
@@ -572,9 +670,15 @@ fn node(course: &CourseFacts, newest: Option<i64>) -> Node {
         .as_deref()
         .and_then(|number| number.parse().ok())
         .unwrap_or(u32::MAX);
+    let semester = Semester::of(&course.designations);
+    let honors_only = course
+        .designations
+        .iter()
+        .any(|value| value == "Honors Only Courses (H)");
     let grounds = if number >= GRADUATE
-        || ago.is_none_or(|ago| ago >= 10 * OFFERED_YEARS)
-        || continues_or_honors(&course.designations)
+        || offered != Offered::Lately
+        || honors_only
+        || semester == Some(Semester::Later)
     {
         Grounds::Nothing
     } else if INTRODUCTORY.contains(&number)
@@ -608,8 +712,9 @@ fn node(course: &CourseFacts, newest: Option<i64>) -> Node {
             .map(|(code, _)| code.clone())
             .collect(),
         grounds,
+        semester,
         newest_term: course.newest_term,
-        recent: ago.is_some_and(|ago| ago <= 10 * RECENT_YEARS),
+        offered,
         number,
         subjects: course
             .listings
@@ -617,17 +722,10 @@ fn node(course: &CourseFacts, newest: Option<i64>) -> Node {
             .map(|(code, _)| code.clone())
             .collect(),
         reach: Reach::default(),
+        leads_within: Vec::new(),
         id: course.course_id.clone(),
+        title: course.title.clone(),
     }
-}
-
-/// Whether a course's designations say it continues a language, such as
-/// `2nd semester language`, or is only for students in an honors program.
-fn continues_or_honors(designations: &[String]) -> bool {
-    designations.iter().any(|value| {
-        value == "Honors Only Courses (H)"
-            || (value.ends_with("semester language") && !value.starts_with("1st"))
-    })
 }
 
 /// Whether a course's title says that it teaches something else each time or

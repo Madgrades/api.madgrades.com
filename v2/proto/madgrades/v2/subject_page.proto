@@ -77,7 +77,7 @@ message ShowSubjectPageRequest {
   string order_by = 5 [(google.api.field_behavior) = OPTIONAL];
 
   // Whether to return `first_courses`, `gated_first_courses`,
-  // `starting_courses` and `next_steps`.
+  // `has_later_language_semesters`, `starting_courses` and `next_steps`.
   bool include_starting_courses = 20 [(google.api.field_behavior) = OPTIONAL];
 
   // Whether to return `enrollment_series` and `enrollment_sources`.
@@ -153,16 +153,16 @@ message ShowSubjectPageResponse {
   // courses that need no placement score and no specific course. A first
   // course is numbered under 700, was offered in the last 3 academic years,
   // and either is named, directly or through others, by the requisites of at
-  // least 3 courses offered in the last 5, or is numbered 100 to 299 and is
-  // one of the 3 that the most students took for an A to F grade in the last
-  // academic year with grades (at least 10), of the subject's courses
-  // that a new student can get into; one titled a seminar, a workshop or
-  // topics doesn't count for that. `later_count` under 3 says a
-  // course is here only by its students. Left out are courses whose
-  // requisites course-db couldn't read, those every way into needs a
-  // consent, a program or a standing above first-year, a language's later
-  // semesters and honors-only courses. All of them, by course number, never
-  // ranked by grades.
+  // least 3 courses offered in the last 5, one of them at least listed under
+  // the subject, or is numbered 100 to 299 and is one of the 3 that the most
+  // students took for an A to F grade in the last academic year with grades
+  // (at least 10), of the subject's courses that a new student can get into;
+  // one titled a seminar, a workshop or topics doesn't count for that. Left
+  // out are courses whose requisites course-db couldn't read, those every way
+  // into needs a consent, a program or a standing above first-year, a
+  // language's later semesters (`has_later_language_semesters`), honors-only
+  // courses and, here, a course titled like another of the subject with `II`
+  // for `I`. All of them, by course number, never ranked by grades.
   repeated StartingCourse first_courses = 25;
 
   // When the request sets `include_starting_courses`, the subject's other
@@ -171,6 +171,15 @@ message ShowSubjectPageResponse {
   // those numbered under 400 that need only courses of other subjects, each
   // of which needs no course itself. All of them, by course number.
   repeated StartingCourse gated_first_courses = 26;
+
+  // When the request sets `include_starting_courses`, whether
+  // `first_courses` or `gated_first_courses` has a course the Guide
+  // designates a first semester of a language, and the subject offered a
+  // later semester, which neither lists, in the last 3 academic years. A
+  // student who knows the language may start in one of those: the Guide
+  // prints a placement for some, such as SPANISH 203, and only the semester
+  // before for others, such as ITALIAN 203.
+  bool has_later_language_semesters = 27;
 }
 
 // The students enrolled in a subject's courses in one term.
