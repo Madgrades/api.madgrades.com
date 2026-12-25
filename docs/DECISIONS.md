@@ -371,15 +371,40 @@ a new entry, not an edit.
   A course after others' courses must need only ones that need none
   themselves: without that, CIV ENGR 340 and E C E 230 passed for first
   courses, two or three courses deep. Sophomore standing doesn't count as
-  open, since a first-year can't enroll, and a course that needs QR-A
-  or Communication A is with the placement ones: a new student has met
-  neither. In the 2026-27 Guide they give 286
-  cards in 92 subjects. #339. They are new
+  open, even beside a course, since a first-year can't enroll, and a course
+  that needs QR-A or Communication A is with the placement ones: a new
+  student has met neither. #339. They are new
   fields rather than a new meaning for the old ones because the live site's
   tests, which run against every new server, expect the old lists; those
   still work, less courses whose requisites weren't fully read, and can go
   once no site reads them. The rule is in
   [v2/docs/design.md](../v2/docs/design.md#requisite-graph).
+- **A subject's most-taken introductions are first courses too**
+  (2026-12-25). The rule above first asked only that 3 courses build on
+  one, but no requisite names many a usual introduction: the most-taken
+  open course numbered 100 to 299 was missing in 81 subjects, HISTORY
+  listed only CHICLA 245 as open without a course and ASTRON only 160. So
+  the 3 with the most students graded in the last academic year count as
+  well. Measured on the 2026-27 Guide and 2025-26 grades:
+  - The 3 are picked among the courses a new student can get into. Picked
+    among all courses under 300, those needing a course took places: E M A
+    had no list and ECON 100, ENGL 177 and PHILOS 210 were missing.
+  - Titles with "seminar", "workshop" or "topics" don't count (19 cards,
+    such as Freshman Seminar in Genetics), nor do numbers under
+    100 (University Band) or fewer than 10 students (3 cards, of 6 or 7).
+    A rule by credits was worse: at 1 credit are CBE 150 and OCC THER 100,
+    their subjects' introductions, and all of MIL SCI's.
+  - Later semesters of a language, by the Guide's designation, and
+    honors-only courses are left out on either ground: 54 cards of the
+    first rule, such as Fifth Semester Chinese.
+  - "First year students only" and "students required to take the MSN ESLAT
+    cannot enroll until ..." now read as open to a new student, which adds
+    ENGL 100, COM ARTS 100, LSC 100, INTEGSCI 100 and SOC WORK 100.
+  The lists go from 286 cards in 92 subjects to 423 in 128. The most-taken
+  open course is still missing in 9: a later semester (SPANISH 226,
+  HEBR-MOD 202), honors only (BIOCORE 181), or titled topics, a workshop or
+  a seminar (ASIAN AM 240, CLASSICS 102, DANCE 110, INTER-AG 175, LITTRANS
+  276, PHARMACY 225).
 
 ## Product
 

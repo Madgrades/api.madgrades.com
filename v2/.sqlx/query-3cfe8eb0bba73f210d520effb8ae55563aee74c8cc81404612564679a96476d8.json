@@ -1,0 +1,104 @@
+{
+  "db_name": "SQLite",
+  "query": "-- Each course with a requisite link either way, and each that enough\n-- students took for a subject's first courses (?1 or more A to F grades in\n-- the academic year up to the newest term with grades, numbered ?2 up to\n-- ?3): the newest term it was offered in, how much of its requisites\n-- course-db read, their tree, its number and title, its language and honors\n-- designations, those students and the subjects it's listed under, each a\n-- code and an abbreviation. The status is null for a course the newest\n-- catalog prints no requisites for.\nWITH linked AS (\n  SELECT edge.course_id\n  FROM current_course_requisite_edge AS edge\n  UNION\n  SELECT edge.required_course_id\n  FROM current_course_requisite_edge AS edge\n),\n\nlast_year AS (\n  SELECT\n    term.course_id,\n    SUM(\n      term.a_count + term.ab_count + term.b_count + term.bc_count\n      + term.c_count + term.d_count + term.f_count\n    ) AS graded\n  FROM mv_course_terms AS term\n  WHERE term.term_code > (SELECT MAX(report.term_code) FROM grades AS report) - 10\n  GROUP BY term.course_id\n),\n\nloaded AS (\n  SELECT linked.course_id\n  FROM linked\n  UNION\n  SELECT course.course_id\n  FROM last_year\n  INNER JOIN courses AS course ON last_year.course_id = course.course_id\n  WHERE\n    last_year.graded >= ?1\n    AND CAST(course.course_number AS INTEGER) >= ?2\n    AND CAST(course.course_number AS INTEGER) < ?3\n)\n\nSELECT\n  course.course_id AS \"course_id!: String\",\n  course.course_id IN (SELECT linked.course_id FROM linked) AS \"linked!: bool\",\n  requisite.status AS \"status?: String\",\n  requisite.tree AS \"tree?: String\",\n  (\n    SELECT MAX(term.term_code)\n    FROM mv_course_terms AS term\n    WHERE term.course_id = course.course_id\n  ) AS \"newest_term?: i64\",\n  course.course_number AS \"number?: String\",\n  COALESCE(course.full_title, course.title, '') AS \"title!: String\",\n  COALESCE(last_year.graded, 0) AS \"graded!: i64\",\n  (\n    SELECT JSON_GROUP_ARRAY(designation.value)\n    FROM current_course_designation AS designation\n    WHERE\n      designation.course_id = course.course_id\n      AND designation.category IN ('Frgn Lang', 'Honors')\n  ) AS \"designations!: String\",\n  (\n    SELECT JSON_GROUP_ARRAY(JSON_ARRAY(subject.subject_code, COALESCE(subject.abbreviation, '')))\n    FROM course_listings AS listing\n    INNER JOIN subjects AS subject ON listing.subject_code = subject.subject_code\n    WHERE listing.course_id = course.course_id\n  ) AS \"listings!: String\"\nFROM loaded\nINNER JOIN courses AS course ON loaded.course_id = course.course_id\nLEFT JOIN last_year ON loaded.course_id = last_year.course_id\nLEFT JOIN current_course_requisite AS requisite ON loaded.course_id = requisite.course_id\n",
+  "describe": {
+    "columns": [
+      {
+        "name": "course_id!: String",
+        "ordinal": 0,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "courses",
+            "name": "course_id"
+          }
+        }
+      },
+      {
+        "name": "linked!: bool",
+        "ordinal": 1,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "status?: String",
+        "ordinal": 2,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "name": "tree?: String",
+        "ordinal": 3,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "current_course_requisite",
+            "name": "tree"
+          }
+        }
+      },
+      {
+        "name": "newest_term?: i64",
+        "ordinal": 4,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "number?: String",
+        "ordinal": 5,
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "courses",
+            "name": "course_number"
+          }
+        }
+      },
+      {
+        "name": "title!: String",
+        "ordinal": 6,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "graded!: i64",
+        "ordinal": 7,
+        "type_info": "Integer",
+        "origin": "Expression"
+      },
+      {
+        "name": "designations!: String",
+        "ordinal": 8,
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "name": "listings!: String",
+        "ordinal": 9,
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "3cfe8eb0bba73f210d520effb8ae55563aee74c8cc81404612564679a96476d8"
+}

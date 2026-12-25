@@ -15,12 +15,16 @@ fn course(id: &str, term: i64, names_course: bool, subjects: &[&str]) -> CourseF
     };
     CourseFacts {
         course_id: id.to_owned(),
+        linked: true,
         newest_term: Some(term),
         requisites: Some(Facts {
             coverage: Coverage::Full,
             tree: Some(tree),
         }),
         number: None,
+        title: String::new(),
+        graded: 0,
+        designations: Vec::new(),
         listings: subjects
             .iter()
             .map(|&s| (s.to_owned(), format!("SUBJECT {s}")))
@@ -436,6 +440,111 @@ fn never_says_an_unread_course_needs_nothing() {
     expect_that!(graph.where_to_start("1"), eq(&WhereToStart::default()));
 }
 
+/// An open course no requisite names, which `graded` students took last year.
+fn taken(number: &str, graded: i64) -> CourseFacts {
+    CourseFacts {
+        linked: false,
+        graded,
+        ..numbered(number)
+    }
+}
+
+fn titled(number: &str, title: &str) -> CourseFacts {
+    CourseFacts {
+        title: title.to_owned(),
+        ..taken(number, 900)
+    }
+}
+
+/// The first courses of subject 1 when nothing leads to anything.
+fn unlinked(courses: Vec<CourseFacts>) -> (Vec<String>, Vec<String>) {
+    firsts(&RequisiteGraph::build(&[], courses, Some(1272)), "1")
+}
+
+#[gtest]
+fn lists_the_introductions_most_students_take() {
+    let qr_a = json!({"type": "gened", "code": "QR-A"});
+    expect_that!(
+        unlinked(vec![
+            taken("120", 40),
+            taken("104", 50),
+            // ASTRON 103, which a gen ed requirement opens.
+            with_tree(taken("103", 500), Coverage::Full, qr_a),
+            // As many students as 120, whose number is lower.
+            taken("299", 40),
+        ]),
+        (
+            elements_are![eq("104"), eq("120")],
+            elements_are![eq("103")]
+        )
+    );
+}
+
+#[gtest]
+fn only_courses_that_can_be_first_take_a_place_among_the_most_taken() {
+    let designated = |number: &str, value: &str| CourseFacts {
+        designations: vec![value.to_owned()],
+        ..taken(number, 900)
+    };
+    let sophomore = json!({"type": "standing", "levels": ["sophomore"]});
+    expect_that!(
+        unlinked(vec![
+            with_tree(taken("210", 900), Coverage::Full, sophomore),
+            needs("211", "M S E 101"),
+            CourseFacts {
+                requisites: None,
+                ..taken("212", 900)
+            },
+            CourseFacts {
+                newest_term: Some(1234),
+                ..taken("213", 900)
+            },
+            // A band, and a course past the introductions.
+            taken("99", 900),
+            taken("300", 900),
+            titled("214", "Freshman Seminar in Genetics"),
+            titled("215", "Special Topics: Asia"),
+            titled("216", "Workshop in Dance"),
+            designated("217", "2nd semester language"),
+            designated("218", "Honors Only Courses (H)"),
+            taken("219", 9),
+            taken("101", 10),
+            designated("102", "1st semester language"),
+            designated("103", "Honors Optional (%)"),
+        ]),
+        (elements_are![eq("101"), eq("102"), eq("103")], is_empty())
+    );
+}
+
+#[gtest]
+fn leaves_out_later_semesters_of_a_language_that_lead_on() {
+    let semester = |number: &str, value: &str| CourseFacts {
+        designations: vec![value.to_owned()],
+        ..with_tree(
+            numbered(number),
+            Coverage::Full,
+            json!({"type": "placement", "targets": ["M S E"]}),
+        )
+    };
+    let graph = leading(
+        &[
+            semester("101", "1st semester language"),
+            semester("102", "2nd semester language"),
+            semester("311", "5th + semester language"),
+        ],
+        &[],
+    );
+    expect_that!(firsts(&graph, "1").1, elements_are![eq("101")]);
+}
+
+#[gtest]
+fn a_course_without_a_link_has_no_page() {
+    let graph = RequisiteGraph::build(&[], vec![taken("101", 100)], Some(1272));
+    expect_that!(firsts(&graph, "1").0, elements_are![eq("101")]);
+    expect_that!(graph.has_page("101"), eq(false));
+    expect_that!(graph.later("101"), is_empty());
+}
+
 const COMP_SCI_252: &str = "cac576c6-784e-3f56-8a53-6000c77c9a70";
 const MATH_221: &str = "2c825f2f-8ffd-32eb-b4a5-5ae0b15642db";
 
@@ -478,10 +587,38 @@ async fn loads_the_fixture_s_links() {
             },
         }))
     );
-    expect_that!(
-        graph.has_page("cb3d7c76-77ff-3904-81cb-3c4a4e2aa8d4"),
-        eq(false)
-    );
+}
+
+const HISTORY_101: &str = "cb3d7c76-77ff-3904-81cb-3c4a4e2aa8d4";
+const SPANISH_102: &str = "0ccc7cf0-048e-35a3-8dd3-001dcf3334f7";
+
+#[gtest]
+#[tokio::test]
+async fn loads_much_taken_courses_without_a_link() {
+    let db = database().await;
+    let graph = RequisiteGraph::load(&db).await.unwrap();
+    expect_that!(firsts(&graph, "448").0, elements_are![eq(HISTORY_101)]);
+    expect_that!(graph.has_page(HISTORY_101), eq(false));
+    // The second semester of a language.
+    expect_that!(firsts(&graph, "912"), (is_empty(), is_empty()));
+
+    let undesignated = database_with_sql("DELETE FROM current_course_designation").await;
+    let graph = RequisiteGraph::load(&undesignated).await.unwrap();
+    expect_that!(firsts(&graph, "912").1, elements_are![eq(SPANISH_102)]);
+
+    let topics = database_with_sql("UPDATE courses SET full_title = 'Topics in History'").await;
+    let graph = RequisiteGraph::load(&topics).await.unwrap();
+    expect_that!(firsts(&graph, "448").0, is_empty());
+
+    // Its grades are over a year older than the newest ones.
+    let earlier = database_with_sql(&format!(
+        "UPDATE mv_course_terms SET a_count = 0, ab_count = 0, b_count = 0, bc_count = 0, \
+         c_count = 0, d_count = 0, f_count = 0 WHERE course_id = '{HISTORY_101}' \
+         AND term_code > 1242"
+    ))
+    .await;
+    let graph = RequisiteGraph::load(&earlier).await.unwrap();
+    expect_that!(firsts(&graph, "448").0, is_empty());
 }
 
 #[gtest]
