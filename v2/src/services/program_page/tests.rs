@@ -48,6 +48,7 @@ async fn shows_a_program_s_requirements_cards_and_links() {
     );
     expect_that!(cs_300.grades, some(anything()));
     expect_that!(cs_300.has_page, eq(true));
+    expect_that!(cs_300.last_term, none());
     expect_that!(
         page.links,
         contains(eq(&CourseLink {
@@ -108,4 +109,20 @@ async fn is_only_for_the_site_key() {
         .await
         .unwrap_err();
     expect_that!(status.code(), eq(Code::PermissionDenied));
+}
+
+#[gtest]
+#[tokio::test]
+async fn says_when_a_course_was_last_taught_long_ago() {
+    let server = Server::start_with_sql(&format!(
+        "UPDATE mv_course_terms SET term_code = term_code - 60 WHERE course_id = '{CS_300}';"
+    ))
+    .await;
+    let page = show(&server, "computer-sciences-bs").await.unwrap();
+    let last_term = |listing: &str| {
+        let course = page.courses.iter().find(|c| c.listing == listing);
+        course.and_then(|c| c.last_term.as_ref()).map(|t| &t.name)
+    };
+    expect_that!(last_term("COMP SCI 300"), some(eq("terms/1192")));
+    expect_that!(last_term("COMP SCI 252"), none());
 }

@@ -9,7 +9,7 @@ use tonic::{Request, Response, Status};
 
 use super::{
     course::course as wire_course,
-    course_page::wire_counts,
+    course_page::{page_term, wire_counts},
     course_prerequisites_page::lead_kind,
     names::{self, ProgramName},
     program::{group, program},
@@ -80,6 +80,10 @@ fn page(
                 has_page: id.is_some_and(&has_page),
                 // Only the prerequisites page shows them.
                 requisites_text: String::new(),
+                last_term: id
+                    .and_then(|id| rows.old_terms.get(id).copied())
+                    .map(page_term)
+                    .transpose()?,
             })
         })
         .collect::<Result<_, Status>>()?;
