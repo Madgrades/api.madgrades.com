@@ -213,6 +213,7 @@ fn page(
         next_steps: starting.wire(&starting.shown.next_steps, abbreviations)?,
         first_courses: starting.wire(&starting.shown.first, abbreviations)?,
         gated_first_courses: starting.wire(&starting.shown.gated, abbreviations)?,
+        has_later_language_semesters: starting.shown.later_semesters,
         starting_courses_source: starting.source.clone().map(wire_source).transpose()?,
         enrollment_series: enrollment
             .terms

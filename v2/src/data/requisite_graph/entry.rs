@@ -55,6 +55,27 @@ impl Entry {
     }
 }
 
+/// Whether requisites that couldn't be read still say that a placement score
+/// into the course itself, `abbreviation` `number`, opens it, as COMP SCI
+/// 300's do. "Placement into MUS PERF 102 and declared in Music" doesn't: the
+/// score isn't enough.
+pub(super) fn own_placement(
+    coverage: Coverage,
+    tree: Option<&Value>,
+    abbreviation: &str,
+    number: &str,
+) -> bool {
+    let Some(tree) = tree.filter(|_| matches!(coverage, Coverage::Unparsed)) else {
+        return false;
+    };
+    text(tree, "text")
+        .split_once(&format!("placement into {abbreviation} {number}"))
+        .is_some_and(|(_, rest)| {
+            !rest.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && !rest.trim_start().starts_with("and ")
+        })
+}
+
 /// Whether some of the courses that `opens` accepts, each by its code, such
 /// as `COMP SCI/E C E 252`, are enough to get into a course with `tree`,
 /// beside a placement score.
@@ -315,6 +336,25 @@ mod tests {
         expect_that!(
             Entry::of(Coverage::Unparsed, Some(&none)),
             eq(Entry::Closed)
+        );
+    }
+
+    #[gtest]
+    fn an_unread_text_can_still_offer_placement_into_the_course() {
+        let opens = |words: &str, abbreviation: &str, number: &str| {
+            let tree = json!({"type": "unparsed", "text": words});
+            own_placement(Coverage::Unparsed, Some(&tree), abbreviation, number)
+        };
+        let cs_300 = "Satisfied QR-A and (COMP SCI 200, or placement into COMP SCI 300) \
+                      or (E C E 252 and E C E 203)";
+        expect_that!(opens(cs_300, "COMP SCI", "300"), eq(true));
+        expect_that!(opens(cs_300, "COMP SCI", "30"), eq(false));
+        expect_that!(opens(cs_300, "E C E", "252"), eq(false));
+        let music = "MUS PERF 101 or placement into MUS PERF 102 and declared in Music";
+        expect_that!(opens(music, "MUS PERF", "102"), eq(false));
+        expect_that!(
+            own_placement(Coverage::Full, None, "COMP SCI", "300"),
+            eq(false)
         );
     }
 

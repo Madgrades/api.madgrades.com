@@ -267,8 +267,8 @@ fn firsts(graph: &RequisiteGraph, subject: &str) -> (Vec<String>, Vec<String>) {
     (ids(start.first), ids(start.gated))
 }
 
-/// A graph where each of `courses` leads to 3 courses, whose own links are
-/// `links`.
+/// A graph where each of `courses` leads to 3 courses, one of them of
+/// subject 1. `links` are other links among `courses`.
 fn leading(courses: &[CourseFacts], links: &[(&str, &str)]) -> RequisiteGraph {
     let mut edges: Vec<_> = links
         .iter()
@@ -276,7 +276,8 @@ fn leading(courses: &[CourseFacts], links: &[(&str, &str)]) -> RequisiteGraph {
         .collect();
     let mut all = courses.to_vec();
     for later in ["x", "y", "z"] {
-        all.push(course(later, 1272, true, &["9"]));
+        let subject = if later == "z" { "1" } else { "9" };
+        all.push(course(later, 1272, true, &[subject]));
         edges.extend(
             courses
                 .iter()
@@ -351,12 +352,85 @@ fn a_first_course_is_undergraduate_offered_lately_and_leads_to_enough() {
         ],
         vec![
             numbered("101"),
-            course("x", 1272, true, &["9"]),
-            course("y", 1272, true, &["9"]),
+            course("x", 1272, true, &["1"]),
+            course("y", 1272, true, &["1"]),
         ],
         Some(1272),
     );
     expect_that!(firsts(&two_later, "1").0, is_empty());
+}
+
+#[gtest]
+fn a_first_course_of_a_subject_leads_to_one_of_its_courses() {
+    // `mid` alone names both, as REAL EST 410 names The Real Estate Process,
+    // a course of subject 9 listed under subject 1 too.
+    let listed = |id: &str, number: &str| CourseFacts {
+        number: Some(number.to_owned()),
+        ..course(id, 1272, false, &["1", "9"])
+    };
+    let links = [
+        edge("mid", "101", LinkKind::Required),
+        edge("mid", "102", LinkKind::Required),
+        edge("x", "mid", LinkKind::Required),
+        edge("y", "mid", LinkKind::Required),
+        edge("own", "102", LinkKind::Required),
+        edge("last", "own", LinkKind::Required),
+    ];
+    let later = |own_term| {
+        vec![
+            listed("101", "101"),
+            listed("102", "102"),
+            course("mid", 1272, true, &["9"]),
+            course("x", 1272, true, &["9"]),
+            course("y", 1272, true, &["9"]),
+            course("own", 1272, true, &["9"]),
+            // Reached through another course.
+            course("last", own_term, true, &["1"]),
+        ]
+    };
+    let graph = RequisiteGraph::build(&links, later(1272), Some(1272));
+    expect_that!(firsts(&graph, "1").0, elements_are![eq("102")]);
+    expect_that!(firsts(&graph, "9").0, elements_are![eq("101"), eq("102")]);
+
+    // Too old to count.
+    let graph = RequisiteGraph::build(&links, later(1214), Some(1272));
+    expect_that!(firsts(&graph, "1").0, is_empty());
+}
+
+#[gtest]
+fn leaves_out_the_second_half_of_a_course_beside_its_first() {
+    let placement = json!({"type": "placement", "targets": ["M S E"]});
+    expect_that!(
+        unlinked(vec![
+            titled("101", "Heritage and Values I"),
+            titled("102", "Heritage and Values II"),
+        ]),
+        (elements_are![eq("101")], is_empty())
+    );
+    // ESL 118, which a placement opens, and halves with no first one.
+    expect_that!(
+        unlinked(vec![
+            CourseFacts {
+                graded: 0,
+                ..titled("117", "Academic Writing I")
+            },
+            with_tree(
+                titled("118", "Academic Writing II"),
+                Coverage::Full,
+                placement
+            ),
+            titled("202", "History of Western Art II"),
+            CourseFacts {
+                newest_term: Some(1234),
+                ..titled("103", "Leadership I")
+            },
+            titled("104", "Leadership II"),
+        ]),
+        (
+            elements_are![eq("104"), eq("202")],
+            elements_are![eq("118")]
+        )
+    );
 }
 
 #[gtest]
@@ -535,6 +609,31 @@ fn leaves_out_later_semesters_of_a_language_that_lead_on() {
         &[],
     );
     expect_that!(firsts(&graph, "1").1, elements_are![eq("101")]);
+}
+
+#[gtest]
+fn says_when_a_listed_language_goes_on() {
+    let semester = |number: &str, value: &str| CourseFacts {
+        designations: vec![value.to_owned()],
+        ..taken(number, 100)
+    };
+    let first = semester("101", "1st semester language");
+    let second = semester("102", "2nd semester language");
+    let goes_on = |courses: Vec<CourseFacts>| {
+        RequisiteGraph::build(&[], courses, Some(1272))
+            .where_to_start("1")
+            .later_semesters
+    };
+    expect_that!(goes_on(vec![first.clone(), second.clone()]), eq(true));
+    expect_that!(goes_on(vec![first.clone(), taken("102", 100)]), eq(false));
+    // CHICLA 222: the list has no first semester to be past.
+    expect_that!(goes_on(vec![taken("101", 100), second.clone()]), eq(false));
+    let old = |course: &CourseFacts| CourseFacts {
+        newest_term: Some(1234),
+        ..course.clone()
+    };
+    expect_that!(goes_on(vec![first.clone(), old(&second)]), eq(false));
+    expect_that!(goes_on(vec![old(&first), second]), eq(false));
 }
 
 #[gtest]

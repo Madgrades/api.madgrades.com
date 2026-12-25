@@ -385,7 +385,8 @@ a new entry, not an edit.
   open course numbered 100 to 299 was missing in 81 subjects, HISTORY
   listed only CHICLA 245 as open without a course and ASTRON only 160. So
   the 3 with the most students graded in the last academic year count as
-  well. Measured on the 2026-27 Guide and 2025-26 grades:
+  well. Measured on the 2026-27 Guide and 2025-26 grades, in release
+  `db-2026-12-24-7d9e9da`:
   - The 3 are picked among the courses a new student can get into. Picked
     among all courses under 300, those needing a course took places: E M A
     had no list and ECON 100, ENGL 177 and PHILOS 210 were missing.
@@ -405,6 +406,43 @@ a new entry, not an edit.
   HEBR-MOD 202), honors only (BIOCORE 181), or titled topics, a workshop or
   a seminar (ASIAN AM 240, CLASSICS 102, DANCE 110, INTER-AG 175, LITTRANS
   276, PHARMACY 225).
+- **A first course leads to courses of its own subject** (2026-12-25).
+  ECON's list opened with The Real Estate Process (ECON 306), which 16 real
+  estate courses follow and no economics course. At least one of the 3 or
+  more courses a first course leads to must now be listed under the
+  subject, directly or through others; the most-taken introductions still
+  count without any. Measured in release `db-2026-12-24-76a703a`, where the
+  rule before gave 419 cards in 128 subjects:
+  - It drops 17 cards and empties no list. 15 are cross-listed, such as
+    The Real Estate Process under ECON, A A E and URB R PL. The cost is a
+    few fair ones: Introductory Ecology under BOTANY and ZOOLOGY,
+    Introduction to the Earth System under ENVIR ST, and Understanding
+    Political Numbers under POLI SCI.
+  - Asking that one of the subject's courses name it directly drops the
+    same 17 and General Botany under BIOLOGY. Asking for 2 or 3 of the
+    subject's courses drops 22 or 27, and for 2 or 3 that name it 54 or
+    70, which empties GREEK and REAL EST.
+  - A second half is left out of the open group when its title is another's
+    of the subject with `II` for `I`: A F AERO 102 and 202, for which the
+    Guide prints no requisite. ESL 118 Academic Writing II stays, since a
+    placement opens it, and so do MIL SCI 211 Leadership Lab 2B and
+    ASIALANG 114, which no rule this simple covers.
+  The lists hold 400 cards in 128 subjects. COMP SCI 252 stays: 11 COMP SCI
+  courses follow it.
+  - COMP SCI 300's requisites can be read two ways, so course-db keeps them
+    as text. Under either, "placement into COMP SCI 300" opens it, so an
+    unread text that names a placement into the course itself counts,
+    unless "and" follows it (MUS PERF 102 to 104).
+- **The subject page says when a listed language goes on**
+  (2026-12-25). Later semesters are left out of the first courses, so
+  SPANISH's list told a student with high school Spanish only of SPANISH
+  101 and two courses on culture. `has_later_language_semesters` is true
+  when the list has a first semester and the subject offered a later one in
+  the last 3 academic years: 17 subjects. It doesn't ask for a printed
+  placement, which only 5 of them have (ASIALANG, FRENCH, GERMAN, HEBR-MOD,
+  SPANISH): the others print the semester before, and a student who knows
+  the language is as badly served by the first there. So a reader of the
+  field must not promise a placement test.
 
 ## Product
 
